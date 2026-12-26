@@ -33,6 +33,7 @@ impl Awake {
     }
 
     /// True when the system was told to stay awake.
+    #[cfg(test)]
     pub(crate) fn holding(&self) -> bool {
         self.helper.is_some()
     }

@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use super::agents::{self, Agent};
-use super::clock::{self, Clock, SystemClock};
+use super::clock::{Clock, SystemClock};
 use super::usage::{self, Usage};
 use crate::config::NightConfig;
 
@@ -128,7 +128,7 @@ mod tests {
             .replace_time(Time::from_hms(23, 0, 0).unwrap());
         let claude_row = row(
             &agent,
-            &usage::read(&agent, &clock::ManualClock::new(at)),
+            &usage::read(&agent, &super::super::clock::ManualClock::new(at)),
             at,
         );
         assert!(claude_row.installed);

@@ -562,6 +562,7 @@ impl Agent {
     }
 
     /// Whether the agent's own flags deny the listed shell commands.
+    #[cfg(test)]
     pub(crate) fn denies_push(&self) -> bool {
         self.deny_style != DenyStyle::None && self.command.iter().any(|p| p == "{deny}")
     }

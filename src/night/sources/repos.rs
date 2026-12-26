@@ -5,8 +5,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use time::OffsetDateTime;
-
 use super::{Context, Item};
 use crate::night::util;
 
@@ -228,7 +226,7 @@ pub(crate) fn todo_text(line: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use time::Month;
+    use time::{Month, OffsetDateTime};
 
     use super::*;
     use crate::night::util::testutil::TempDir;

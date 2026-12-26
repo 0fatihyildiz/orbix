@@ -89,6 +89,7 @@ impl Schedule {
     }
 
     /// Seconds until the wake time, not below zero.
+    #[cfg(test)]
     pub(crate) fn remaining(&self, now: OffsetDateTime) -> i64 {
         (self.wake - now).whole_seconds().max(0)
     }
