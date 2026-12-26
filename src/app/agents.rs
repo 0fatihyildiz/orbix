@@ -153,9 +153,18 @@ impl App {
         let Some(kind) = crate::detect::parse_agent_label(&params.kind) else {
             return Err(AgentStartError::UnsupportedKind(params.kind));
         };
+        let model_flag = match params.model.as_deref() {
+            Some("") => return Err(AgentStartError::InvalidModel),
+            Some(_) => Some(
+                crate::detect::interactive_agent_model_flag(kind)
+                    .ok_or(AgentStartError::ModelUnsupported(params.kind.clone()))?,
+            ),
+            None => None,
+        };
         if params
             .args
             .iter()
+            .chain(params.model.iter())
             .any(|arg| arg.chars().any(char::is_control))
         {
             return Err(AgentStartError::InvalidArgument);
@@ -195,6 +204,9 @@ impl App {
             .ok_or_else(|| AgentStartError::TargetBusy(params.pane_id.clone()))?;
 
         let mut argv = vec![crate::detect::interactive_agent_executable(kind).to_string()];
+        if let (Some(model_flag), Some(model)) = (model_flag, params.model.as_deref()) {
+            argv.extend([model_flag.flag.to_string(), model.to_string()]);
+        }
         argv.extend(params.args);
         let command = crate::platform::interactive_shell_command(&argv, &shell_name)
             .ok_or(AgentStartError::InvalidArgument)?;
@@ -219,6 +231,7 @@ impl App {
             .get_mut(&terminal_id)
             .ok_or_else(|| AgentStartError::TargetUnavailable(params.pane_id.clone()))?;
         terminal.begin_managed_agent(name.clone(), kind, now, AGENT_START_SETTLE_DELAY, timeout);
+        terminal.set_agent_model(params.model.clone());
         if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
             terminal.clear_agent_name();
             return Err(AgentStartError::InputFailed(err.to_string()));
@@ -247,6 +260,14 @@ impl App {
             AgentStartError::UnsupportedKind(kind) => crate::api::schema::ErrorBody {
                 code: "unsupported_agent_kind".into(),
                 message: format!("unsupported interactive agent kind {kind}"),
+            },
+            AgentStartError::ModelUnsupported(kind) => crate::api::schema::ErrorBody {
+                code: "agent_model_unsupported".into(),
+                message: format!("agent kind {kind} does not support a model flag"),
+            },
+            AgentStartError::InvalidModel => crate::api::schema::ErrorBody {
+                code: "invalid_agent_model".into(),
+                message: "agent model must not be empty".into(),
             },
             AgentStartError::InvalidArgument => crate::api::schema::ErrorBody {
                 code: "invalid_agent_argument".into(),
@@ -382,6 +403,8 @@ impl App {
         Some(crate::api::schema::AgentInfo {
             terminal_id: pane.terminal_id,
             name: terminal.agent_name.clone(),
+            team: terminal.agent_team.clone(),
+            model: terminal.agent_model.clone(),
             agent: pane.agent,
             title: pane.title,
             terminal_title: pane.terminal_title,
@@ -453,6 +476,8 @@ fn live_runtime_agent(runtime: &crate::terminal::TerminalRuntime) -> Option<crat
 pub(super) enum AgentStartError {
     InvalidName,
     UnsupportedKind(String),
+    ModelUnsupported(String),
+    InvalidModel,
     InvalidArgument,
     InvalidTimeout,
     TargetNotFound(String),
@@ -478,7 +503,87 @@ pub(super) enum AgentRenameError {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_agent_name;
+    use super::{valid_agent_name, App};
+    use crate::api::schema::AgentStartParams;
+    use crate::app::AppPolicy;
+    use crate::config::Config;
+    use crate::workspace::Workspace;
+
+    fn app_with_shell_pane() -> (App, String) {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &Config::default(),
+            AppPolicy::TEST,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        app.state.workspaces = vec![Workspace::test_new("start")];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        app.state.selected = 0;
+        app.state.mode = crate::app::Mode::Terminal;
+        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+        let (runtime, _bytes) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        app.state.insert_test_runtime(pane_id, runtime);
+        let public_pane_id = app.pane_info(0, pane_id).unwrap().pane_id;
+        (app, public_pane_id)
+    }
+
+    fn start_params(
+        pane_id: &str,
+        kind: &str,
+        model: Option<&str>,
+        args: &[&str],
+    ) -> AgentStartParams {
+        AgentStartParams {
+            name: "worker".into(),
+            kind: kind.into(),
+            model: model.map(str::to_owned),
+            pane_id: pane_id.into(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            timeout_ms: Some(10_000),
+        }
+    }
+
+    #[tokio::test]
+    async fn start_agent_places_the_native_model_flag_before_agent_args() {
+        let (mut app, pane_id) = app_with_shell_pane();
+        let started = app
+            .start_agent(start_params(
+                &pane_id,
+                "codex",
+                Some("gpt-5.1"),
+                &["--full-auto"],
+            ))
+            .ok()
+            .expect("codex accepts a model");
+        assert_eq!(started.1, ["codex", "--model", "gpt-5.1", "--full-auto"]);
+        assert_eq!(started.0.model.as_deref(), Some("gpt-5.1"));
+        assert_eq!(started.0.team, None);
+    }
+
+    #[tokio::test]
+    async fn start_agent_without_model_keeps_the_plain_command() {
+        let (mut app, pane_id) = app_with_shell_pane();
+        let started = app
+            .start_agent(start_params(&pane_id, "pi", None, &["--no-session"]))
+            .ok()
+            .expect("pi starts without a model");
+        assert_eq!(started.1, ["pi", "--no-session"]);
+        assert_eq!((started.0.model, started.0.team), (None, None));
+    }
+
+    #[tokio::test]
+    async fn start_agent_rejects_models_for_kinds_without_a_flag() {
+        let (mut app, pane_id) = app_with_shell_pane();
+        let err = app
+            .start_agent(start_params(&pane_id, "mastracode", Some("x"), &[]))
+            .err()
+            .expect("mastracode has no model flag");
+        let body = app.agent_start_error_body(err);
+        assert_eq!(body.code, "agent_model_unsupported");
+    }
 
     #[test]
     fn agent_names_use_a_small_cli_safe_grammar() {

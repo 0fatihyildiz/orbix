@@ -347,7 +347,7 @@ orbix agent rename <target> <name>|--clear
 orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
 orbix agent attach <target> [--takeover]
-orbix agent start <name> --kind KIND --pane ID [--timeout MS] [-- <agent-args...>]
+orbix agent start <name> --kind KIND [--model MODEL] --pane ID [--timeout MS] [-- <agent-args...>]
 orbix agent explain <target> [--json|--verbose]
 orbix agent explain --file PATH --agent LABEL [--json|--verbose]
 ```
@@ -355,6 +355,8 @@ orbix agent explain --file PATH --agent LABEL [--json|--verbose]
 Agent targets are either a unique live agent name or the pane ID that currently hosts the agent. Terminal IDs and bare agent-kind labels are not agent targets. Agents started through `agent start` require a name; manually launched agents remain unnamed and use their pane ID.
 
 `agent start` activates an existing available shell pane: the pane's interactive shell must own the foreground, with no foreground command, editor, or agent running. Topology must be created separately. Names are unique among live agents and must match `[a-z][a-z0-9_-]{0,31}`. The kind selects Orbix's canonical interactive executable, while arguments after `--` are passed to that executable. Supported kinds are `pi`, `claude`, `codex`, `gemini`, `cursor`, `devin`, `agy`, `cline`, `omp`, `mastracode`, `opencode`, `copilot`, `kimi`, `kiro`, `droid`, `amp`, `grok`, `hermes`, `kilo`, `qodercli`, `qwen`, `letta`, `maki`, and `muse`. A name follows the current pane occupant and is cleared when that agent exits, is released, or is replaced. Temporary detection uncertainty does not clear it.
+
+`--model MODEL` adds the kind's native model flag and value to the agent command, before any arguments after `--`: `claude --model sonnet`, `codex --model gpt-5.1`, `gemini --model gemini-3-pro`, `opencode --model anthropic/claude-sonnet-4-5`. Orbix passes the value through unchanged and does not validate model ids. The started agent's `model` appears in `agent list`, `agent get`, and the `agent_started` response. `mastracode` has no model flag; passing `--model` for it returns `agent_model_unsupported`.
 
 A successful start returns only after the expected agent owns the same terminal and is ready for interactive input. If detection reports `blocked` during startup, the command returns `agent_not_ready` immediately. The name remains available for `agent read` and `agent send-keys`, and becomes ready for prompts after detection reports `idle`. The default startup timeout is 30000 milliseconds; explicit values must be greater than 3000 and no more than 300000.
 

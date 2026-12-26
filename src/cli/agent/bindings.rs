@@ -145,6 +145,23 @@ impl clap::builder::TypedValueParser for AgentKindCodec {
     }
 }
 
+/// Model passed through the kind's native flag. Only the final `--model` is validated, by
+/// `agent_start`, so an overwritten earlier value is not rejected.
+pub(crate) fn model() -> Field<Option<String>> {
+    Field::new(None)
+        .input(optional_text("model", "MODEL").configure(|arg| {
+            arg.help("Model for the kind's native model flag; placed before any -- <agent-args>")
+        }))
+        .validate(|model| {
+            // The kind is only known after parsing, so the server decides whether it has a flag.
+            if model.as_deref() == Some("") {
+                Err(ParseError::Usage("--model must not be empty".into()))
+            } else {
+                Ok(())
+            }
+        })
+}
+
 pub(crate) fn pane() -> Input<String> {
     Input::value("pane", "ID", |slot, value| {
         *slot = super::super::normalize_pane_id(value);

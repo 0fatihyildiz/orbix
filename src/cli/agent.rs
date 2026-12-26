@@ -254,6 +254,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
     let AgentStartParams {
         name,
         kind,
+        model,
         pane_id,
         args: agent_args,
         timeout_ms,
@@ -285,6 +286,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
             method: Method::AgentStart(AgentStartParams {
                 name: name.clone(),
                 kind: kind.clone(),
+                model: model.clone(),
                 pane_id: pane_id.clone(),
                 args: agent_args.clone(),
                 timeout_ms,

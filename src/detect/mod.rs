@@ -157,6 +157,49 @@ pub fn agent_label(agent: Agent) -> &'static str {
     }
 }
 
+/// Native command-line flag an interactive agent accepts for selecting its model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentModelFlag {
+    pub flag: &'static str,
+    /// Environment variable the agent's own CLI reads for its default model, when it has one.
+    /// Informational only: Orbix never sets or reads it.
+    pub default_model_env: Option<&'static str>,
+}
+
+/// The model flag for `interactive_agent_executable(agent)`, or `None` when the kind has none.
+pub fn interactive_agent_model_flag(agent: Agent) -> Option<AgentModelFlag> {
+    let (flag, default_model_env) = match agent {
+        Agent::Mastracode => return None,
+        Agent::Claude => ("--model", Some("ANTHROPIC_MODEL")),
+        Agent::Gemini => ("--model", Some("GEMINI_MODEL")),
+        Agent::Devin => ("--model", Some("DEVIN_MODEL")),
+        Agent::OpenCode => ("--model", Some("OPENCODE_MODEL")),
+        Agent::Pi
+        | Agent::Codex
+        | Agent::Cursor
+        | Agent::Antigravity
+        | Agent::Cline
+        | Agent::Omp
+        | Agent::GithubCopilot
+        | Agent::Kimi
+        | Agent::Kiro
+        | Agent::Droid
+        | Agent::Amp
+        | Agent::Grok
+        | Agent::Hermes
+        | Agent::Kilo
+        | Agent::Qodercli
+        | Agent::Qwen
+        | Agent::Letta
+        | Agent::Maki
+        | Agent::Muse => ("--model", None),
+    };
+    Some(AgentModelFlag {
+        flag,
+        default_model_env,
+    })
+}
+
 pub fn interactive_agent_executable(agent: Agent) -> &'static str {
     match agent {
         Agent::Pi => "pi",
@@ -1124,6 +1167,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_kind_except_mastracode_selects_its_model_with_a_double_dash_flag() {
+        for agent in Agent::ALL {
+            let model_flag = interactive_agent_model_flag(agent);
+            if agent == Agent::Mastracode {
+                assert_eq!(model_flag, None, "mastracode has no model flag");
+                continue;
+            }
+            let model_flag = model_flag.unwrap_or_else(|| panic!("{agent:?} lacks a model flag"));
+            assert_eq!(model_flag.flag, "--model");
+        }
+    }
+
+    #[test]
+    fn model_flags_name_the_default_model_environment_only_where_documented() {
+        let env =
+            |agent| interactive_agent_model_flag(agent).and_then(|flag| flag.default_model_env);
+        assert_eq!(env(Agent::Claude), Some("ANTHROPIC_MODEL"));
+        assert_eq!(env(Agent::Gemini), Some("GEMINI_MODEL"));
+        assert_eq!(env(Agent::Devin), Some("DEVIN_MODEL"));
+        assert_eq!(env(Agent::OpenCode), Some("OPENCODE_MODEL"));
+        assert_eq!(env(Agent::Codex), None);
+        assert_eq!(env(Agent::Pi), None);
+    }
     #[test]
     fn canonical_agent_labels_are_strict() {
         assert_eq!(parse_canonical_agent_label("claude-code"), None);

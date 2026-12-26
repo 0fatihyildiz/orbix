@@ -147,6 +147,10 @@ pub struct TerminalState {
     pub agent_name: Option<String>,
     agent_name_owner: Option<AgentNameOwner>,
     managed_agent: Option<ManagedAgent>,
+    /// Model passed with the managed launch, when any; cleared with the agent name.
+    pub agent_model: Option<String>,
+    /// Team tag used for message routing; cleared with the agent name.
+    pub agent_team: Option<String>,
     codex_prompt_ready: bool,
     managed_agent_launch_session: Option<crate::agent_resume::PersistedAgentSession>,
     hook_report_sequences: HashMap<String, u64>,
@@ -190,6 +194,8 @@ impl TerminalState {
             agent_name: None,
             agent_name_owner: None,
             managed_agent: None,
+            agent_model: None,
+            agent_team: None,
             codex_prompt_ready: false,
             managed_agent_launch_session: None,
             hook_report_sequences: HashMap::new(),
@@ -2335,6 +2341,12 @@ impl TerminalState {
         });
     }
 
+    /// Records the model a managed launch was started with. Callers pass it right after
+    /// [`Self::begin_managed_agent`]; it is dropped together with the agent name.
+    pub fn set_agent_model(&mut self, model: Option<String>) {
+        self.agent_model = model.filter(|model| !model.is_empty());
+    }
+
     pub fn managed_agent_launch_pending(&self) -> bool {
         self.managed_agent.is_some_and(|managed| {
             matches!(
@@ -2498,6 +2510,8 @@ impl TerminalState {
         self.agent_name = None;
         self.agent_name_owner = None;
         self.managed_agent = None;
+        self.agent_model = None;
+        self.agent_team = None;
     }
 
     pub fn clear_agent_runtime_identity_after_respawn(&mut self) {

@@ -490,6 +490,97 @@ fn agent_start_command_works() {
 }
 
 #[test]
+fn agent_start_passes_the_model_through_the_native_flag() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let bin = base.join("bin");
+    let captured_args = base.join("pi-args");
+    fs::create_dir_all(&bin).unwrap();
+    let fake_pi = bin.join("pi");
+    fs::write(
+        &fake_pi,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}'\nexport ORBIX_AGENT=pi\n'{1}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-pi --agent pi --state idle >/dev/null\nwhile IFS= read -r _prompt; do :; done\n",
+            captured_args.display(),
+            env!("CARGO_BIN_EXE_orbix"),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let pane_id = created["result"]["root_pane"]["pane_id"].as_str().unwrap();
+
+    let empty_model = run_cli(
+        &socket_path,
+        &[
+            "agent", "start", "worker", "--kind", "pi", "--model", "", "--pane", pane_id,
+        ],
+    );
+    assert_eq!(empty_model.status.code(), Some(2));
+
+    let unsupported = run_cli(
+        &socket_path,
+        &[
+            "agent",
+            "start",
+            "worker",
+            "--kind",
+            "mastracode",
+            "--model",
+            "x",
+            "--pane",
+            pane_id,
+        ],
+    );
+    assert_eq!(unsupported.status.code(), Some(1));
+    let unsupported: serde_json::Value = serde_json::from_slice(&unsupported.stderr).unwrap();
+    assert_eq!(unsupported["error"]["code"], "agent_model_unsupported");
+
+    let started = run_cli_json(
+        &socket_path,
+        &[
+            "agent",
+            "start",
+            "worker",
+            "--kind",
+            "pi",
+            "--model",
+            "pi/minimal-v2",
+            "--pane",
+            pane_id,
+            "--timeout",
+            "8000",
+            "--",
+            "--no-session",
+        ],
+    );
+    assert_eq!(started["result"]["type"], "agent_started");
+    assert_eq!(started["result"]["agent"]["model"], "pi/minimal-v2");
+    assert_eq!(started["result"]["argv"][0], "pi");
+    assert_eq!(started["result"]["argv"][1], "--model");
+    assert_eq!(started["result"]["argv"][2], "pi/minimal-v2");
+    assert_eq!(started["result"]["argv"][3], "--no-session");
+    assert_eq!(
+        fs::read_to_string(&captured_args).unwrap(),
+        "--model\npi/minimal-v2\n--no-session\n"
+    );
+    let listed = run_cli_json(&socket_path, &["agent", "list"]);
+    assert_eq!(listed["result"]["agents"][0]["model"], "pi/minimal-v2");
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
 fn agent_start_rejects_a_shell_replaced_by_a_foreground_program() {
     let base = unique_test_dir();
     let config_home = base.join("config");

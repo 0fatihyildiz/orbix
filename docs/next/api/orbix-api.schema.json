@@ -1349,6 +1349,12 @@
             "kind": {
               "type": "string"
             },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "name": {
               "type": "string"
             },
@@ -6597,6 +6603,13 @@
             "launch_pending": {
               "type": "boolean"
             },
+            "model": {
+              "description": "Model the agent was started with through `agent.start`/`agent.spawn`, when any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "name": {
               "type": [
                 "string",
@@ -6628,6 +6641,13 @@
             },
             "tab_id": {
               "type": "string"
+            },
+            "team": {
+              "description": "Team tag, present only while the agent is tagged with one.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "terminal_id": {
               "type": "string"

@@ -2992,6 +2992,7 @@ mod tests {
             method: crate::api::schema::Method::AgentStart(crate::api::schema::AgentStartParams {
                 name: "worker".into(),
                 kind: "pi".into(),
+                model: None,
                 pane_id,
                 args: Vec::new(),
                 timeout_ms: Some(1_000),
@@ -3034,6 +3035,7 @@ mod tests {
             method: crate::api::schema::Method::AgentStart(crate::api::schema::AgentStartParams {
                 name: "worker".into(),
                 kind: "codex".into(),
+                model: None,
                 pane_id: pane_id.clone(),
                 args: vec!["resume".into(), "codex-session".into()],
                 timeout_ms: Some(4_000),

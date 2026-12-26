@@ -90,6 +90,7 @@ fn start_request(pane_id: &str, argument: &str) -> Request {
         method: Method::AgentStart(AgentStartParams {
             name: "worker".into(),
             kind: "codex".into(),
+            model: None,
             pane_id: pane_id.into(),
             args: vec!["resume".into(), argument.into()],
             timeout_ms: Some(10_000),

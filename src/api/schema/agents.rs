@@ -186,6 +186,8 @@ cli_params! {
     pub struct AgentStartParams => AgentStartProjection {
         pub name: String => Field::new(String::new()).input(bindings::text_position("name", "NAME", 0)),
         pub kind: String => Field::new(String::new()).input(bindings::kind()),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model: Option<String> => bindings::model(),
         pub pane_id: String => Field::new(String::new()).input(bindings::pane()),
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub args: Vec<String> => Field::new(Vec::new()).input(bindings::agent_args()),
@@ -211,6 +213,12 @@ pub struct AgentInfo {
     pub terminal_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Team tag, present only while the agent is tagged with one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// Model the agent was started with through `agent.start`/`agent.spawn`, when any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
