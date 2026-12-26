@@ -36,6 +36,8 @@ orbix agent inbox --wait --timeout 120000
 orbix agent broadcast "Wrap up and reply with a summary." --team backend
 ```
 
+`agent broadcast --team` and `agent send <TEAM> --team` address a team the same way and return one result per member. `agent send --wait` cannot be combined with `--team` or `--no-inject`.
+
 Save a plan and run it. Orbix spawns both workers, delivers each task, waits for them to settle, and prints one report:
 
 ```bash
@@ -89,7 +91,7 @@ orbix agent spawn <NAME> --kind <KIND> [--model <MODEL>] [--pane <ID>] [--cwd <D
 
 One command does `pane split` → `agent start` → (`agent tag`) → (`agent prompt`). The defaults keep the user's layout and focus untouched:
 
-- The split is next to the calling pane (`ORBIX_PANE_ID`), or the focused pane when there is no caller pane. `--pane` splits next to that pane instead; `--tab` splits the focused pane of that tab.
+- The split is next to the calling pane (`ORBIX_PANE_ID`), or the focused pane when there is no caller pane. `--pane` splits next to that pane instead; `--tab` splits the focused pane of that tab. `--tab` cannot be combined with `--pane`.
 - The new pane starts in the split target's current working directory. `--cwd` overrides it.
 - `--direction` defaults to `right`. The new pane never takes focus unless you pass `--focus` (`--no-focus` is accepted and is the default).
 - `--timeout` bounds agent startup readiness (`>3000` to `<=300000` ms, default `30000`).
@@ -114,7 +116,7 @@ orbix agent broadcast "<MESSAGE>" [--team <T>] [--no-inject] [--interrupt]
 ```
 
 - `from` is the agent in the caller's pane: its name when named, the caller's pane id for an unnamed agent, or `user` when the caller pane has no agent.
-- `to` is a live agent name or a pane id hosting an agent. `user` is valid too, for messages from agents to the human. With `--team`, `to` is a team name.
+- `to` is a live agent name or a pane id hosting an agent. `user` is valid too, for messages from agents to the human; those messages are stored only (`delivery: "inbox"`, never injected) and the response's `agent` is `null`. With `--team`, `to` is a team name.
 - An inbox is in memory and bounded to 200 messages; the oldest is dropped. It is dropped when the agent releases the pane or the pane closes.
 - Sending to yourself fails with `agent_message_self_addressed`.
 
@@ -141,7 +143,7 @@ Without `--wait`, `agent send` returns the delivery state and the recipient's cu
   "agent":{"name":"worker","agent_status":"idle","...":"AgentInfo"}}}
 ```
 
-`delivery` is `injected` (submitted now), `queued` (waiting for the recipient to settle), or `inbox` (`--no-inject`). With `--wait`, the command waits for the injection and for the recipient's next settled state, bounded by `--timeout`, and returns:
+`delivery` is `injected` (submitted now), `queued` (waiting for the recipient to settle), or `inbox` (`--no-inject`). With `--team`, the response is the `agent_broadcast` shape shown below instead. With `--wait` (not combinable with `--team` or `--no-inject`; that is a usage error), the command waits for the injection and for the recipient's next settled state, bounded by `--timeout`, and returns:
 
 ```json
 {"id":"cli:agent:send","result":{"type":"agent_message_delivered",
@@ -149,7 +151,7 @@ Without `--wait`, `agent send` returns the delivery state and the recipient's cu
   "agent":{"name":"worker","agent_status":"done","...":"AgentInfo"}}}
 ```
 
-`--wait` first waits for the recipient to settle, which triggers the injection. It then requires observed `working` or `blocked` activity within 5000 ms of the injection, else `agent_prompt_stalled`. It then waits for the next settled `idle`, `done`, or `blocked`. With `--interrupt` the injection is immediate. A `timeout` does not mean the message was not delivered; do not resend blindly.
+If the recipient settles without accepting the queued message (for example it is still starting), `--wait` answers `agent_message_sent` with `delivery: "queued"` instead. `--wait` first waits for the recipient to settle, which triggers the injection. It then requires observed `working` or `blocked` activity within 5000 ms of the injection, else `agent_prompt_stalled`. It then waits for the next settled `idle`, `done`, or `blocked`. With `--interrupt` the injection is immediate. A `timeout` does not mean the message was not delivered; do not resend blindly.
 
 `agent inbox` lists the caller identity's inbox, newest last. By default it returns unread messages only and marks them `read`. `--all` returns every message without changing the read state. `--wait` blocks until at least one message exists, bounded by `--timeout`. JSON is the only output format; `--json` is accepted for symmetry:
 
@@ -170,7 +172,7 @@ Without `--wait`, `agent send` returns the delivery state and the recipient's cu
 ]}}
 ```
 
-A failed recipient has `ok: false` and an `error: {code, message}` object instead.
+Each result has `to`, `ok`, `delivery`, `agent_status`, `message`, and `error`. A failed recipient has `ok: false` and an `error: {code, message}` object instead.
 
 ## Message header
 
@@ -214,7 +216,7 @@ orbix orchestrate status <RUN-ID>
 orbix orchestrate stop <RUN-ID>
 ```
 
-`-` reads the plan from stdin. A plan names each worker, its kind and model, and the task to send:
+`-` reads the plan from stdin. A plan names each worker, its kind and model, and the task to send. Over the socket API the same three methods exist: `orchestrate.run`, `orchestrate.status`, and `orchestrate.stop`.
 
 ```json
 {
@@ -244,11 +246,11 @@ orbix orchestrate stop <RUN-ID>
 | `wait` | Default `true`. Wait for every worker to settle before printing. |
 | `timeout` | Milliseconds allowed for readiness and settling. Default none. |
 
-CLI flags override the plan: `--no-wait` forces `wait: false` and `--timeout` overrides `timeout`.
+CLI flags override the plan: `--no-wait` forces `wait: false` and `--timeout` overrides `timeout`. The plan is validated before anything is created: a structurally invalid plan fails with `orchestrate_invalid_plan`, and a bad worker name, kind, model, argument, or team fails with the matching agent error code, so no pane or worktree is left behind.
 
 With `layout: auto`, the first worker splits the caller pane to the right and each further worker splits its predecessor pane downward, so the lead stays on the left with workers stacked on the right. `right` and `down` split the caller pane repeatedly in that direction. Workers with `worktree` never split.
 
-Orbix creates worktrees, spawns all workers, sends each `task` with `agent send` (queued while the worker is still starting), waits for every worker to settle (`idle`, `done`, `blocked`, or exit), collects each reply, and prints a report keyed by worker name:
+Orbix creates worktrees (each worker gets its own workspace, never focus), spawns all workers, sends each `task` with `agent send` (queued while the worker is still starting), waits for every worker to settle (`idle`, `done`, `blocked`, or exit), collects each reply, and prints a report keyed by worker name. A worker that is `blocked` when its task would be injected keeps the task queued and is reported with `state: "blocked"`. A worker that shows no turn within 5 seconds of injection counts as settled; its reply is still collected:
 
 ```json
 {"id":"cli:orchestrate:run","result":{"type":"orchestrate_report","run_id":"r1","status":"done",
@@ -271,16 +273,16 @@ With `--no-wait`, the run prints immediately and the server delivers the tasks i
   "report":null}}}
 ```
 
-A run's `status` is `running`, then `done` when all workers settled, `timed_out` when the timeout expired first (the report is partial and workers keep running), or `stopped` after `orchestrate stop`. A per-worker `error`, such as `agent_not_found` when its pane closed before settling, never aborts the other workers. A worker that could not be spawned aborts the run: the worker panes already created are closed and the command fails with `orchestrate_spawn_failed`.
+A run's `status` is `running`, then `done` when all workers settled, `timed_out` when the timeout expired first (the report is partial and workers keep running), `stopped` after `orchestrate stop`, or `failed` when a worker could not be spawned. A per-worker `error`, such as `agent_not_found` when its pane closed before settling, never aborts the other workers. A worker that could not be spawned aborts the run: the worker panes already created are closed and the command fails with `orchestrate_spawn_failed`.
 
-`orchestrate status` prints the same run with live `agent_status` per worker and the report once finished. Runs are in memory only. `orchestrate stop` closes only the panes the run created and leaves every other pane untouched:
+Each entry in `workers[]` also carries `terminal_id`, `task_delivery`, and `cwd`, and `report` holds the report's `workers` object once the run has finished. `orchestrate status` prints the same run with live `agent_status` per worker and the report once finished. Runs are in memory only. `orchestrate stop` closes only the panes the run created (the root pane of a worktree worker included) and leaves every other pane untouched:
 
 ```json
 {"id":"cli:orchestrate:stop","result":{"type":"orchestrate_stopped","run_id":"r1","status":"stopped",
   "closed":["w1:p2","w1:p3"],"errors":{}}}
 ```
 
-`errors` maps pane id to an error code for panes that could not be closed. A worker pane the user already closed is skipped. Stopping a finished run only reports its status.
+`errors` maps pane id to an error code for panes that could not be closed, such as `confirmation_required` when the server refuses to close a worktree worker's root pane. A worker pane the user already closed is skipped. Stopping a finished run only reports its status.
 
 ## Error codes
 
@@ -299,7 +301,7 @@ All of these exit 1:
 | `orchestrate_spawn_failed` | A worker could not be spawned; the run aborted. |
 | `orchestrate_run_not_found` | Unknown run id. |
 
-`agent send` can also fail with `agent_not_found`, `agent_target_ambiguous`, `timeout`, and `agent_prompt_stalled`. `agent spawn` returns the `agent start` errors (`invalid_agent_name`, `unsupported_agent_kind`, `agent_name_taken`, `agent_pane_busy`, `agent_pane_unavailable`, `agent_start_failed`, `agent_not_ready`, and others) plus `invalid_agent_argument`, `invalid_agent_timeout`, `pane_not_found`, and `pane_split_failed`.
+`agent send` can also fail with `agent_not_found`, `agent_target_ambiguous`, `timeout`, and `agent_prompt_stalled`. Combining `--wait` with `--team` or `--no-inject` is a usage error (exit 2). `agent spawn` returns the `agent start` errors (`invalid_agent_name`, `unsupported_agent_kind`, `agent_name_taken`, `agent_pane_busy`, `agent_pane_unavailable`, `agent_start_failed`, `agent_not_ready`, and others) plus `invalid_agent_argument`, `invalid_agent_timeout`, `pane_not_found`, and `pane_split_failed`.
 
 ## Safety
 

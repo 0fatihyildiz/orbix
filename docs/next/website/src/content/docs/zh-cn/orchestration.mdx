@@ -36,6 +36,8 @@ orbix agent inbox --wait --timeout 120000
 orbix agent broadcast "Wrap up and reply with a summary." --team backend
 ```
 
+`agent broadcast --team` 和 `agent send <TEAM> --team` 以同样方式向团队寻址，并为每个成员返回一条结果。`agent send --wait` 不能与 `--team` 或 `--no-inject` 组合。
+
 保存一个计划并运行它。Orbix 启动两个工作进程，投递每个任务，等待它们停驻，并打印一份报告：
 
 ```bash
@@ -89,7 +91,7 @@ orbix agent spawn <NAME> --kind <KIND> [--model <MODEL>] [--pane <ID>] [--cwd <D
 
 一条命令完成 `pane split` → `agent start` →（`agent tag`）→（`agent prompt`）。默认值保持用户的布局和焦点不变：
 
-- 在调用方窗格（`ORBIX_PANE_ID`）旁边分割；没有调用方窗格时在聚焦窗格旁分割。`--pane` 改为在该窗格旁分割；`--tab` 分割该标签页的聚焦窗格。
+- 在调用方窗格（`ORBIX_PANE_ID`）旁边分割；没有调用方窗格时在聚焦窗格旁分割。`--pane` 改为在该窗格旁分割；`--tab` 分割该标签页的聚焦窗格。`--tab` 不能与 `--pane` 组合。
 - 新窗格在分割目标窗格的当前工作目录中启动。`--cwd` 可覆盖。
 - `--direction` 默认为 `right`。除非传入 `--focus`，新窗格绝不取得焦点（接受 `--no-focus`，它就是默认值）。
 - `--timeout` 限定智能体启动就绪时间（`>3000` 且 `<=300000` 毫秒，默认 `30000`）。
@@ -114,7 +116,7 @@ orbix agent broadcast "<MESSAGE>" [--team <T>] [--no-inject] [--interrupt]
 ```
 
 - `from` 是调用方窗格中的智能体：有名字时是它的名字，未命名的智能体是调用方的窗格 ID，调用方窗格没有智能体时是 `user`。
-- `to` 是存活智能体的名字，或托管智能体的窗格 ID。`user` 也是合法目标，用于智能体发给人类的消息。使用 `--team` 时，`to` 是团队名。
+- `to` 是存活智能体的名字，或托管智能体的窗格 ID。`user` 也是合法目标，用于智能体发给人类的消息。发给 `user` 的消息只会被保存（`delivery: "inbox"`，绝不注入），响应中的 `agent` 为 `null`。使用 `--team` 时，`to` 是团队名。
 - 收件箱在内存中，上限 200 条消息；最旧的会被丢弃。智能体释放窗格或窗格关闭时，收件箱被丢弃。
 - 发给自己会以 `agent_message_self_addressed` 失败。
 
@@ -141,7 +143,7 @@ orbix agent send lead "Findings: ..."
   "agent":{"name":"worker","agent_status":"idle","...":"AgentInfo"}}}
 ```
 
-`delivery` 为 `injected`（现已提交）、`queued`（等待接收方停驻）或 `inbox`（`--no-inject`）。使用 `--wait` 时，命令等待注入以及接收方下一个停驻状态，受 `--timeout` 限制，并返回：
+`delivery` 为 `injected`（现已提交）、`queued`（等待接收方停驻）或 `inbox`（`--no-inject`）。使用 `--team` 时，响应是下文所示的 `agent_broadcast` 形状。使用 `--wait` 时（不能与 `--team` 或 `--no-inject` 组合，否则为用法错误），命令等待注入以及接收方下一个停驻状态，受 `--timeout` 限制，并返回：
 
 ```json
 {"id":"cli:agent:send","result":{"type":"agent_message_delivered",
@@ -149,7 +151,7 @@ orbix agent send lead "Findings: ..."
   "agent":{"name":"worker","agent_status":"done","...":"AgentInfo"}}}
 ```
 
-`--wait` 先等待接收方停驻，这会触发注入。然后要求在注入后 5000 毫秒内观察到 `working` 或 `blocked` 活动，否则返回 `agent_prompt_stalled`。接着等待下一个停驻的 `idle`、`done` 或 `blocked`。使用 `--interrupt` 时注入是立即的。`timeout` 并不意味着消息未投递；不要盲目重发。
+如果接收方停驻时并未接受排队消息（例如它仍在启动），`--wait` 会返回 `delivery: "queued"` 的 `agent_message_sent`，而不是 `agent_message_delivered`。`--wait` 先等待接收方停驻，这会触发注入。然后要求在注入后 5000 毫秒内观察到 `working` 或 `blocked` 活动，否则返回 `agent_prompt_stalled`。接着等待下一个停驻的 `idle`、`done` 或 `blocked`。使用 `--interrupt` 时注入是立即的。`timeout` 并不意味着消息未投递；不要盲目重发。
 
 `agent inbox` 列出调用方身份的收件箱，最新的在最后。默认只返回未读消息并把它们标为 `read`。`--all` 返回所有消息且不改变已读状态。`--wait` 阻塞直到至少存在一条消息，受 `--timeout` 限制。JSON 是唯一的输出格式；`--json` 被接受只是为了对称：
 
@@ -170,7 +172,7 @@ orbix agent send lead "Findings: ..."
 ]}}
 ```
 
-失败的接收方带 `ok: false`，并以 `error: {code, message}` 对象代替。
+每条结果带有 `to`、`ok`、`delivery`、`agent_status`、`message` 和 `error`。失败的接收方带 `ok: false`，并以 `error: {code, message}` 对象代替。
 
 ## 消息头
 
@@ -214,7 +216,7 @@ orbix orchestrate status <RUN-ID>
 orbix orchestrate stop <RUN-ID>
 ```
 
-`-` 从标准输入读取计划。计划为每个工作进程指定名字、种类和模型，以及要发送的任务：
+`-` 从标准输入读取计划。socket API 上存在同样的三个方法：`orchestrate.run`、`orchestrate.status` 和 `orchestrate.stop`。计划为每个工作进程指定名字、种类和模型，以及要发送的任务：
 
 ```json
 {
@@ -244,11 +246,11 @@ orbix orchestrate stop <RUN-ID>
 | `wait` | 默认 `true`。打印前等待每个工作进程停驻。 |
 | `timeout` | 允许用于就绪和停驻的毫秒数。默认无。 |
 
-CLI 标志覆盖计划：`--no-wait` 强制 `wait: false`，`--timeout` 覆盖 `timeout`。
+CLI 标志覆盖计划：`--no-wait` 强制 `wait: false`，`--timeout` 覆盖 `timeout`。计划在创建任何东西之前校验：结构无效的计划以 `orchestrate_invalid_plan` 失败，工作进程的名字、种类、模型、参数或团队无效时以对应的智能体错误码失败，因此不会留下任何窗格或 worktree。
 
 使用 `layout: auto` 时，第一个工作进程把调用方窗格向右分割，之后每个工作进程分割前一个工作进程的窗格向下，于是主导在左侧，工作进程在右侧堆叠。`right` 和 `down` 把调用方窗格沿该方向反复分割。带 `worktree` 的工作进程不做分割。
 
-Orbix 创建 worktree，启动所有工作进程，用 `agent send` 发送每个 `task`（工作进程仍在启动时排队），等待每个工作进程停驻（`idle`、`done`、`blocked` 或退出），收集每条回复，并打印一份以工作进程名字为键的报告：
+Orbix 创建 worktree（每个工作进程获得自己的工作区，且不取得焦点），启动所有工作进程，用 `agent send` 发送每个 `task`（工作进程仍在启动时排队），等待每个工作进程停驻（`idle`、`done`、`blocked` 或退出），收集每条回复，并打印一份以工作进程名字为键的报告。在任务将要注入时处于 `blocked` 的工作进程会把任务保留在队列中，并以 `state: "blocked"` 报告。注入后 5 秒内没有回合的工作进程视为已停驻；其回复仍会被收集：
 
 ```json
 {"id":"cli:orchestrate:run","result":{"type":"orchestrate_report","run_id":"r1","status":"done",
@@ -271,16 +273,16 @@ Orbix 创建 worktree，启动所有工作进程，用 `agent send` 发送每个
   "report":null}}}
 ```
 
-运行的 `status` 起初为 `running`，所有工作进程停驻后为 `done`，超时先到时为 `timed_out`（报告是不完整的，工作进程继续运行），`orchestrate stop` 之后为 `stopped`。单个工作进程的 `error`（例如窗格在停驻前关闭时的 `agent_not_found`）绝不中止其他工作进程。无法启动的工作进程会中止整个运行：已创建的工作进程窗格被关闭，命令以 `orchestrate_spawn_failed` 失败。
+运行的 `status` 起初为 `running`，所有工作进程停驻后为 `done`，超时先到时为 `timed_out`（报告是不完整的，工作进程继续运行），`orchestrate stop` 之后为 `stopped`，工作进程无法启动时为 `failed`。单个工作进程的 `error`（例如窗格在停驻前关闭时的 `agent_not_found`）绝不中止其他工作进程。无法启动的工作进程会中止整个运行：已创建的工作进程窗格被关闭，命令以 `orchestrate_spawn_failed` 失败。
 
-`orchestrate status` 打印同一个运行，带有每个工作进程的实时 `agent_status`，以及完成后的报告。运行记录只存在于内存中。`orchestrate stop` 只关闭该运行创建的窗格，其他所有窗格不受影响：
+`workers[]` 的每一项还带有 `terminal_id`、`task_delivery` 和 `cwd`，运行结束后 `report` 中保存报告的 `workers` 对象。`orchestrate status` 打印同一个运行，带有每个工作进程的实时 `agent_status`，以及完成后的报告。运行记录只存在于内存中。`orchestrate stop` 只关闭该运行创建的窗格（包括 worktree 工作进程的根窗格），其他所有窗格不受影响：
 
 ```json
 {"id":"cli:orchestrate:stop","result":{"type":"orchestrate_stopped","run_id":"r1","status":"stopped",
   "closed":["w1:p2","w1:p3"],"errors":{}}}
 ```
 
-`errors` 把无法关闭的窗格 ID 映射到错误码。用户已经关闭的工作进程窗格会被跳过。停止一个已结束的运行只会报告其状态。
+`errors` 把无法关闭的窗格 ID 映射到错误码，例如服务器拒绝关闭 worktree 工作进程的根窗格时为 `confirmation_required`。用户已经关闭的工作进程窗格会被跳过。停止一个已结束的运行只会报告其状态。
 
 ## 错误码
 
@@ -299,7 +301,7 @@ Orbix 创建 worktree，启动所有工作进程，用 `agent send` 发送每个
 | `orchestrate_spawn_failed` | 工作进程无法启动；运行已中止。 |
 | `orchestrate_run_not_found` | 未知的运行 ID。 |
 
-`agent send` 还可能以 `agent_not_found`、`agent_target_ambiguous`、`timeout` 和 `agent_prompt_stalled` 失败。`agent spawn` 返回 `agent start` 的错误（`invalid_agent_name`、`unsupported_agent_kind`、`agent_name_taken`、`agent_pane_busy`、`agent_pane_unavailable`、`agent_start_failed`、`agent_not_ready` 等），外加 `invalid_agent_argument`、`invalid_agent_timeout`、`pane_not_found` 和 `pane_split_failed`。
+`agent send` 还可能以 `agent_not_found`、`agent_target_ambiguous`、`timeout` 和 `agent_prompt_stalled` 失败。`--wait` 与 `--team` 或 `--no-inject` 组合为用法错误（退出码 2）。`agent spawn` 返回 `agent start` 的错误（`invalid_agent_name`、`unsupported_agent_kind`、`agent_name_taken`、`agent_pane_busy`、`agent_pane_unavailable`、`agent_start_failed`、`agent_not_ready` 等），外加 `invalid_agent_argument`、`invalid_agent_timeout`、`pane_not_found` 和 `pane_split_failed`。
 
 ## 安全
 

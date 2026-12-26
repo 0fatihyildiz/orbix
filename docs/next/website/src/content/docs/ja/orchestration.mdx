@@ -36,6 +36,8 @@ orbix agent inbox --wait --timeout 120000
 orbix agent broadcast "Wrap up and reply with a summary." --team backend
 ```
 
+`agent broadcast --team` と `agent send <TEAM> --team` は、同じ方法でチームを宛先にし、メンバーごとに 1 つの結果を返します。`agent send --wait` は `--team` や `--no-inject` と組み合わせられません。
+
 プランを保存して実行します。Orbix は両方のワーカーを起動し、各タスクを配信し、待機するまで待って、1 つのレポートを出力します。
 
 ```bash
@@ -89,7 +91,7 @@ orbix agent spawn <NAME> --kind <KIND> [--model <MODEL>] [--pane <ID>] [--cwd <D
 
 1 つのコマンドで `pane split` → `agent start` → (`agent tag`) → (`agent prompt`) を行います。既定値はユーザーのレイアウトとフォーカスを変えません。
 
-- 分割先は呼び出し元のペイン（`ORBIX_PANE_ID`）の隣、呼び出し元のペインがない場合はフォーカス中のペインです。`--pane` はそのペインの隣に分割し、`--tab` はそのタブのフォーカス中のペインを分割します。
+- 分割先は呼び出し元のペイン（`ORBIX_PANE_ID`）の隣、呼び出し元のペインがない場合はフォーカス中のペインです。`--pane` はそのペインの隣に分割し、`--tab` はそのタブのフォーカス中のペインを分割します。`--tab` は `--pane` と組み合わせられません。
 - 新しいペインは分割先ペインの現在の作業ディレクトリで起動します。`--cwd` で上書きします。
 - `--direction` の既定値は `right` です。`--focus` を渡さない限り、新しいペインはフォーカスを取りません（`--no-focus` は受け付けられ、既定です）。
 - `--timeout` はエージェント起動の準備完了までの上限です（`>3000` かつ `<=300000` ミリ秒、既定 `30000`）。
@@ -114,7 +116,7 @@ orbix agent broadcast "<MESSAGE>" [--team <T>] [--no-inject] [--interrupt]
 ```
 
 - `from` は呼び出し元のペインにいるエージェントです。名前があればその名前、名前のないエージェントなら呼び出し元のペイン ID、呼び出し元のペインにエージェントがいなければ `user` です。
-- `to` は生存中のエージェント名か、エージェントをホストしているペイン ID です。エージェントから人間へのメッセージには `user` も使えます。`--team` を付けると `to` はチーム名になります。
+- `to` は生存中のエージェント名か、エージェントをホストしているペイン ID です。エージェントから人間へのメッセージには `user` も使えます。`user` 宛のメッセージは保存されるだけです（`delivery: "inbox"`、決して注入されません）。レスポンスの `agent` は `null` になります。`--team` を付けると `to` はチーム名になります。
 - 受信箱はメモリ上にあり、上限は 200 件で、最も古いものから捨てられます。エージェントがペインを解放するか、ペインが閉じると破棄されます。
 - 自分自身への送信は `agent_message_self_addressed` で失敗します。
 
@@ -141,7 +143,7 @@ orbix agent send lead "Findings: ..."
   "agent":{"name":"worker","agent_status":"idle","...":"AgentInfo"}}}
 ```
 
-`delivery` は `injected`（今送信した）、`queued`（宛先が待機するのを待っている）、`inbox`（`--no-inject`）のいずれかです。`--wait` を付けると、コマンドは注入と、宛先が次に待機状態になるまでを `--timeout` の範囲で待ち、次を返します。
+`delivery` は `injected`（今送信した）、`queued`（宛先が待機するのを待っている）、`inbox`（`--no-inject`）のいずれかです。`--team` を付けると、レスポンスは後述の `agent_broadcast` の形になります。`--wait` を付けると（`--team` や `--no-inject` とは組み合わせられません。組み合わせると使用法エラーです）、コマンドは注入と、宛先が次に待機状態になるまでを `--timeout` の範囲で待ち、次を返します:
 
 ```json
 {"id":"cli:agent:send","result":{"type":"agent_message_delivered",
@@ -149,7 +151,7 @@ orbix agent send lead "Findings: ..."
   "agent":{"name":"worker","agent_status":"done","...":"AgentInfo"}}}
 ```
 
-`--wait` はまず宛先が待機状態になるのを待ち、それが注入を引き起こします。次に、注入から 5000 ミリ秒以内に `working` または `blocked` の活動が観測されることを要求し、なければ `agent_prompt_stalled` を返します。その後、次の `idle`、`done`、`blocked` を待ちます。`--interrupt` では注入は即時です。`timeout` はメッセージが配信されなかったことを意味しません。盲目的に再送しないでください。
+宛先がキューのメッセージを受け付けないまま待機状態になった場合（例: まだ起動中）、`--wait` は `agent_message_delivered` の代わりに `delivery: "queued"` の `agent_message_sent` を返します。`--wait` はまず宛先が待機状態になるのを待ち、それが注入を引き起こします。次に、注入から 5000 ミリ秒以内に `working` または `blocked` の活動が観測されることを要求し、なければ `agent_prompt_stalled` を返します。その後、次の `idle`、`done`、`blocked` を待ちます。`--interrupt` では注入は即時です。`timeout` はメッセージが配信されなかったことを意味しません。盲目的に再送しないでください。
 
 `agent inbox` は呼び出し元の identity の受信箱を、新しいものほど後にして一覧します。既定では未読のみを返し、それらを `read` にします。`--all` は既読状態を変えずにすべてのメッセージを返します。`--wait` は 1 つ以上のメッセージが存在するまでブロックし、`--timeout` で上限を設けます。JSON が唯一の出力形式で、`--json` は他のツールとの対称性のために受け付けられます。
 
@@ -170,7 +172,7 @@ orbix agent send lead "Findings: ..."
 ]}}
 ```
 
-失敗した宛先は `ok: false` と、代わりに `error: {code, message}` オブジェクトを持ちます。
+各結果は `to`、`ok`、`delivery`、`agent_status`、`message`、`error` を持ちます。失敗した宛先は `ok: false` と、代わりに `error: {code, message}` オブジェクトを持ちます。
 
 ## メッセージヘッダー
 
@@ -214,7 +216,7 @@ orbix orchestrate status <RUN-ID>
 orbix orchestrate stop <RUN-ID>
 ```
 
-`-` は標準入力からプランを読みます。プランは各ワーカーの名前、種類とモデル、送るタスクを指定します。
+`-` は標準入力からプランを読みます。ソケット API には同じ 3 つのメソッド `orchestrate.run`、`orchestrate.status`、`orchestrate.stop` があります。プランは各ワーカーの名前、種類とモデル、送るタスクを指定します。
 
 ```json
 {
@@ -244,11 +246,11 @@ orbix orchestrate stop <RUN-ID>
 | `wait` | 既定は `true`。すべてのワーカーが待機するまで出力を待ちます。 |
 | `timeout` | 準備完了と待機に許されるミリ秒。既定はなし。 |
 
-CLI フラグはプランより優先されます。`--no-wait` は `wait: false` にし、`--timeout` は `timeout` を上書きします。
+CLI フラグはプランより優先されます。`--no-wait` は `wait: false` にし、`--timeout` は `timeout` を上書きします。プランは何かを作成する前に検証されます。構造的に無効なプランは `orchestrate_invalid_plan` で、ワーカーの名前・種類・モデル・引数・チームが不正な場合は対応するエージェントのエラーコードで失敗し、ペインや worktree は残りません。
 
 `layout: auto` では、最初のワーカーが呼び出し元のペインを右に分割し、以降のワーカーは前のワーカーのペインを下に分割します。リードは左に留まり、ワーカーは右に積まれます。`right` と `down` は呼び出し元のペインをその方向に繰り返し分割します。`worktree` を持つワーカーは分割しません。
 
-Orbix は worktree を作成し、すべてのワーカーを起動し、`agent send` で各 `task` を送り（起動中のワーカーにはキュー）、すべてのワーカーが待機する（`idle`、`done`、`blocked`、または終了）のを待ち、各返信を集めて、ワーカー名をキーにしたレポートを出力します。
+Orbix は worktree を作成し（各ワーカーは独自のワークスペースを得ます。フォーカスは移りません）、すべてのワーカーを起動し、`agent send` で各 `task` を送り（起動中のワーカーにはキュー）、すべてのワーカーが待機する（`idle`、`done`、`blocked`、または終了）のを待ち、各返信を集めて、ワーカー名をキーにしたレポートを出力します。タスクを注入する時点で `blocked` のワーカーはタスクをキューに保持し、`state: "blocked"` として報告されます。注入後 5 秒以内にターンが見られないワーカーは待機状態とみなされ、返信は引き続き収集されます。
 
 ```json
 {"id":"cli:orchestrate:run","result":{"type":"orchestrate_report","run_id":"r1","status":"done",
@@ -271,16 +273,16 @@ Orbix は worktree を作成し、すべてのワーカーを起動し、`agent 
   "report":null}}}
 ```
 
-実行の `status` は `running` から始まり、すべてのワーカーが待機すると `done`、先にタイムアウトが来ると `timed_out`（レポートは部分的で、ワーカーは動き続けます）、`orchestrate stop` の後は `stopped` です。ペインが閉じたために起こる `agent_not_found` などのワーカーごとの `error` は、他のワーカーを中止しません。起動できなかったワーカーは実行を中止させます。作成済みのワーカーペインは閉じられ、コマンドは `orchestrate_spawn_failed` で失敗します。
+実行の `status` は `running` から始まり、すべてのワーカーが待機すると `done`、先にタイムアウトが来ると `timed_out`（レポートは部分的で、ワーカーは動き続けます）、`orchestrate stop` の後は `stopped`、ワーカーを起動できなかった場合は `failed` です。ペインが閉じたために起こる `agent_not_found` などのワーカーごとの `error` は、他のワーカーを中止しません。起動できなかったワーカーは実行を中止させます。作成済みのワーカーペインは閉じられ、コマンドは `orchestrate_spawn_failed` で失敗します。
 
-`orchestrate status` は同じ実行を、各ワーカーのライブの `agent_status` と、終了後はレポート付きで出力します。実行はメモリにのみ存在します。`orchestrate stop` はその実行が作成したペインだけを閉じ、他のペインには触れません。
+`workers[]` の各項目は `terminal_id`、`task_delivery`、`cwd` も持ち、実行が終了すると `report` にレポートの `workers` オブジェクトが入ります。`orchestrate status` は同じ実行を、各ワーカーのライブの `agent_status` と、終了後はレポート付きで出力します。実行はメモリにのみ存在します。`orchestrate stop` はその実行が作成したペインだけを閉じ（worktree ワーカーのルートペインを含む）、他のペインには触れません。
 
 ```json
 {"id":"cli:orchestrate:stop","result":{"type":"orchestrate_stopped","run_id":"r1","status":"stopped",
   "closed":["w1:p2","w1:p3"],"errors":{}}}
 ```
 
-`errors` は、閉じられなかったペインのペイン ID をエラーコードに対応づけます。ユーザーがすでに閉じたワーカーペインはスキップされます。終了済みの実行を停止しても、状態を報告するだけです。
+`errors` は、閉じられなかったペインのペイン ID をエラーコードに対応づけます。サーバーが worktree ワーカーのルートペインのクローズを拒否した場合は `confirmation_required` です。ユーザーがすでに閉じたワーカーペインはスキップされます。終了済みの実行を停止しても、状態を報告するだけです。
 
 ## エラーコード
 
@@ -299,7 +301,7 @@ Orbix は worktree を作成し、すべてのワーカーを起動し、`agent 
 | `orchestrate_spawn_failed` | ワーカーを起動できず、実行が中止されました。 |
 | `orchestrate_run_not_found` | 不明な実行 ID です。 |
 
-`agent send` はほかに `agent_not_found`、`agent_target_ambiguous`、`timeout`、`agent_prompt_stalled` で失敗することもあります。`agent spawn` は `agent start` のエラー（`invalid_agent_name`、`unsupported_agent_kind`、`agent_name_taken`、`agent_pane_busy`、`agent_pane_unavailable`、`agent_start_failed`、`agent_not_ready` など）に加え、`invalid_agent_argument`、`invalid_agent_timeout`、`pane_not_found`、`pane_split_failed` を返します。
+`agent send` はほかに `agent_not_found`、`agent_target_ambiguous`、`timeout`、`agent_prompt_stalled` で失敗することもあります。`--wait` を `--team` や `--no-inject` と組み合わせると使用法エラー（終了コード 2）です。`agent spawn` は `agent start` のエラー（`invalid_agent_name`、`unsupported_agent_kind`、`agent_name_taken`、`agent_pane_busy`、`agent_pane_unavailable`、`agent_start_failed`、`agent_not_ready` など）に加え、`invalid_agent_argument`、`invalid_agent_timeout`、`pane_not_found`、`pane_split_failed` を返します。
 
 ## 安全性
 
