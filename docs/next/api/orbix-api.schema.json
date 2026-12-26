@@ -1338,6 +1338,83 @@
           ],
           "type": "object"
         },
+        "AgentSpawnParams": {
+          "properties": {
+            "args": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "caller_pane_id": {
+              "description": "The pane the caller runs in; the server splits beside it by default.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "direction": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/SplitDirection"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "focus": {
+              "default": false,
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "pane_id": {
+              "description": "Pane to split; the server falls back to `caller_pane_id`, then the focused pane.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tab_id": {
+              "description": "Split the focused pane of this tab instead of `pane_id`/`caller_pane_id`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeout_ms": {
+              "description": "Startup readiness timeout in milliseconds, as for `agent.start`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "kind"
+          ],
+          "type": "object"
+        },
         "AgentStartParams": {
           "properties": {
             "args": {
@@ -5415,6 +5492,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/AgentStartParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.spawn",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentSpawnParams"
             }
           },
           "required": [
@@ -9537,6 +9630,33 @@
               },
               "required": [
                 "type",
+                "agent",
+                "argv"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "agent": {
+                  "$ref": "#/schemas/success_response/$defs/AgentInfo"
+                },
+                "argv": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "pane": {
+                  "$ref": "#/schemas/success_response/$defs/PaneInfo"
+                },
+                "type": {
+                  "const": "agent_spawned",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "pane",
                 "agent",
                 "argv"
               ],

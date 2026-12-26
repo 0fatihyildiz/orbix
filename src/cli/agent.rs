@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
 use crate::api::schema::{
-    AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentStartParams,
-    AgentTarget, AgentWaitParams, EmptyParams, ErrorBody, ErrorResponse, Method,
-    PaneProcessInfoParams, PaneTarget, Request,
+    AgentPromptParams, AgentPromptWaitOptions, AgentReadParams, AgentRenameParams,
+    AgentSendKeysParams, AgentSpawnParams, AgentStartParams, AgentTarget, AgentWaitParams,
+    EmptyParams, ErrorBody, ErrorResponse, Method, PaneProcessInfoParams, PaneTarget, Request,
 };
 
 const AGENT_START_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -60,6 +60,7 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Wait(params) => agent_wait(params),
         Operation::Prompt(params) => agent_prompt(params),
         Operation::Start(params) => agent_start(params),
+        Operation::Spawn(params) => agent_spawn(params),
         Operation::Attach(params) => agent_attach(params),
         Operation::Explain(params) => agent_explain(params),
     }
@@ -347,6 +348,76 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
             print_agent_transport_error(err, "cli:agent:start", "agent_start_transport_failed")
         }
     }
+}
+
+fn agent_spawn(params: AgentSpawnParams) -> std::io::Result<i32> {
+    let mut params = params;
+    params.caller_pane_id = crate::cli::target::caller_pane_id();
+    let Some(expected_kind) = crate::detect::parse_agent_label(&params.kind) else {
+        eprintln!("unsupported interactive agent kind: {}", params.kind);
+        return Ok(2);
+    };
+    let expected_kind = crate::detect::agent_label(expected_kind).to_string();
+    let timeout = Duration::from_millis(params.timeout_ms.unwrap_or(30_000));
+    let prompt = params.prompt.clone().filter(|prompt| !prompt.is_empty());
+    let wait_for_prompt = params.wait && prompt.is_some();
+    let name = params.name.clone();
+    let mut response = super::send_request(&Request {
+        id: "cli:agent:spawn".into(),
+        method: Method::AgentSpawn(params),
+    })?;
+    if response.get("error").is_some() {
+        return super::print_response(&response);
+    }
+    let pane_id = response["result"]["pane"]["pane_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let Some(terminal_id) = response["result"]["agent"]["terminal_id"]
+        .as_str()
+        .map(str::to_owned)
+    else {
+        return super::print_response(&cli_agent_error(
+            "cli:agent:spawn",
+            "agent_spawn_failed",
+            "agent spawn response did not include terminal_id",
+        ));
+    };
+    let agent = match wait_for_named_agent(&name, &pane_id, timeout, &expected_kind, &terminal_id) {
+        Ok(Ok(agent)) => agent,
+        Ok(Err(error)) => return super::print_response(&error),
+        Err(err) => {
+            return print_agent_transport_error(
+                err,
+                "cli:agent:spawn",
+                "agent_spawn_transport_failed",
+            )
+        }
+    };
+    response["result"]["agent"] = agent;
+    let Some(prompt) = prompt else {
+        return super::print_response(&response);
+    };
+    let prompted = super::send_request(&Request {
+        id: "cli:agent:spawn:prompt".into(),
+        method: Method::AgentPrompt(AgentPromptParams {
+            target: name,
+            text: prompt,
+            wait: wait_for_prompt.then(|| AgentPromptWaitOptions {
+                until: Vec::new(),
+                timeout_ms: None,
+                submission_deadline: None,
+            }),
+        }),
+    })?;
+    if prompted.get("error").is_some() {
+        // The agent keeps running under its name; the caller can inspect it with agent get.
+        return super::print_response(&prompted);
+    }
+    if wait_for_prompt {
+        response["result"]["agent"] = prompted["result"]["agent"].clone();
+    }
+    super::print_response(&response)
 }
 
 fn agent_list() -> std::io::Result<i32> {

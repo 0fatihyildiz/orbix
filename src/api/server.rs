@@ -585,6 +585,10 @@ fn handle_request(
         });
     }
 
+    if let Method::AgentSpawn(params) = request.method {
+        return super::agent_spawn::spawn_agent(request.id, params, api_tx);
+    }
+
     if matches!(&request.method, Method::ClientShellSurfaceSet(_)) {
         return error_response_json(
             request.id,

@@ -329,6 +329,30 @@ pub(super) fn run_cli(socket_path: &Path, args: &[&str]) -> std::process::Output
     command.output().unwrap()
 }
 
+pub(super) fn run_cli_with_env(
+    socket_path: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_orbix"));
+    command.args(args);
+    command.env("ORBIX_SOCKET_PATH", socket_path);
+    // Caller context is explicit: a test host running inside Orbix must not leak its pane.
+    command.env_remove("ORBIX_PANE_ID");
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    command.output().unwrap()
+}
+
+pub(super) fn run_cli_json_with_env(
+    socket_path: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> serde_json::Value {
+    parse_cli_json_output(args, run_cli_with_env(socket_path, args, envs))
+}
+
 pub(super) fn run_cli_in_dir(
     socket_path: &Path,
     args: &[&str],

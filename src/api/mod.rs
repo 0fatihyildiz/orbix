@@ -1,3 +1,4 @@
+mod agent_spawn;
 pub mod client;
 mod event_hub;
 pub mod schema;

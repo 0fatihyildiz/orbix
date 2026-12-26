@@ -1,0 +1,287 @@
+//! `agent.spawn`: split a pane and start a named agent in it.
+//!
+//! Runs on the api connection thread so the fresh pane's shell gets a moment to
+//! initialize without blocking the app loop; it composes the same `pane.split`
+//! and `agent.start` methods a CLI caller would use.
+
+use std::time::{Duration, Instant};
+
+use crate::api::schema::{
+    AgentSpawnParams, AgentStartParams, ErrorResponse, Method, PaneInfo, PaneListParams,
+    PaneSplitParams, Request, ResponseResult, SplitDirection, SuccessResponse,
+};
+use crate::api::server::{dispatch_to_app_with_timeout, APP_RESPONSE_TIMEOUT};
+use crate::api::ApiRequestSender;
+
+/// Matches the CLI's `agent start` window for a pane shell that is still initializing.
+const PANE_SHELL_READINESS_RETRY_TIMEOUT: Duration = Duration::from_secs(2);
+const PANE_SHELL_READINESS_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Either the decoded success result or the encoded error response (id rewritten to the caller's).
+type Dispatched = Result<ResponseResult, String>;
+
+pub(crate) fn spawn_agent(
+    request_id: String,
+    params: AgentSpawnParams,
+    api_tx: &ApiRequestSender,
+) -> String {
+    let AgentSpawnParams {
+        name,
+        kind,
+        model,
+        pane_id,
+        tab_id,
+        cwd,
+        direction,
+        focus,
+        timeout_ms,
+        args,
+        caller_pane_id,
+        ..
+    } = params;
+    let direction = direction.unwrap_or(SplitDirection::Right);
+    let target_pane_id = match tab_id {
+        Some(tab_id) => match focused_pane_in_tab(&request_id, &tab_id, api_tx) {
+            Ok(pane_id) => Some(pane_id),
+            Err(response) => return response,
+        },
+        None => pane_id.or(caller_pane_id),
+    };
+
+    let split = dispatch(
+        &request_id,
+        "split",
+        Method::PaneSplit(PaneSplitParams {
+            workspace_id: None,
+            target_pane_id,
+            direction,
+            ratio: None,
+            cwd,
+            focus,
+            right_click: Default::default(),
+            env: Default::default(),
+        }),
+        api_tx,
+    );
+    let pane = match split {
+        Ok(ResponseResult::PaneInfo { pane }) => pane,
+        Ok(_) => return unexpected_response(&request_id, "pane.split"),
+        Err(response) => return response,
+    };
+
+    let start_params = AgentStartParams {
+        name,
+        kind,
+        model,
+        pane_id: pane.pane_id.clone(),
+        args,
+        timeout_ms,
+    };
+    let (agent, argv) = match start_when_shell_ready(&request_id, &pane, start_params, api_tx) {
+        Ok(ResponseResult::AgentStarted { agent, argv }) => (agent, argv),
+        Ok(_) => return unexpected_response(&request_id, "agent.start"),
+        Err(response) => {
+            // The split was ours alone; a failed start must not leave a stray pane behind.
+            let _ = dispatch(
+                &request_id,
+                "close",
+                Method::PaneClose(crate::api::schema::PaneTarget {
+                    pane_id: pane.pane_id.clone(),
+                }),
+                api_tx,
+            );
+            return response;
+        }
+    };
+    encode_success(
+        request_id,
+        ResponseResult::AgentSpawned { pane, agent, argv },
+    )
+}
+
+/// A brand-new pane's shell may still be exec'ing or sourcing its rc files when the
+/// start lands, so `agent_pane_busy` is retried while the pane still shows the
+/// terminal the split created. Any other pane would be someone else's by then.
+fn start_when_shell_ready(
+    request_id: &str,
+    pane: &PaneInfo,
+    params: AgentStartParams,
+    api_tx: &ApiRequestSender,
+) -> Dispatched {
+    let deadline = Instant::now() + PANE_SHELL_READINESS_RETRY_TIMEOUT;
+    loop {
+        let error = match dispatch(
+            request_id,
+            "start",
+            Method::AgentStart(params.clone()),
+            api_tx,
+        ) {
+            Ok(result) => return Ok(result),
+            Err(response) => response,
+        };
+        let retryable = error_code(&error).as_deref() == Some("agent_pane_busy")
+            && Instant::now() < deadline
+            && pane_terminal_id(request_id, &pane.pane_id, api_tx).as_deref()
+                == Some(pane.terminal_id.as_str());
+        if !retryable {
+            return Err(error);
+        }
+        std::thread::sleep(
+            PANE_SHELL_READINESS_POLL_INTERVAL
+                .min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
+}
+
+fn focused_pane_in_tab(
+    request_id: &str,
+    tab_id: &str,
+    api_tx: &ApiRequestSender,
+) -> Result<String, String> {
+    let panes = match dispatch(
+        request_id,
+        "panes",
+        Method::PaneList(PaneListParams { workspace_id: None }),
+        api_tx,
+    ) {
+        Ok(ResponseResult::PaneList { panes }) => panes,
+        Ok(_) => return Err(unexpected_response(request_id, "pane.list")),
+        Err(response) => return Err(response),
+    };
+    panes
+        .into_iter()
+        .find(|pane| pane.tab_id == tab_id && pane.focused)
+        .map(|pane| pane.pane_id)
+        .ok_or_else(|| {
+            encode_error(
+                request_id,
+                "tab_not_found",
+                format!("tab {tab_id} has no focused pane to split"),
+            )
+        })
+}
+
+fn pane_terminal_id(request_id: &str, pane_id: &str, api_tx: &ApiRequestSender) -> Option<String> {
+    let ResponseResult::PaneInfo { pane } = dispatch(
+        request_id,
+        "pane",
+        Method::PaneGet(crate::api::schema::PaneTarget {
+            pane_id: pane_id.to_owned(),
+        }),
+        api_tx,
+    )
+    .ok()?
+    else {
+        return None;
+    };
+    Some(pane.terminal_id)
+}
+
+fn dispatch(
+    request_id: &str,
+    suffix: &str,
+    method: Method,
+    api_tx: &ApiRequestSender,
+) -> Dispatched {
+    let response = dispatch_to_app_with_timeout(
+        Request {
+            id: format!("{request_id}:{suffix}"),
+            method,
+        },
+        api_tx,
+        Some(APP_RESPONSE_TIMEOUT),
+    );
+    let mut value: serde_json::Value = serde_json::from_str(&response).unwrap_or_else(|_| {
+        serde_json::json!({
+            "id": request_id,
+            "error": {"code": "server_unavailable", "message": "unreadable app response"}
+        })
+    });
+    if value.get("error").is_some() {
+        value["id"] = serde_json::Value::String(request_id.to_owned());
+        return Err(value.to_string());
+    }
+    match serde_json::from_value::<SuccessResponse>(value) {
+        Ok(success) => Ok(success.result),
+        Err(_) => Err(unexpected_response(request_id, "app")),
+    }
+}
+
+fn error_code(error_response: &str) -> Option<String> {
+    serde_json::from_str::<ErrorResponse>(error_response)
+        .ok()
+        .map(|error| error.error.code)
+}
+
+fn encode_success(request_id: String, result: ResponseResult) -> String {
+    serde_json::to_string(&SuccessResponse {
+        id: request_id,
+        result,
+    })
+    .unwrap_or_else(|_| {
+        r#"{"id":"","error":{"code":"internal_error","message":"failed to encode response"}}"#
+            .to_string()
+    })
+}
+
+fn encode_error(request_id: &str, code: &str, message: impl std::fmt::Display) -> String {
+    serde_json::to_string(&ErrorResponse {
+        id: request_id.to_owned(),
+        error: crate::api::schema::ErrorBody {
+            code: code.to_owned(),
+            message: message.to_string(),
+        },
+    })
+    .unwrap_or_else(|_| {
+        r#"{"id":"","error":{"code":"serialization_error","message":"failed to serialize endpoint response"}}"#
+            .to_string()
+    })
+}
+
+fn unexpected_response(request_id: &str, method: &str) -> String {
+    encode_error(
+        request_id,
+        "internal_error",
+        format!("{method} returned an unexpected result"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_surfaces_app_errors_with_the_caller_request_id() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<crate::api::ApiRequestMessage>();
+        runtime.spawn(async move {
+            while let Some(message) = rx.recv().await {
+                let _ = message.respond_to.send(
+                    r#"{"id":"other","error":{"code":"agent_pane_busy","message":"busy"}}"#
+                        .to_owned(),
+                );
+            }
+        });
+        let error = runtime
+            .block_on(async {
+                dispatch(
+                    "req",
+                    "start",
+                    Method::PaneClose(crate::api::schema::PaneTarget {
+                        pane_id: "w1:p1".into(),
+                    }),
+                    &tx,
+                )
+            })
+            .err()
+            .expect("app errors are returned as encoded responses");
+        let error: ErrorResponse = serde_json::from_str(&error).unwrap();
+        assert_eq!(error.id, "req");
+        assert_eq!(error.error.code, "agent_pane_busy");
+        assert_eq!(error_code("not json"), None);
+    }
+}

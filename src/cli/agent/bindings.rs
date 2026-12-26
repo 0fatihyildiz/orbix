@@ -2,11 +2,12 @@ use clap::{ArgGroup, ArgMatches, Command};
 
 use crate::api::schema::agents::{
     AgentPromptProjection, AgentPromptWaitProjection, AgentReadProjection, AgentRenameProjection,
-    AgentSendKeysProjection, AgentStartProjection, AgentWaitProjection,
+    AgentSendKeysProjection, AgentSpawnProjection, AgentStartProjection, AgentWaitProjection,
 };
 use crate::api::schema::{
-    AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentStartParams,
-    AgentStatus, AgentTarget, AgentWaitParams, ReadFormat, ReadSource, READ_FORMATS, READ_SOURCES,
+    AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentSpawnParams,
+    AgentStartParams, AgentStatus, AgentTarget, AgentWaitParams, ReadFormat, ReadSource,
+    READ_FORMATS, READ_SOURCES,
 };
 pub(crate) use crate::cli::projection::optional_text;
 use crate::cli::projection::{
@@ -171,6 +172,14 @@ pub(crate) fn pane() -> Input<String> {
     .help("Existing pane at an interactive shell prompt")
 }
 
+pub(crate) fn optional_pane() -> Input<Option<String>> {
+    Input::value("pane", "ID", |slot, value| {
+        *slot = Some(super::super::normalize_pane_id(value));
+        Ok(())
+    })
+    .help("Split beside this pane instead of the calling pane")
+}
+
 pub(crate) fn rename_name() -> Input<Option<String>> {
     Input::positional("name", 1, |slot, value| {
         *slot = Some(value.to_owned());
@@ -262,6 +271,7 @@ pub(crate) enum Operation {
     Wait(AgentWaitParams),
     Prompt(AgentPromptParams),
     Start(AgentStartParams),
+    Spawn(AgentSpawnParams),
     Attach(Attach),
     Explain(Explain),
 }
@@ -296,6 +306,9 @@ pub(crate) fn command() -> Command {
         .subcommand(leaf("start", AgentStartProjection::arguments(), "Start a supported interactive agent in an existing pane")
             .override_usage("orbix agent start <NAME> --kind <KIND> --pane <ID> [OPTIONS] [-- [AGENT_ARG]...]")
             .after_help("The pane must be at its interactive shell prompt. Success means the expected agent was detected in the same terminal and is ready for input.\n\nnext: orbix agent prompt <TARGET> <TEXT> --wait"))
+        .subcommand(leaf("spawn", AgentSpawnProjection::arguments(), "Split a pane, start an agent in it, and optionally prompt it")
+            .override_usage("orbix agent spawn <NAME> --kind <KIND> [OPTIONS] [-- [AGENT_ARG]...]")
+            .after_help("Splits beside the calling pane (ORBIX_PANE_ID) in that pane's cwd without taking focus, then waits until the agent is ready for input. A failed start closes the pane again.\n\nnext: orbix agent send <NAME> \"<message>\""))
         .subcommand(leaf("attach", AttachProjection::arguments(), "Attach directly to an agent terminal")
             .override_usage("orbix agent attach <TARGET> [OPTIONS]"))
         .subcommand(leaf("explain", ExplainProjection::arguments(), "Explain agent detection state")
@@ -327,6 +340,7 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
             Operation::Prompt(params)
         }
         "start" => Operation::Start(AgentStartProjection::from_matches(matches)?),
+        "spawn" => Operation::Spawn(AgentSpawnProjection::from_matches(matches)?),
         "attach" => Operation::Attach(AttachProjection::from_matches(matches)?),
         "explain" => Operation::Explain(ExplainProjection::from_matches(matches)?),
         _ => return Err(ParseError::Usage(format!("unknown agent command: {name}"))),

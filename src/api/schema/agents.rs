@@ -2,9 +2,11 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::common::{AgentStatus, ReadFormat, ReadSource};
+use super::common::{AgentStatus, ReadFormat, ReadSource, SplitDirection};
 use crate::cli::agent::bindings;
-use crate::cli::projection::{cli_params, Field};
+use crate::cli::projection::{
+    boolean, choices, cli_params, optional_text, parse_choice, Field, Input,
+};
 
 cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -195,6 +197,53 @@ cli_params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub timeout_ms: Option<u64> => Field::new(None).input(bindings::timeout()
             .help("Wait for interactive readiness (default: 30000; max: 300000)")),
+    }
+}
+
+cli_params! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct AgentSpawnParams => AgentSpawnProjection {
+        pub name: String => Field::new(String::new()).input(bindings::text_position("name", "NAME", 0)),
+        pub kind: String => Field::new(String::new()).input(bindings::kind()),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model: Option<String> => bindings::model(),
+        /// Pane to split; the server falls back to `caller_pane_id`, then the focused pane.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub pane_id: Option<String> => Field::new(None).input(bindings::optional_pane()),
+        /// Split the focused pane of this tab instead of `pane_id`/`caller_pane_id`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tab_id: Option<String> => Field::new(None).input(optional_text("tab", "ID")
+            .configure(|arg| arg.conflicts_with("pane"))),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cwd: Option<String> => Field::new(None).input(optional_text("cwd", "PATH").path()),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub direction: Option<SplitDirection> => Field::new(None).input(Input::value("direction", "DIRECTION", |slot, value| {
+            *slot = Some(parse_choice(crate::cli::pane::bindings::SPLITS, "split direction", value)?);
+            Ok(())
+        }).configure(|arg| choices(arg, crate::cli::pane::bindings::SPLITS))),
+        #[serde(default)]
+        pub focus: bool => Field::new(false).input(boolean("focus", true)).input(boolean("no-focus", false)),
+        /// Startup readiness timeout in milliseconds, as for `agent.start`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub timeout_ms: Option<u64> => Field::new(None).input(bindings::timeout()
+            .help("Wait for interactive readiness (default: 30000; max: 300000)")),
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub args: Vec<String> => Field::new(Vec::new()).input(bindings::agent_args()),
+        /// The pane the caller runs in; the server splits beside it by default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        /// CLI-only: prompt submitted once the agent is ready.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub prompt: Option<String> => Field::new(None).input(optional_text("prompt", "TEXT").verbatim()
+            .configure(|arg| arg.help("Submit this prompt once the agent is ready"))),
+        /// CLI-only: wait for the prompt's settled state, like `agent prompt --wait`.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub wait: bool => Field::new(false).input(Input::flag("wait", |slot, _| {
+            *slot = true;
+            Ok(())
+        }).configure(|arg| arg.requires("prompt").help("Wait for the prompted agent to settle"))),
     }
 }
 

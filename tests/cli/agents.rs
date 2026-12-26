@@ -490,6 +490,151 @@ fn agent_start_command_works() {
 }
 
 #[test]
+fn agent_spawn_splits_starts_and_prompts_without_stealing_focus() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let bin = base.join("bin");
+    let captured_args = base.join("pi-args");
+    let captured_prompts = base.join("pi-prompts");
+    fs::create_dir_all(&bin).unwrap();
+    let fake_pi = bin.join("pi");
+    fs::write(
+        &fake_pi,
+        format!(
+            "#!/bin/sh\nfor arg in \"$@\"; do printf '%s %s\\n' \"$ORBIX_PANE_ID\" \"$arg\" >> '{0}'; done\nexport ORBIX_AGENT=pi\n'{1}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-pi --agent pi --state idle >/dev/null\nwhile IFS= read -r prompt; do\n  printf '%s\\n' \"$prompt\" >> '{2}'\ndone\n",
+            captured_args.display(),
+            env!("CARGO_BIN_EXE_orbix"),
+            captured_prompts.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let lead_pane = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let caller = [("ORBIX_PANE_ID", lead_pane.as_str())];
+
+    let spawned = run_cli_json_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "spawn",
+            "worker",
+            "--kind",
+            "pi",
+            "--model",
+            "sonnet",
+            "--timeout",
+            "8000",
+            "--",
+            "--no-session",
+        ],
+        &caller,
+    );
+    assert_eq!(spawned["result"]["type"], "agent_spawned");
+    let worker_pane = spawned["result"]["pane"]["pane_id"].as_str().unwrap();
+    assert_ne!(worker_pane, lead_pane);
+    assert_eq!(spawned["result"]["pane"]["focused"], false);
+    assert_eq!(
+        spawned["result"]["pane"]["cwd"],
+        base.to_str().unwrap(),
+        "the split inherits the calling pane's cwd"
+    );
+    assert_eq!(spawned["result"]["agent"]["name"], "worker");
+    assert_eq!(spawned["result"]["agent"]["agent"], "pi");
+    assert_eq!(spawned["result"]["agent"]["model"], "sonnet");
+    assert_eq!(spawned["result"]["agent"]["interactive_ready"], true);
+    assert_eq!(spawned["result"]["agent"]["pane_id"], worker_pane);
+    assert_eq!(
+        spawned["result"]["argv"],
+        serde_json::json!(["pi", "--model", "sonnet", "--no-session"])
+    );
+    let panes = run_cli_json(&socket_path, &["pane", "list"])["result"]["panes"].clone();
+    assert_eq!(panes.as_array().unwrap().len(), 2);
+    let lead = panes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pane| pane["pane_id"] == lead_pane)
+        .unwrap();
+    assert_eq!(lead["focused"], true, "spawn must not move focus");
+    assert_eq!(
+        fs::read_to_string(&captured_args).unwrap(),
+        format!("{worker_pane} --model\n{worker_pane} sonnet\n{worker_pane} --no-session\n"),
+        "the fake agent receives the native flag before its own args"
+    );
+
+    let duplicate = run_cli_with_env(
+        &socket_path,
+        &["agent", "spawn", "worker", "--kind", "pi"],
+        &caller,
+    );
+    assert_eq!(duplicate.status.code(), Some(1));
+    let duplicate: serde_json::Value = serde_json::from_slice(&duplicate.stderr).unwrap();
+    assert_eq!(duplicate["error"]["code"], "agent_name_taken");
+    assert_eq!(
+        run_cli_json(&socket_path, &["pane", "list"])["result"]["panes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "a failed spawn must not leave a pane behind"
+    );
+
+    let missing = run_cli_with_env(
+        &socket_path,
+        &[
+            "agent", "spawn", "third", "--kind", "pi", "--pane", "w999:p1",
+        ],
+        &caller,
+    );
+    assert_eq!(missing.status.code(), Some(1));
+    let missing: serde_json::Value = serde_json::from_slice(&missing.stderr).unwrap();
+    assert_eq!(missing["error"]["code"], "pane_not_found");
+
+    let prompted = run_cli_json_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "spawn",
+            "second",
+            "--kind",
+            "pi",
+            "--prompt",
+            "ping second",
+            "--timeout",
+            "8000",
+        ],
+        &caller,
+    );
+    assert_eq!(prompted["result"]["agent"]["name"], "second");
+    assert_ne!(prompted["result"]["pane"]["pane_id"], worker_pane);
+    assert!(wait_until(
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        || {
+            fs::read_to_string(&captured_prompts)
+                .map(|prompts| prompts.lines().any(|line| line == "ping second"))
+                .unwrap_or(false)
+        }
+    ));
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
 fn agent_kinds_lists_model_flags_in_json_and_text() {
     let base = unique_test_dir();
     let config_home = base.join("config");

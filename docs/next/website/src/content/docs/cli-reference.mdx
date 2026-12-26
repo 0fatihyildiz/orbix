@@ -349,6 +349,7 @@ orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
 orbix agent attach <target> [--takeover]
 orbix agent start <name> --kind KIND [--model MODEL] --pane ID [--timeout MS] [-- <agent-args...>]
+orbix agent spawn <name> --kind KIND [--model MODEL] [--pane ID] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
 orbix agent explain <target> [--json|--verbose]
 orbix agent explain --file PATH --agent LABEL [--json|--verbose]
 ```
@@ -360,6 +361,8 @@ Agent targets are either a unique live agent name or the pane ID that currently 
 `--model MODEL` adds the kind's native model flag and value to the agent command, before any arguments after `--`: `claude --model sonnet`, `codex --model gpt-5.1`, `gemini --model gemini-3-pro`, `opencode --model anthropic/claude-sonnet-4-5`. Orbix passes the value through unchanged and does not validate model ids. The started agent's `model` appears in `agent list`, `agent get`, and the `agent_started` response. `mastracode` has no model flag; passing `--model` for it returns `agent_model_unsupported`.
 
 `orbix agent kinds` lists every supported kind with its executable, native model flag, and the environment variable that kind's own CLI reads for its default model (for example `ANTHROPIC_MODEL` for `claude`); `-` marks a kind without one. `--json` returns the same catalog as the `agent.kinds` socket method, whose `kinds[].model_flag` and `kinds[].default_model_env` are `null` when absent.
+
+`agent spawn` is the one-step form of the split → start sequence a coordinating agent otherwise types by hand. It splits beside the calling pane (`ORBIX_PANE_ID`), or beside `--pane ID`, or beside the focused pane of `--tab ID`, inherits that pane's working directory unless `--cwd DIR` says otherwise, splits right unless `--direction down`, and never moves focus unless `--focus` is given. It then starts the agent exactly like `agent start` (same `--model`, `--timeout`, and `--` argument rules), waits until the agent is ready for input, and submits `--prompt TEXT` when given; add `--wait` to also wait for that prompt to settle, with the same `agent_prompt_stalled`/`timeout` outcomes as `agent prompt --wait`. If the start fails, the pane it created is closed again. The response is `agent_spawned` with the new `pane`, the started `agent`, and the `argv` that was launched.
 
 A successful start returns only after the expected agent owns the same terminal and is ready for interactive input. If detection reports `blocked` during startup, the command returns `agent_not_ready` immediately. The name remains available for `agent read` and `agent send-keys`, and becomes ready for prompts after detection reports `idle`. The default startup timeout is 30000 milliseconds; explicit values must be greater than 3000 and no more than 300000.
 

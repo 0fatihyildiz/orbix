@@ -20,6 +20,7 @@ fn params(args: &[&str]) -> serde_json::Value {
         Operation::Wait(params) => Method::AgentWait(params),
         Operation::Prompt(params) => Method::AgentPrompt(params),
         Operation::Start(params) => Method::AgentStart(params),
+        Operation::Spawn(params) => Method::AgentSpawn(params),
         _ => panic!("expected API params"),
     };
     serde_json::to_value(Request {
@@ -157,6 +158,61 @@ fn agent_projection_raw_vectors_and_start_defaults() {
         ]),
         serde_json::json!({"name":"name", "kind":"codex", "pane_id":"1", "timeout_ms":0, "args":["--help","two words","","--"]})
     );
+}
+
+#[test]
+fn agent_projection_spawn_defaults_and_overrides() {
+    assert_eq!(
+        params(&["spawn", "name", "--kind", "pi"]),
+        serde_json::json!({"name":"name", "kind":"pi", "focus":false})
+    );
+    assert_eq!(
+        params(&[
+            "spawn",
+            "name",
+            "--kind",
+            "codex",
+            "--model",
+            "gpt-5.1",
+            "--pane",
+            "w1:p3",
+            "--cwd",
+            "/repo",
+            "--direction",
+            "down",
+            "--focus",
+            "--timeout",
+            "8000",
+            "--prompt",
+            "review --wait",
+            "--wait",
+            "--",
+            "--full-auto",
+            "--model",
+            "x"
+        ]),
+        serde_json::json!({
+            "name":"name", "kind":"codex", "model":"gpt-5.1", "pane_id":"w1:p3", "cwd":"/repo",
+            "direction":"down", "focus":true, "timeout_ms":8000, "args":["--full-auto","--model","x"]
+        })
+    );
+    let Operation::Spawn(spawned) = parse(&[
+        "spawn", "name", "--kind", "codex", "--prompt", "review", "--wait",
+    ])
+    .unwrap() else {
+        panic!("spawn")
+    };
+    assert_eq!(spawned.prompt.as_deref(), Some("review"));
+    assert!(spawned.wait);
+    assert!(matches!(
+        parse(&["spawn", "name", "--kind", "pi", "--pane", "a", "--tab", "b"]),
+        Err(ParseError::Clap(error)) if error.exit_code() == 2
+    ));
+    // --wait only qualifies a prompt.
+    assert!(matches!(
+        parse(&["spawn", "name", "--kind", "pi", "--wait"]),
+        Err(ParseError::Clap(error)) if error.exit_code() == 2
+    ));
 }
 
 #[test]

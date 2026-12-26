@@ -101,6 +101,11 @@ pub enum ResponseResult {
         agent: AgentInfo,
         argv: Vec<String>,
     },
+    AgentSpawned {
+        pane: PaneInfo,
+        agent: AgentInfo,
+        argv: Vec<String>,
+    },
     AgentPrompted {
         agent: AgentInfo,
     },
