@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use clap::{ArgMatches, Command};
+use clap::{ArgGroup, ArgMatches, Command};
 use serde::Serialize;
 use serde_json::json;
 
@@ -73,23 +73,36 @@ cli_projection! {
 }
 
 pub(crate) struct Answer {
-    pub(crate) target: String,
+    pub(crate) target: Option<String>,
+    pub(crate) all: bool,
     pub(crate) keys: Vec<String>,
     pub(crate) text: Option<String>,
+    pub(crate) workspace: Option<String>,
+    pub(crate) team: Option<String>,
 }
 
 cli_projection! {
     AnswerProjection for Answer {
-        target => Field::new(String::new()).input(Input::positional("target", 0, |slot, value| {
-            *slot = value.to_owned();
+        target => Field::new(None).input(Input::positional("target", 0, |slot, value| {
+            *slot = Some(value.to_owned());
             Ok(())
-        }).value_name("TARGET").configure(|arg| arg.allow_hyphen_values(false))),
+        }).value_name("TARGET").configure(|arg| arg.required(false).allow_hyphen_values(false).conflicts_with("all"))),
+        all => Field::new(false).input(Input::flag("all", |slot, _| {
+            *slot = true;
+            Ok(())
+        }).help("Answer every blocked agent that matches the filters")),
         keys => Field::new(Vec::new()).input(Input::<Vec<String>>::value("keys", "K1,K2,...", |slot, value| {
             slot.extend(value.split(',').map(str::trim).filter(|key| !key.is_empty()).map(str::to_owned));
             Ok(())
         }).configure(|arg| arg.conflicts_with("text").help("Comma-separated logical keys, as for agent send-keys (for example y, 1,enter, or esc)"))),
         text => Field::new(None).input(optional_text("text", "TEXT").configure(|arg| {
             arg.help("Type this text one key at a time, then press enter")
+        })),
+        workspace => Field::new(None).input(optional_text("workspace", "ID").configure(|arg| {
+            arg.help("Only agents in this workspace").requires("all")
+        })),
+        team => Field::new(None).input(optional_text("team", "TEAM").configure(|arg| {
+            arg.help("Only agents tagged with this team").requires("all")
         })),
     }
 }
@@ -101,8 +114,10 @@ enum Operation {
         timeout_ms: Option<u64>,
     },
     Answer {
-        target: String,
+        /// `None` selects every blocked agent (`--all`).
+        target: Option<String>,
         keys: Vec<String>,
+        filters: Filters,
     },
 }
 
@@ -134,8 +149,9 @@ pub(crate) fn command() -> Command {
                 AnswerProjection::arguments(),
                 "Answer a blocked agent's dialog",
             )
-            .override_usage("orbix approvals answer <TARGET> (--keys K1,K2,...|--text TEXT)")
-            .after_help("The target is checked to still be blocked right before anything is sent. Detection reports the blocked state, not which key approves, so there is no default answer: pass --keys in the agent send-keys vocabulary (esc to cancel) or --text."),
+            .override_usage("orbix approvals answer (<TARGET>|--all) (--keys K1,K2,...|--text TEXT) [--workspace ID] [--team TEAM]")
+            .group(ArgGroup::new("approvals_target").args(["target", "all"]).required(true))
+            .after_help("The target is checked to still be blocked right before anything is sent. Detection reports the blocked state, not which key approves, so there is no default answer: pass --keys in the agent send-keys vocabulary (esc to cancel) or --text. --all sends the same input to every blocked agent that matches --workspace/--team and reports one result per target, like agent broadcast; a failing target does not stop the others."),
         )
 }
 
@@ -162,7 +178,14 @@ pub(super) fn run_approvals_command(args: &[String]) -> std::io::Result<i32> {
             filters,
             timeout_ms,
         } => wait_for_approvals(filters, timeout_ms),
-        Operation::Answer { target, keys } => answer_one(&target, &keys),
+        Operation::Answer {
+            target,
+            keys,
+            filters,
+        } => match target {
+            Some(target) => answer_one(&target, &keys),
+            None => answer_all(&keys, &filters),
+        },
     }
 }
 
@@ -209,8 +232,13 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
                 return Err(ParseError::Usage(ANSWER_NEEDS_INPUT.into()));
             }
             Operation::Answer {
-                target: answer.target,
+                target: if answer.all { None } else { answer.target },
                 keys,
+                filters: Filters {
+                    workspace: answer.workspace,
+                    team: answer.team,
+                    json: false,
+                },
             }
         }
         other => {
@@ -458,6 +486,33 @@ fn answer_one(target: &str, keys: &[String]) -> std::io::Result<i32> {
     }
 }
 
+fn answer_all(keys: &[String], filters: &Filters) -> std::io::Result<i32> {
+    let agents = match blocked_agents(ANSWER_ID, filters)? {
+        Ok(agents) => agents,
+        Err(error) => return super::print_response(&error),
+    };
+    let mut results = Vec::with_capacity(agents.len());
+    for agent in agents {
+        let target = agent.name.unwrap_or(agent.pane_id);
+        let error = match still_blocked(ANSWER_ID, &target)? {
+            Err(error) => Some(error["error"].clone()),
+            Ok(false) => Some(json!({
+                "code": "agent_not_blocked",
+                "message": format!("agent {target} is not blocked"),
+            })),
+            Ok(true) => send_keys(ANSWER_ID, &target, keys)?
+                .err()
+                .map(|error| error["error"].clone()),
+        };
+        let mut result = json!({"to": target, "ok": error.is_none()});
+        if let Some(error) = error {
+            result["error"] = error;
+        }
+        results.push(result);
+    }
+    super::print_response(&answered(ANSWER_ID, results))
+}
+
 fn answered(id: &str, results: Vec<serde_json::Value>) -> serde_json::Value {
     let count = results.iter().filter(|result| result["ok"] == true).count();
     json!({
@@ -522,26 +577,34 @@ mod tests {
 
     #[test]
     fn approvals_answer_requires_explicit_keys_or_text() {
-        let Operation::Answer { target, keys } =
-            parse(&["answer", "reviewer", "--keys", "y, enter"]).unwrap()
+        let Operation::Answer {
+            target: Some(target),
+            keys,
+            filters,
+        } = parse(&["answer", "reviewer", "--keys", "y, enter"]).unwrap()
         else {
             panic!("answer")
         };
         assert_eq!(target, "reviewer");
         assert_eq!(keys, ["y", "enter"]);
-        let Operation::Answer { target, keys } =
-            parse(&["answer", "reviewer", "--text", "Yes +"]).unwrap()
+        assert!(filters.workspace.is_none());
+        let Operation::Answer {
+            target: None,
+            keys,
+            filters,
+        } = parse(&["answer", "--all", "--text", "Yes +", "--team", "backend"]).unwrap()
         else {
-            panic!("answer --text")
+            panic!("answer --all")
         };
         // Text is typed through send-keys: one key per character, then enter.
-        assert_eq!(target, "reviewer");
         assert_eq!(keys, ["Y", "e", "s", "space", "+", "enter"]);
+        assert_eq!(filters.team.as_deref(), Some("backend"));
         // No default answer: a missing --keys/--text is a usage error, as is control
-        // characters in --text; a missing target is Clap's own error.
+        // characters in --text; a missing target or --all is Clap's own error.
         for values in [
             vec!["answer", "reviewer"],
-            vec!["answer", "reviewer", "--keys", ","],
+            vec!["answer", "--all"],
+            vec!["answer", "--all", "--keys", ","],
             vec!["answer", "reviewer", "--text", "two\nlines"],
         ] {
             assert!(
@@ -551,7 +614,9 @@ mod tests {
         }
         for values in [
             vec!["answer"],
+            vec!["answer", "reviewer", "--all", "--keys", "y"],
             vec!["answer", "--keys", "y", "--text", "yes"],
+            vec!["answer", "reviewer", "--team", "backend", "--keys", "y"],
             vec!["answer", "-x", "--keys", "y"],
         ] {
             assert!(
