@@ -246,7 +246,7 @@ orbix orchestrate stop <RUN-ID>
 | `wait` | 默认 `true`。打印前等待每个工作进程停驻。 |
 | `timeout` | 允许用于就绪和停驻的毫秒数。默认无。 |
 
-CLI 标志覆盖计划：`--no-wait` 强制 `wait: false`，`--timeout` 覆盖 `timeout`。计划在创建任何东西之前校验：结构无效的计划以 `orchestrate_invalid_plan` 失败，工作进程的名字、种类、模型、参数或团队无效时以对应的智能体错误码失败，因此不会留下任何窗格或 worktree。
+CLI 标志覆盖计划：`--no-wait` 强制 `wait: false`，`--timeout` 覆盖 `timeout`。计划在创建任何东西之前校验：结构无效的计划以 `orchestrate_invalid_plan` 失败，工作进程的名字、种类、模型、参数或团队无效时以对应的智能体错误码失败，因此不会留下任何窗格或 worktree。无法读取的计划文件（或标准输入）以 `orchestrate_plan_invalid` 失败；不是有效 JSON 的计划与其他无效计划一样以 `orchestrate_invalid_plan` 失败。
 
 使用 `layout: auto` 时，第一个工作进程把调用方窗格向右分割，之后每个工作进程分割前一个工作进程的窗格向下，于是主导在左侧，工作进程在右侧堆叠。`right` 和 `down` 把调用方窗格沿该方向反复分割。带 `worktree` 的工作进程不做分割。
 
@@ -266,16 +266,16 @@ Orbix 创建 worktree（每个工作进程获得自己的工作区，且不取�
 
 ```json
 {"id":"cli:orchestrate:run","result":{"type":"orchestrate_run","run":{
-  "run_id":"r1","team":"backend","status":"running","created_at":1761849600000,
-  "workers":[{"name":"worker-a","kind":"codex","model":"gpt-5.1","pane_id":"w1:p2","terminal_id":"...",
-              "workspace_id":"w1","cwd":"/repo","task":"...","agent_status":"idle",
-              "task_delivery":"injected","reply":null,"reply_source":null,"error":null}],
-  "report":null}}}
+  "run_id":"r1","team":"backend","layout":"auto","status":"running","created_at":1761849600000,
+  "workers":[{"name":"worker-a","kind":"codex","model":"gpt-5.1","pane_id":"","terminal_id":"",
+              "cwd":"/repo","task":"..."}]}}}
 ```
+
+此时只有 `run_id`、`team`、`layout`、`status`、`created_at` 以及每个工作进程的 `name`、`kind`、`model`、`cwd` 和 `task` 已设置。`pane_id` 和 `terminal_id` 是空字符串，其余可选字段在 `orchestrate status` 填充之前都不存在。
 
 运行的 `status` 起初为 `running`，所有工作进程停驻后为 `done`，超时先到时为 `timed_out`（报告是不完整的，工作进程继续运行），`orchestrate stop` 之后为 `stopped`，工作进程无法启动时为 `failed`。单个工作进程的 `error`（例如窗格在停驻前关闭时的 `agent_not_found`）绝不中止其他工作进程。无法启动的工作进程会中止整个运行：已创建的工作进程窗格被关闭，命令以 `orchestrate_spawn_failed` 失败。
 
-`workers[]` 的每一项还带有 `terminal_id`、`task_delivery` 和 `cwd`，运行结束后 `report` 中保存报告的 `workers` 对象。`orchestrate status` 打印同一个运行，带有每个工作进程的实时 `agent_status`，以及完成后的报告。运行记录只存在于内存中。`orchestrate stop` 只关闭该运行创建的窗格（包括 worktree 工作进程的根窗格），其他所有窗格不受影响：
+`workers[]` 的每一项还带有 `terminal_id`、`task_delivery` 和 `cwd`，运行结束后 `report` 中保存报告的 `workers` 对象。`orchestrate status` 打印同一个运行，带有每个工作进程的实时 `agent_status`，以及完成后的报告；`orchestrate stop` 之后，每个工作进程的 `agent_status` 为 `null`（JSON 中不含该字段）。运行记录只存在于内存中。`orchestrate stop` 只关闭该运行创建的窗格（包括 worktree 工作进程的根窗格），其他所有窗格不受影响：
 
 ```json
 {"id":"cli:orchestrate:stop","result":{"type":"orchestrate_stopped","run_id":"r1","status":"stopped",
@@ -296,8 +296,8 @@ Orbix 创建 worktree（每个工作进程获得自己的工作区，且不取�
 | `empty_agent_message` | 消息正文为空或仅空白。 |
 | `team_not_found` | `--team` 目标没有存活成员。 |
 | `agent_not_running` | 等待期间接收方窗格已关闭。 |
-| `orchestrate_invalid_plan` | 计划在结构上无效（没有工作进程、名字重复等）。 |
-| `orchestrate_plan_invalid` | 计划文件或标准输入无法读取，或不是有效 JSON。 |
+| `orchestrate_invalid_plan` | 计划不是有效 JSON，或在结构上无效（没有工作进程、名字重复等）。 |
+| `orchestrate_plan_invalid` | 无法读取计划文件或标准输入。 |
 | `orchestrate_spawn_failed` | 工作进程无法启动；运行已中止。 |
 | `orchestrate_run_not_found` | 未知的运行 ID。 |
 

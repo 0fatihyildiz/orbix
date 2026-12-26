@@ -246,7 +246,7 @@ orbix orchestrate stop <RUN-ID>
 | `wait` | 既定は `true`。すべてのワーカーが待機するまで出力を待ちます。 |
 | `timeout` | 準備完了と待機に許されるミリ秒。既定はなし。 |
 
-CLI フラグはプランより優先されます。`--no-wait` は `wait: false` にし、`--timeout` は `timeout` を上書きします。プランは何かを作成する前に検証されます。構造的に無効なプランは `orchestrate_invalid_plan` で、ワーカーの名前・種類・モデル・引数・チームが不正な場合は対応するエージェントのエラーコードで失敗し、ペインや worktree は残りません。
+CLI フラグはプランより優先されます。`--no-wait` は `wait: false` にし、`--timeout` は `timeout` を上書きします。プランは何かを作成する前に検証されます。構造的に無効なプランは `orchestrate_invalid_plan` で、ワーカーの名前・種類・モデル・引数・チームが不正な場合は対応するエージェントのエラーコードで失敗し、ペインや worktree は残りません。読み込めないプランファイル（または標準入力）は `orchestrate_plan_invalid` で失敗します。有効な JSON でないプランは他の無効なプランと同様 `orchestrate_invalid_plan` で失敗します。
 
 `layout: auto` では、最初のワーカーが呼び出し元のペインを右に分割し、以降のワーカーは前のワーカーのペインを下に分割します。リードは左に留まり、ワーカーは右に積まれます。`right` と `down` は呼び出し元のペインをその方向に繰り返し分割します。`worktree` を持つワーカーは分割しません。
 
@@ -266,16 +266,16 @@ Orbix は worktree を作成し（各ワーカーは独自のワークスペー�
 
 ```json
 {"id":"cli:orchestrate:run","result":{"type":"orchestrate_run","run":{
-  "run_id":"r1","team":"backend","status":"running","created_at":1761849600000,
-  "workers":[{"name":"worker-a","kind":"codex","model":"gpt-5.1","pane_id":"w1:p2","terminal_id":"...",
-              "workspace_id":"w1","cwd":"/repo","task":"...","agent_status":"idle",
-              "task_delivery":"injected","reply":null,"reply_source":null,"error":null}],
-  "report":null}}}
+  "run_id":"r1","team":"backend","layout":"auto","status":"running","created_at":1761849600000,
+  "workers":[{"name":"worker-a","kind":"codex","model":"gpt-5.1","pane_id":"","terminal_id":"",
+              "cwd":"/repo","task":"..."}]}}}
 ```
+
+この時点で設定されているのは `run_id`、`team`、`layout`、`status`、`created_at` と、各ワーカーの `name`、`kind`、`model`、`cwd`、`task` だけです。`pane_id` と `terminal_id` は空文字列で、`orchestrate status` で埋まるまで他のフィールドは存在しません。
 
 実行の `status` は `running` から始まり、すべてのワーカーが待機すると `done`、先にタイムアウトが来ると `timed_out`（レポートは部分的で、ワーカーは動き続けます）、`orchestrate stop` の後は `stopped`、ワーカーを起動できなかった場合は `failed` です。ペインが閉じたために起こる `agent_not_found` などのワーカーごとの `error` は、他のワーカーを中止しません。起動できなかったワーカーは実行を中止させます。作成済みのワーカーペインは閉じられ、コマンドは `orchestrate_spawn_failed` で失敗します。
 
-`workers[]` の各項目は `terminal_id`、`task_delivery`、`cwd` も持ち、実行が終了すると `report` にレポートの `workers` オブジェクトが入ります。`orchestrate status` は同じ実行を、各ワーカーのライブの `agent_status` と、終了後はレポート付きで出力します。実行はメモリにのみ存在します。`orchestrate stop` はその実行が作成したペインだけを閉じ（worktree ワーカーのルートペインを含む）、他のペインには触れません。
+`workers[]` の各項目は `terminal_id`、`task_delivery`、`cwd` も持ち、実行が終了すると `report` にレポートの `workers` オブジェクトが入ります。`orchestrate status` は同じ実行を、各ワーカーのライブの `agent_status` と、終了後はレポート付きで出力します。`orchestrate stop` の後は、すべてのワーカーの `agent_status` が `null`（JSON には含まれません）になります。実行はメモリにのみ存在します。`orchestrate stop` はその実行が作成したペインだけを閉じ（worktree ワーカーのルートペインを含む）、他のペインには触れません。
 
 ```json
 {"id":"cli:orchestrate:stop","result":{"type":"orchestrate_stopped","run_id":"r1","status":"stopped",
@@ -296,8 +296,8 @@ Orbix は worktree を作成し（各ワーカーは独自のワークスペー�
 | `empty_agent_message` | メッセージ本文が空か空白のみです。 |
 | `team_not_found` | `--team` の宛先に生存中のメンバーがいません。 |
 | `agent_not_running` | 待機中に宛先のペインが閉じました。 |
-| `orchestrate_invalid_plan` | プランが構造的に無効です（ワーカーなし、名前の重複など）。 |
-| `orchestrate_plan_invalid` | プランファイルまたは標準入力が読めないか、有効な JSON ではありません。 |
+| `orchestrate_invalid_plan` | プランが有効な JSON でないか、構造的に無効です（ワーカーなし、名前の重複など）。 |
+| `orchestrate_plan_invalid` | プランファイルまたは標準入力を読み込めませんでした。 |
 | `orchestrate_spawn_failed` | ワーカーを起動できず、実行が中止されました。 |
 | `orchestrate_run_not_found` | 不明な実行 ID です。 |
 

@@ -246,7 +246,7 @@ orbix orchestrate stop <RUN-ID>
 | `wait` | Default `true`. Wait for every worker to settle before printing. |
 | `timeout` | Milliseconds allowed for readiness and settling. Default none. |
 
-CLI flags override the plan: `--no-wait` forces `wait: false` and `--timeout` overrides `timeout`. The plan is validated before anything is created: a structurally invalid plan fails with `orchestrate_invalid_plan`, and a bad worker name, kind, model, argument, or team fails with the matching agent error code, so no pane or worktree is left behind.
+CLI flags override the plan: `--no-wait` forces `wait: false` and `--timeout` overrides `timeout`. The plan is validated before anything is created: a structurally invalid plan fails with `orchestrate_invalid_plan`, and a bad worker name, kind, model, argument, or team fails with the matching agent error code, so no pane or worktree is left behind. A plan file (or stdin) that cannot be read fails with `orchestrate_plan_invalid`; a plan that is not valid JSON is an invalid plan like any other and fails with `orchestrate_invalid_plan`.
 
 With `layout: auto`, the first worker splits the caller pane to the right and each further worker splits its predecessor pane downward, so the lead stays on the left with workers stacked on the right. `right` and `down` split the caller pane repeatedly in that direction. Workers with `worktree` never split.
 
@@ -266,16 +266,16 @@ With `--no-wait`, the run prints immediately and the server delivers the tasks i
 
 ```json
 {"id":"cli:orchestrate:run","result":{"type":"orchestrate_run","run":{
-  "run_id":"r1","team":"backend","status":"running","created_at":1761849600000,
-  "workers":[{"name":"worker-a","kind":"codex","model":"gpt-5.1","pane_id":"w1:p2","terminal_id":"...",
-              "workspace_id":"w1","cwd":"/repo","task":"...","agent_status":"idle",
-              "task_delivery":"injected","reply":null,"reply_source":null,"error":null}],
-  "report":null}}}
+  "run_id":"r1","team":"backend","layout":"auto","status":"running","created_at":1761849600000,
+  "workers":[{"name":"worker-a","kind":"codex","model":"gpt-5.1","pane_id":"","terminal_id":"",
+              "cwd":"/repo","task":"..."}]}}}
 ```
+
+Only `run_id`, `team`, `layout`, `status`, `created_at`, and each worker's `name`, `kind`, `model`, `cwd`, and `task` are set at that point. `pane_id` and `terminal_id` are empty strings and every optional field is absent until `orchestrate status` fills them in.
 
 A run's `status` is `running`, then `done` when all workers settled, `timed_out` when the timeout expired first (the report is partial and workers keep running), `stopped` after `orchestrate stop`, or `failed` when a worker could not be spawned. A per-worker `error`, such as `agent_not_found` when its pane closed before settling, never aborts the other workers. A worker that could not be spawned aborts the run: the worker panes already created are closed and the command fails with `orchestrate_spawn_failed`.
 
-Each entry in `workers[]` also carries `terminal_id`, `task_delivery`, and `cwd`, and `report` holds the report's `workers` object once the run has finished. `orchestrate status` prints the same run with live `agent_status` per worker and the report once finished. Runs are in memory only. `orchestrate stop` closes only the panes the run created (the root pane of a worktree worker included) and leaves every other pane untouched:
+Each entry in `workers[]` also carries `terminal_id`, `task_delivery`, and `cwd`, and `report` holds the report's `workers` object once the run has finished. `orchestrate status` prints the same run with live `agent_status` per worker and the report once finished; after `orchestrate stop`, every worker's `agent_status` is `null` (absent from the JSON). Runs are in memory only. `orchestrate stop` closes only the panes the run created (the root pane of a worktree worker included) and leaves every other pane untouched:
 
 ```json
 {"id":"cli:orchestrate:stop","result":{"type":"orchestrate_stopped","run_id":"r1","status":"stopped",
@@ -296,8 +296,8 @@ All of these exit 1:
 | `empty_agent_message` | The message body is empty or whitespace. |
 | `team_not_found` | The `--team` target has no live members. |
 | `agent_not_running` | The recipient pane closed while waiting. |
-| `orchestrate_invalid_plan` | The plan is structurally invalid (no workers, duplicate names, ...). |
-| `orchestrate_plan_invalid` | The plan file or stdin is unreadable or not valid JSON. |
+| `orchestrate_invalid_plan` | The plan is not valid JSON or is structurally invalid (no workers, duplicate names, ...). |
+| `orchestrate_plan_invalid` | The plan file or stdin could not be read. |
 | `orchestrate_spawn_failed` | A worker could not be spawned; the run aborted. |
 | `orchestrate_run_not_found` | Unknown run id. |
 
