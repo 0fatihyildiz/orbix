@@ -10,10 +10,14 @@
 
 pub(crate) mod agents;
 pub(crate) mod clock;
+pub(crate) mod events;
 pub(crate) mod ideas;
 pub(crate) mod limits;
+pub(crate) mod prompts;
 pub(crate) mod redact;
+pub(crate) mod runner;
 pub(crate) mod sources;
+pub(crate) mod tasks;
 pub(crate) mod usage;
 pub(crate) mod util;
 
