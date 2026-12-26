@@ -1,0 +1,68 @@
+//! Overnight autonomous mode: `orbix night ...`.
+//!
+//! Mines ideas from the user's own notes, agent sessions, and repositories,
+//! then runs the installed coding agents headless on them while the user
+//! sleeps, within each agent's usage limits. Nothing here touches the TUI or
+//! the server; `cli::night` is the only caller. Ideas and prompts are treated
+//! as data, secrets are redacted before anything enters a prompt, and every
+//! agent runs inside its own task folder with pushing and publishing denied
+//! through the agent's own permission flags where it has them.
+
+pub(crate) mod clock;
+
+use std::path::PathBuf;
+
+use crate::config::NightConfig;
+
+/// Where night mode keeps its own files: the pinned queue and the history of
+/// finished ideas, under Orbix's state folder.
+pub(crate) fn state_dir() -> PathBuf {
+    crate::config::state_dir().join("night")
+}
+
+/// The folder the night folders go in, from the config (`~` expanded) or as
+/// given on the command line (a relative folder is read from where the user
+/// runs the command).
+pub(crate) fn out_dir(configured: &str, given: Option<&str>) -> PathBuf {
+    let folder = given.filter(|g| !g.trim().is_empty()).unwrap_or(configured);
+    match std::env::current_dir() {
+        Ok(cwd) if !crate::worktree::expand_tilde_path(folder).is_absolute() => cwd.join(folder),
+        _ => crate::worktree::expand_tilde_path(folder),
+    }
+}
+
+/// The home folder, for the default session and notes folders.
+pub(crate) fn home_dir() -> PathBuf {
+    crate::worktree::expand_tilde_path("~")
+}
+
+impl NightConfig {
+    /// The out folder, `~` expanded.
+    pub(crate) fn out_folder(&self) -> PathBuf {
+        out_dir(&self.out, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_out_folder_follows_the_config_or_the_flag_and_makes_relative_paths_absolute() {
+        assert_eq!(
+            NightConfig::default().out_folder(),
+            home_dir().join("orbix").join("night")
+        );
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(out_dir("~/orbix/night", Some("nights")), cwd.join("nights"));
+        assert_eq!(
+            out_dir("~/orbix/night", Some("  ")),
+            home_dir().join("orbix").join("night")
+        );
+        assert_eq!(
+            out_dir("relative/out", None),
+            cwd.join("relative").join("out")
+        );
+        assert!(state_dir().ends_with("night"));
+    }
+}

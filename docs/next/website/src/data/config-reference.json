@@ -1535,6 +1535,108 @@
           "description": "While prefix mode is active, temporarily switch the host input source to an ASCII-capable mode so prefix commands are read as ASCII even when an IME is active, then restore the previous input source when prefix mode exits. On macOS this selects the ASCII-capable keyboard layout; on Windows it switches the IME to English (ASCII) input. Windows support is currently limited to the Korean IME; with an IME for any other language, the input source is left unchanged. macOS and Windows only; a no-op elsewhere and a best-effort no-op if the switch fails."
         }
       ]
+    },
+    {
+      "id": "night",
+      "title": "Night",
+      "keys": [
+        {
+          "key": "night.wake",
+          "type": "string",
+          "default": "\"07:30\"",
+          "description": "Default wake time for `orbix night run`, as HH:MM."
+        },
+        {
+          "key": "night.out",
+          "type": "path",
+          "default": "\"~/orbix/night\"",
+          "description": "Folder the night folders go in. Each night gets a YYYY-MM-DD folder inside it."
+        },
+        {
+          "key": "night.days",
+          "type": "integer",
+          "default": "21",
+          "description": "How many days back sessions, notes, and TODO comments are read for ideas."
+        },
+        {
+          "key": "night.max_tasks",
+          "type": "integer",
+          "default": "6",
+          "description": "Most tasks one night takes on, pins included."
+        },
+        {
+          "key": "night.first_pick",
+          "type": "integer",
+          "default": "3",
+          "description": "Tasks picked from the ranked ideas at the start of a night."
+        },
+        {
+          "key": "night.picker",
+          "type": "string",
+          "default": "unset",
+          "description": "Agent that reads the ideas and picks tonight's work. Unset picks the agent with the most budget left."
+        },
+        {
+          "key": "night.run_minutes",
+          "type": "integer",
+          "default": "90",
+          "description": "Longest single agent run, in minutes."
+        },
+        {
+          "key": "night.retry_minutes",
+          "type": "integer",
+          "default": "45",
+          "description": "Minutes an agent waits after a usage limit that names no reset time."
+        },
+        {
+          "key": "night.save_at_percent",
+          "type": "number",
+          "default": "1",
+          "description": "Percent left at which a run is checkpointed, for agents that report their budget."
+        },
+        {
+          "key": "night.agents",
+          "type": "table of agent rows",
+          "default": "unset",
+          "description": "Per-agent settings keyed by agent name, like `[night.agents.claude]`: `enabled`, `command` (argv template with `{prompt}`), `deny` (extra denied shell commands), `limit_patterns`, `sessions`, `reserve_percent`, `weekly_reserve_percent`, and `daily_requests`. See Night mode."
+        },
+        {
+          "key": "night.sources.skip",
+          "type": "list of strings",
+          "default": "[]",
+          "description": "Sources left out, by name: markdown, org, repos, github, or an agent name for its sessions."
+        },
+        {
+          "key": "night.sources.only",
+          "type": "list of strings",
+          "default": "unset",
+          "description": "When set, only these sources are read."
+        },
+        {
+          "key": "night.sources.markdown",
+          "type": "list of strings",
+          "default": "[]",
+          "description": "Note folders read for ideas. Replaces the default notes folders."
+        },
+        {
+          "key": "night.sources.org",
+          "type": "list of strings",
+          "default": "[]",
+          "description": "Org folders or files read for ideas. Default: the Markdown folders, then ~/org and ~/notes."
+        },
+        {
+          "key": "night.sources.exclude",
+          "type": "list of strings",
+          "default": "[]",
+          "description": "Files or folders never read as notes or TODO comments."
+        },
+        {
+          "key": "night.sources.repos",
+          "type": "list of strings",
+          "default": "[]",
+          "description": "Folders whose repositories are scanned for TODO and FIXME comments. Replaces the defaults."
+        }
+      ]
     }
   ]
 }
