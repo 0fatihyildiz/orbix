@@ -134,6 +134,15 @@ fn agent_projection_raw_vectors_and_start_defaults() {
         serde_json::json!({"name":"name", "kind":"claude-code", "pane_id":"1"})
     );
     assert_eq!(
+        params(&["start", "name", "--kind", "codex", "--model", "gpt-5.1", "--pane", "1"]),
+        serde_json::json!({"name":"name", "kind":"codex", "model":"gpt-5.1", "pane_id":"1"})
+    );
+    // An empty --model is rejected before transport.
+    assert!(matches!(
+        parse(&["start", "name", "--kind", "codex", "--model", "", "--pane", "1"]),
+        Err(ParseError::Usage(_))
+    ));
+    assert_eq!(
         params(&[
             "start",
             "name",
@@ -148,6 +157,22 @@ fn agent_projection_raw_vectors_and_start_defaults() {
         ]),
         serde_json::json!({"name":"name", "kind":"codex", "pane_id":"1", "timeout_ms":0, "args":["--help","two words","","--"]})
     );
+}
+
+#[test]
+fn agent_projection_kinds_only_takes_json() {
+    let Operation::Kinds(kinds) = parse(&["kinds"]).unwrap() else {
+        panic!("kinds")
+    };
+    assert!(!kinds.json);
+    let Operation::Kinds(kinds) = parse(&["kinds", "--json"]).unwrap() else {
+        panic!("kinds")
+    };
+    assert!(kinds.json);
+    assert!(matches!(
+        parse(&["kinds", "extra"]),
+        Err(ParseError::Clap(error)) if error.exit_code() == 2
+    ));
 }
 
 #[test]

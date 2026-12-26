@@ -241,8 +241,19 @@ cli_projection! {
     }
 }
 
+pub(crate) struct Kinds {
+    pub(crate) json: bool,
+}
+
+cli_projection! {
+    KindsProjection for Kinds {
+        json => Field::new(false).input(Input::flag("json", |slot, _| { *slot = true; Ok(()) })),
+    }
+}
+
 pub(crate) enum Operation {
     List,
+    Kinds(Kinds),
     Get(AgentTarget),
     Focus(AgentTarget),
     Read(AgentReadParams),
@@ -264,6 +275,8 @@ pub(crate) fn command() -> Command {
         .about("Control and inspect agent panes")
         .subcommand_required(true)
         .subcommand(leaf("list", Vec::new(), "List agents"))
+        .subcommand(leaf("kinds", KindsProjection::arguments(), "List supported agent kinds with their model flags")
+            .after_help("Text columns: kind, executable, model flag, default model environment."))
         .subcommand(leaf("get", TargetProjection::arguments(), "Show an agent"))
         .subcommand(leaf("focus", TargetProjection::arguments(), "Focus an agent"))
         .subcommand(leaf("read", AgentReadProjection::arguments(), "Read agent terminal output")
@@ -295,6 +308,7 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
     };
     Ok(match name {
         "list" => Operation::List,
+        "kinds" => Operation::Kinds(KindsProjection::from_matches(matches)?),
         "get" => Operation::Get(TargetProjection::from_matches(matches)?),
         "focus" => Operation::Focus(TargetProjection::from_matches(matches)?),
         "read" => {

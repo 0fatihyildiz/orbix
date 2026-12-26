@@ -79,6 +79,7 @@ operations::define_operations! {
     TabMove(TabMoveParams) => "tab.move", true, true;
     TabClose(TabTarget) => "tab.close", true, true;
     AgentList(EmptyParams) => "agent.list", false, false;
+    AgentKinds(EmptyParams) => "agent.kinds", false, false;
     AgentGet(AgentTarget) => "agent.get", false, false;
     AgentRead(AgentReadParams) => "agent.read", false, false;
     AgentExplain(AgentTarget) => "agent.explain", false, false;

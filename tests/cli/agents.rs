@@ -490,6 +490,47 @@ fn agent_start_command_works() {
 }
 
 #[test]
+fn agent_kinds_lists_model_flags_in_json_and_text() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let orbix = spawn_orbix(&config_home, &runtime_dir, &socket_path);
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+
+    let listed = run_cli_json(&socket_path, &["agent", "kinds", "--json"]);
+    assert_eq!(listed["result"]["type"], "agent_kinds");
+    let kinds = listed["result"]["kinds"].as_array().unwrap();
+    assert_eq!(kinds.len(), 24);
+    let kind = |name: &str| {
+        kinds
+            .iter()
+            .find(|kind| kind["kind"] == name)
+            .unwrap_or_else(|| panic!("missing kind {name}"))
+    };
+    assert_eq!(kind("pi")["executable"], "pi");
+    assert_eq!(kind("claude")["model_flag"], "--model");
+    assert_eq!(kind("claude")["default_model_env"], "ANTHROPIC_MODEL");
+    assert_eq!(kind("codex")["model_flag"], "--model");
+    assert!(kind("codex").get("default_model_env").is_none());
+    assert!(kind("mastracode").get("model_flag").is_none());
+
+    let text = run_cli(&socket_path, &["agent", "kinds"]);
+    assert!(text.status.success());
+    let lines: Vec<String> = String::from_utf8_lossy(&text.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(lines.len(), 24);
+    assert!(lines.iter().any(|line| line == "codex\tcodex\t--model\t-"));
+    assert!(lines
+        .iter()
+        .any(|line| line == "mastracode\tmastracode\t-\t-"));
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
 fn agent_start_passes_the_model_through_the_native_flag() {
     use std::os::unix::fs::PermissionsExt;
 

@@ -509,7 +509,7 @@ mod tests {
     use crate::config::Config;
     use crate::workspace::Workspace;
 
-    fn app_with_shell_pane() -> (App, String) {
+    fn app_with_shell_pane() -> (App, String, tokio::sync::mpsc::Receiver<bytes::Bytes>) {
         let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
             &Config::default(),
@@ -524,10 +524,15 @@ mod tests {
         app.state.selected = 0;
         app.state.mode = crate::app::Mode::Terminal;
         let pane_id = app.state.workspaces[0].tabs[0].root_pane;
-        let (runtime, _bytes) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
-        app.state.insert_test_runtime(pane_id, runtime);
+        let terminal_id = app.state.workspaces[0]
+            .terminal_id(pane_id)
+            .unwrap()
+            .clone();
+        let (runtime, bytes) = crate::terminal::TerminalRuntime::test_with_channel(80, 24);
+        app.terminal_runtimes.insert(terminal_id, runtime);
         let public_pane_id = app.pane_info(0, pane_id).unwrap().pane_id;
-        (app, public_pane_id)
+        // The receiver must outlive the runtime or every send reports a closed channel.
+        (app, public_pane_id, bytes)
     }
 
     fn start_params(
@@ -548,7 +553,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_agent_places_the_native_model_flag_before_agent_args() {
-        let (mut app, pane_id) = app_with_shell_pane();
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
         let started = app
             .start_agent(start_params(
                 &pane_id,
@@ -556,8 +561,8 @@ mod tests {
                 Some("gpt-5.1"),
                 &["--full-auto"],
             ))
-            .ok()
-            .expect("codex accepts a model");
+            .map_err(|err| app.agent_start_error_body(err))
+            .unwrap_or_else(|err| panic!("codex accepts a model: {}", err.code));
         assert_eq!(started.1, ["codex", "--model", "gpt-5.1", "--full-auto"]);
         assert_eq!(started.0.model.as_deref(), Some("gpt-5.1"));
         assert_eq!(started.0.team, None);
@@ -565,7 +570,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_agent_without_model_keeps_the_plain_command() {
-        let (mut app, pane_id) = app_with_shell_pane();
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
         let started = app
             .start_agent(start_params(&pane_id, "pi", None, &["--no-session"]))
             .ok()
@@ -576,7 +581,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_agent_rejects_models_for_kinds_without_a_flag() {
-        let (mut app, pane_id) = app_with_shell_pane();
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
         let err = app
             .start_agent(start_params(&pane_id, "mastracode", Some("x"), &[]))
             .err()

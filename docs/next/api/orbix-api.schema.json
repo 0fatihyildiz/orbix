@@ -5266,6 +5266,22 @@
         {
           "properties": {
             "method": {
+              "const": "agent.kinds",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "agent.get",
               "type": "string"
             },
@@ -6692,6 +6708,36 @@
             "pane_id",
             "focused",
             "revision"
+          ],
+          "type": "object"
+        },
+        "AgentKindInfo": {
+          "description": "One supported interactive agent kind and how it selects a model.",
+          "properties": {
+            "default_model_env": {
+              "description": "Environment variable the kind's own CLI reads for its default model, when it has one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "executable": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "model_flag": {
+              "description": "Native model flag for `agent.start --model`; absent when the kind has none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "executable"
           ],
           "type": "object"
         },
@@ -9528,6 +9574,25 @@
               "required": [
                 "type",
                 "agents"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "kinds": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/AgentKindInfo"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "agent_kinds",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "kinds"
               ],
               "type": "object"
             },

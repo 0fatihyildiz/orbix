@@ -51,6 +51,7 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
     };
     match operation {
         Operation::List => agent_list(),
+        Operation::Kinds(params) => agent_kinds(params.json),
         Operation::Get(params) => agent_get(params),
         Operation::Focus(params) => agent_focus(params),
         Operation::Read(params) => agent_read(params),
@@ -353,6 +354,36 @@ fn agent_list() -> std::io::Result<i32> {
         id: "cli:agent:list".into(),
         method: Method::AgentList(EmptyParams::default()),
     })?)
+}
+
+fn agent_kinds(json: bool) -> std::io::Result<i32> {
+    let response = super::send_request(&Request {
+        id: "cli:agent:kinds".into(),
+        method: Method::AgentKinds(EmptyParams::default()),
+    })?;
+    if json || response.get("error").is_some() {
+        return super::print_response(&response);
+    }
+    let Ok(parsed) = serde_json::from_value::<crate::api::schema::SuccessResponse>(response) else {
+        return Err(std::io::Error::other(
+            "agent kinds response was not a success response",
+        ));
+    };
+    let crate::api::schema::ResponseResult::AgentKinds { kinds } = parsed.result else {
+        return Err(std::io::Error::other(
+            "agent kinds response had an unexpected result",
+        ));
+    };
+    for kind in kinds {
+        println!(
+            "{}\t{}\t{}\t{}",
+            kind.kind,
+            kind.executable,
+            kind.model_flag.as_deref().unwrap_or("-"),
+            kind.default_model_env.as_deref().unwrap_or("-"),
+        );
+    }
+    Ok(0)
 }
 
 fn agent_get(params: AgentTarget) -> std::io::Result<i32> {

@@ -571,6 +571,20 @@ fn handle_request(
         });
     }
 
+    // The catalog is compiled into the binary, so the api server answers without the app.
+    if matches!(&request.method, Method::AgentKinds(_)) {
+        return serde_json::to_string(&SuccessResponse {
+            id: request.id,
+            result: ResponseResult::AgentKinds {
+                kinds: crate::api::schema::AgentKindInfo::all(),
+            },
+        })
+        .unwrap_or_else(|_| {
+            r#"{"id":"","error":{"code":"internal_error","message":"failed to encode response"}}"#
+                .to_string()
+        });
+    }
+
     if matches!(&request.method, Method::ClientShellSurfaceSet(_)) {
         return error_response_json(
             request.id,

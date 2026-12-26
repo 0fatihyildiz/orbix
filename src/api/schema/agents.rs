@@ -259,6 +259,41 @@ pub struct AgentInfo {
     pub revision: u64,
 }
 
+/// One supported interactive agent kind and how it selects a model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentKindInfo {
+    pub kind: String,
+    pub executable: String,
+    /// Native model flag for `agent.start --model`; absent when the kind has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_flag: Option<String>,
+    /// Environment variable the kind's own CLI reads for its default model, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model_env: Option<String>,
+}
+
+impl AgentKindInfo {
+    pub(crate) fn for_agent(agent: crate::detect::Agent) -> Self {
+        let model_flag = crate::detect::interactive_agent_model_flag(agent);
+        Self {
+            kind: crate::detect::agent_label(agent).to_string(),
+            executable: crate::detect::interactive_agent_executable(agent).to_string(),
+            model_flag: model_flag.map(|flag| flag.flag.to_string()),
+            default_model_env: model_flag
+                .and_then(|flag| flag.default_model_env)
+                .map(str::to_string),
+        }
+    }
+
+    /// Every supported kind, in `--kind` completion order.
+    pub(crate) fn all() -> Vec<Self> {
+        crate::detect::Agent::ALL
+            .into_iter()
+            .map(Self::for_agent)
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentSessionInfo {
     pub source: String,
