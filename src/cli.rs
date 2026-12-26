@@ -26,6 +26,7 @@ mod completion;
 mod integration;
 mod machine;
 mod mcp;
+pub(crate) mod night;
 pub(crate) mod notification;
 pub(crate) mod orchestrate;
 pub(crate) mod pane;
@@ -127,6 +128,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "config" => run_config_command(&args[2..])?,
         "channel" => run_channel_command(&args[2..])?,
         "machine" => machine::run_machine_command(&args[2..])?,
+        "night" => night::run_night_command(&args[2..])?,
         "workspace" => workspace::run_workspace_command(&args[2..])?,
         "worktree" => worktree::run_worktree_command(&args[2..])?,
         "tab" => tab::run_tab_command(&args[2..])?,
@@ -149,6 +151,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
 /// API-backed command groups, which list their commands when run without one.
 fn api_group(name: &str) -> Option<clap::Command> {
     Some(match name {
+        "night" => night::command(),
         "workspace" => workspace_bindings::command(),
         "worktree" => worktree::command(),
         "tab" => tab::command(),

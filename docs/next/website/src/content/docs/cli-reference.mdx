@@ -86,6 +86,31 @@ Requests and responses travel through the JSON API over non-interactive SSH; API
 
 Local pane IDs are not inherited by remote commands. Use explicit remote IDs; `--current` cannot refer to the caller's local pane. Remote worktree paths must be absolute, `~`, or start with `~/` (expanded on the server); plugin link paths must be absolute. The prefix targets one machine at a time; combined listings and routing through another TUI's connections are not included.
 
+## Night mode
+
+Night mode spends leftover agent budget on your own ideas while you sleep. It mines your notes, agent sessions, and repositories for ideas, then runs the installed coding agents on them headless, each within its usage limits. Nothing is pushed or published; every result lands in a task folder with a morning report. See [Night mode](/docs/night/) for how a night runs and how to configure it.
+
+```bash
+orbix night status                                # installed agents and how much budget each has left
+orbix night status --json
+orbix night ideas                                 # the ranked ideas it would pick from
+orbix night ideas --json --limit 10
+orbix night pin "a menu bar app that shows the tokens left"
+orbix night pin "fix the flaky login test" --repo ~/code/app   # a fix in that repository, on a branch of its own
+orbix night queue                                 # what the next night runs first
+orbix night run --until 07:30                     # the night; Ctrl-C stops it and still writes the report
+orbix night run "research how agents report usage limits" --until 08:00
+orbix night run --run-duration 6h --max-tasks 4 --out ~/nights
+orbix night run --agent claude --agent codex --json
+orbix night report                                # the latest morning report, or `orbix night report 2026-12-27`
+orbix night replay                                # a night as a condensed list of its events
+orbix night serve --port 7317                     # the same on http://127.0.0.1 only
+orbix night schedule --at 23:30 --until 07:30     # every night, through systemd, cron, or Task Scheduler
+orbix night unschedule
+```
+
+`--until` takes a wake time (`HH:MM`) or a duration (`6h`, `90m`, `1h30m`); `--run-duration` is the same duration form and does not go with `--until`. `--agent` is repeated for several agents. `status`, `ideas`, `queue`, `report`, `replay`, and `run` print JSON with `--json`; `run --json` prints the night's summary to stdout and its progress to stderr. Night mode reads the `[night]` table in `config.toml` and is CLI-only: it adds no socket API methods.
+
 ## Shell completions
 
 ```bash

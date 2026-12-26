@@ -35,6 +35,7 @@ pub(super) fn command() -> Command {
         .subcommand(config_command())
         .subcommand(channel_command())
         .subcommand(machine::command())
+        .subcommand(night_command())
         .subcommand(server_command())
         .subcommand(api_command())
         .subcommand(workspace_command())
@@ -157,6 +158,10 @@ fn channel_command() -> Command {
                     .value_parser(["stable", "preview"]),
             ),
         )
+}
+
+fn night_command() -> Command {
+    super::night::command()
 }
 
 fn server_command() -> Command {
