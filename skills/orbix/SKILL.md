@@ -170,6 +170,41 @@ orbix agent read reviewer --source recent-unwrapped --lines 120
 
 If a wait fails or returns `blocked`, inspect `agent get` and `agent read` before deciding what input to send. A timeout or stalled response does not prove the prompt was never delivered; do not blindly submit it again. Use the pane surface only when raw terminal control is intentional.
 
+## Orchestrate other agents
+
+Use `agent spawn` to start a worker in one step (split, start, optional team tag, optional prompt). Use `agent send` to message one agent or team, `agent inbox` to read replies, `agent broadcast` for every agent or team, `agent tag` to group agents, and `orchestrate run` for several workers described by a plan file. Use the split/start/prompt steps above when the user asks for a specific pane or a shell that is not an agent.
+
+```bash
+orbix agent spawn <name> --kind <kind> [--model <model>] [--pane <id>] [--cwd <dir>] [--direction right|down] [--tab <id>] [--focus] [--team <team>] [--prompt <text>] [--wait] [--timeout <ms>] [-- <agent-args...>]
+orbix agent kinds [--json]
+orbix agent send <to> "<message>" [--team] [--no-inject] [--interrupt] [--wait] [--timeout <ms>]
+orbix agent inbox [--all] [--wait] [--timeout <ms>] [--json]
+orbix agent broadcast "<message>" [--team <team>] [--no-inject] [--interrupt]
+orbix agent tag <target> --team <team>
+orbix agent tag <target> --clear
+orbix orchestrate run <plan.json|-> [--no-wait] [--timeout <ms>]
+orbix orchestrate status <run-id>
+orbix orchestrate stop <run-id>
+```
+
+`<to>` is a live agent name or the pane id hosting an agent. Agent and team names match `[a-z][a-z0-9_-]{0,31}`. `--model` is appended as the kind's native model flag (any non-empty value; `mastracode` has none and fails with `agent_model_unsupported`). Spawn splits next to the caller pane, uses its cwd, and never takes focus without `--focus`. Native agent arguments go after `--`.
+
+Delivery rules:
+
+- `idle`/`done`: injected now. `working`: queued until the agent settles, unless `--interrupt`.
+- `blocked`: always queued; `--interrupt` is ignored. The human must clear the dialog.
+- `unknown` (unclassified) or launch pending: queued; `unknown` is injected only with `--interrupt`.
+- `--no-inject`: inbox only. Queued messages deliver when the agent next settles, oldest first.
+- `agent send --wait` waits for injection and the next settled state; `agent inbox --wait` blocks until a message exists. Both honor `--timeout`.
+
+The recipient sees `[message from <sender>] <body>`. Replies are ordinary messages: tell workers to reply with `orbix agent send <sender> "..."`, where `<sender>` is the name shown in the header. Read them with `orbix agent inbox` (default: unread only, marks them read; `--all` keeps read state). The TUI shows no messages.
+
+A plan file has `workers` (unique `name`, `kind`, non-empty `task`; optional `model`, `cwd`, `args`, `worktree`) and optional `team`, `layout` (`auto`|`right`|`down`, default `auto`), `wait` (default `true`), `timeout` (ms). `orchestrate run` prints a report keyed by worker name; each has `state`, `reply`, `reply_source` (`inbox` or `read`), and `error`.
+
+- A `timeout` or `agent_prompt_stalled` does not mean the message was not delivered; read the agent before resending.
+- Use `orchestrate stop` to clean up a run; it closes only the panes that run created. Close nothing else.
+- Inboxes, teams, models, and runs live in server memory and are forgotten on restart.
+
 ## Run an ordinary command in another pane
 
 Create a sibling pane with the same geometry rule, preserve the caller's working directory, and keep user focus unchanged:
