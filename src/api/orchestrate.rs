@@ -758,6 +758,14 @@ fn collect_reply(
 
 fn snapshot(run_id: &str, api_tx: &ApiRequestSender) -> Option<OrchestrateRun> {
     let mut run = with_run(run_id, |run| run.clone())?;
+    if run.status == OrchestrateStatus::Stopped {
+        // Every worker pane the run still owned was closed; a name that still resolves
+        // for a moment must not make one worker look alive.
+        for worker in &mut run.workers {
+            worker.agent_status = None;
+        }
+        return Some(run);
+    }
     let statuses: Vec<Option<AgentStatus>> = run
         .workers
         .iter()
@@ -956,6 +964,41 @@ mod tests {
         );
         assert_eq!(parsed.workers[1].args, ["--x"]);
         assert_eq!((parsed.plan_path, parsed.no_wait), (String::new(), false));
+    }
+
+    #[test]
+    fn stopped_runs_report_every_worker_without_a_live_status() {
+        let run = OrchestrateRun {
+            run_id: "stopped-test".into(),
+            team: None,
+            layout: OrchestrateLayout::Auto,
+            status: OrchestrateStatus::Stopped,
+            created_at: 0,
+            workers: vec![OrchestrateWorker {
+                name: "worker-a".into(),
+                kind: "pi".into(),
+                model: None,
+                pane_id: "w1:p2".into(),
+                terminal_id: "t2".into(),
+                workspace_id: None,
+                cwd: None,
+                worktree_path: None,
+                task: "t".into(),
+                agent_status: Some(AgentStatus::Idle),
+                task_delivery: None,
+                reply: None,
+                reply_source: None,
+                error: None,
+            }],
+            report: None,
+        };
+        RUNS.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(run.run_id.clone(), run);
+        // No app answers on this channel: a stopped run must not probe agent state at all.
+        let (api_tx, _api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let snapshot = snapshot("stopped-test", &api_tx).unwrap();
+        assert_eq!(snapshot.workers[0].agent_status, None);
     }
 
     #[test]
