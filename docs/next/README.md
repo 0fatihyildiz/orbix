@@ -32,7 +32,8 @@
 - **never hunt for the stuck one** — every pane is marked working, blocked, or idle. when an agent stops and needs an answer, orbix says so.
 - **agent-native** — agents drive orbix through the cli and socket api: they can spawn panes, prompt each other, and wait until another agent is genuinely blocked.
 - **runs what you already run** — claude code, codex, cursor, opencode, grok and the rest. orbix doesn't wrap or replace them; it owns their terminals. building an agent? see [add orbix support](docs/next/website/src/content/docs/add-orbix-support.mdx).
-- **keyboard and mouse, both first-class** — tmux-style prefix keys *and* click, drag, split. pick per moment, not per tool.
+- - **orchestrate agents** — one agent leads the rest: spawn workers with a model, message them, broadcast to a team, or run a plan file. see [agent orchestration](docs/next/website/src/content/docs/orchestration.mdx).
+**keyboard and mouse, both first-class** — tmux-style prefix keys *and* click, drag, split. pick per moment, not per tool.
 - **plugins** — extend panes and workflows.
 - **one rust binary, no electron** — runs in whatever terminal you already use.
 
