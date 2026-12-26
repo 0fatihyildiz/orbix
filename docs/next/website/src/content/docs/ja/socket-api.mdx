@@ -14,8 +14,13 @@ Orbix は、実行中のセッションを調査・制御する必要がある�
 | エージェントスキル | ペイン内からの Orbix の使い方をコーディングエージェントに教える。 |
 | CLI ラッパー | シェルスクリプト、シンプルなオーケストレーション、人間によるデバッグ。 |
 | 生のソケット API | カスタムツール、プロトコルクライアント、イベント購読者。 |
+| MCP サーバー (`orbix mcp`) | Model Context Protocol を話すコーディングエージェントや IDE。 |
 
 これらの層は同じ制御面を共有します。
+
+## MCP で Orbix を操作する
+
+`orbix mcp` は CLI を stdio 経由の MCP (Model Context Protocol) サーバーとして公開し、MCP を話すコーディングエージェントや IDE から利用できるようにします。クライアントには `orbix mcp` を stdio コマンドとして登録します。`orbix --machine <label> mcp` は保存済みマシンを操作します。サーバーは環境変数を引き継ぐので、メッセージをそのペインのエージェントから送らせたい場合は Orbix ペイン内 (`ORBIX_PANE_ID`) で起動し、セッションは `ORBIX_SESSION` または `ORBIX_SOCKET_PATH` で選んでください。`orbix_status`、`orbix_pane_read`、`orbix_agent_spawn`、`orbix_agent_send`、`orbix_orchestrate_run` などのツールは CLI の JSON エンベロープをテキストとして返し、CLI の失敗はツールエラーとして報告します。ツールの一覧とプロトコルの動作は [MCP サーバー](/docs/cli-reference/#mcp-server) を参照してください。
 
 ## スキーマ
 

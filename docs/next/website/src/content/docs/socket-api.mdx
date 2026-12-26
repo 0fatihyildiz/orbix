@@ -14,8 +14,13 @@ Most automation should start with the CLI wrappers. Use the raw socket API only 
 | Agent skill | Teaching a coding agent how to use Orbix from inside a pane. |
 | CLI wrappers | Shell scripts, simple orchestration, and human debugging. |
 | Raw socket API | Custom tools, protocol clients, and event subscribers. |
+| MCP server (`orbix mcp`) | Coding agents and IDEs that speak Model Context Protocol. |
 
 The layers share the same control surface.
+
+## Drive Orbix over MCP
+
+`orbix mcp` exposes the CLI as an MCP (Model Context Protocol) server over stdio, for coding agents and IDEs that speak MCP. Register `orbix mcp` as a stdio command in the client; `orbix --machine <label> mcp` drives a saved machine. The server inherits its environment, so run it inside an Orbix pane (`ORBIX_PANE_ID`) when its messages must come from that pane's agent, and select the session with `ORBIX_SESSION` or `ORBIX_SOCKET_PATH`. Tools such as `orbix_status`, `orbix_pane_read`, `orbix_agent_spawn`, `orbix_agent_send`, and `orbix_orchestrate_run` return the CLI's JSON envelope as text and report CLI failures as tool errors. See [MCP server](/docs/cli-reference/#mcp-server) for the tool table and the protocol behavior.
 
 ## Schema
 

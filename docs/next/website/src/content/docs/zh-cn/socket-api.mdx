@@ -14,8 +14,13 @@ Orbix 为需要检查或控制运行中会话的脚本和智能体提供了一�
 | 智能体技能 | 教编程智能体如何在窗格内使用 Orbix。 |
 | CLI 包装 | Shell 脚本、简单编排和人工调试。 |
 | 原始 socket API | 自定义工具、协议客户端和事件订阅者。 |
+| MCP 服务器 (`orbix mcp`) | 支持 Model Context Protocol 的编程智能体和 IDE。 |
 
 这些层共享同一套控制面。
+
+## 通过 MCP 驱动 Orbix
+
+`orbix mcp` 把 CLI 作为基于 stdio 的 MCP (Model Context Protocol) 服务器公开,供支持 MCP 的编程智能体和 IDE 使用。在客户端中将 `orbix mcp` 注册为 stdio 命令;`orbix --machine <label> mcp` 驱动已保存的机器。服务器继承其环境变量,因此如果消息必须来自某个窗格的智能体,请在 Orbix 窗格内 (`ORBIX_PANE_ID`) 启动它,并通过 `ORBIX_SESSION` 或 `ORBIX_SOCKET_PATH` 选择会话。`orbix_status`、`orbix_pane_read`、`orbix_agent_spawn`、`orbix_agent_send`、`orbix_orchestrate_run` 等工具把 CLI 的 JSON 封装作为文本返回,并把 CLI 失败报告为工具错误。工具列表和协议行为请参阅 [MCP 服务器](/docs/cli-reference/#mcp-server)。
 
 ## Schema
 
