@@ -1,0 +1,311 @@
+---
+title: Agent orchestration
+description: Let one agent lead others: spawn workers with a model, message them, broadcast to a team, and run a plan file.
+---
+
+A lead agent can run other agents as workers without hand-rolling pane splits and prompts. Orbix owns the pieces: a one-step spawn, an inbox for every agent, teams for routing, and a plan file for a declarative run.
+
+- **Lead**: any agent in an Orbix pane that runs `orbix agent ...` commands. Its identity is the agent name in its pane (for example `lead`), or its pane id when it has no name.
+- **Workers**: agents the lead starts with `orbix agent spawn`. Each gets a unique name, a kind, and optionally a model.
+- **Teams**: an in-memory tag on an agent, used to address several agents at once.
+- **Inboxes**: every agent terminal has one, and `user` has one global inbox. Read one with `orbix agent inbox`.
+
+Messages are never shown in the TUI; read them with `orbix agent inbox`. Inboxes, teams, models, and runs live in server memory, so a server restart forgets them.
+
+All commands below print one JSON envelope on stdout. Server errors print `{"id": "...", "error": {"code": "...", "message": "..."}}` on stderr and exit 1; a bad flag exits 2.
+
+## Quick start
+
+Start two workers with different kinds and models. The split happens next to the calling pane and focus stays where it was:
+
+```bash
+orbix agent spawn worker-a --kind codex --model gpt-5.1 --team backend --prompt "Implement X in src/x.rs. Reply to lead with a summary." --wait
+orbix agent spawn worker-b --kind claude --model sonnet --team backend --prompt "Review src/y.rs. Reply to lead with findings." --wait
+```
+
+Send a message to one worker. It is injected now when the worker is settled, or queued until it settles:
+
+```bash
+orbix agent send worker-a "Review src/api.rs and reply with findings."
+```
+
+Wait for the reply in your inbox, then broadcast to the team:
+
+```bash
+orbix agent inbox --wait --timeout 120000
+orbix agent broadcast "Wrap up and reply with a summary." --team backend
+```
+
+Save a plan and run it. Orbix spawns both workers, delivers each task, waits for them to settle, and prints one report:
+
+```bash
+orbix orchestrate run plan.json
+orbix orchestrate status r1
+orbix orchestrate stop r1
+```
+
+Names for agents and teams match `[a-z][a-z0-9_-]{0,31}`. A message target is a live agent name or the pane id hosting an agent.
+
+## Kind and model catalog
+
+`orbix agent kinds` lists every supported interactive kind with its model flag (`--json` for the JSON envelope). The catalog is the same as the `--kind` completions:
+
+| kind | executable | model flag | default-model env |
+| --- | --- | --- | --- |
+| pi | pi | `--model` | — |
+| claude | claude | `--model` | `ANTHROPIC_MODEL` |
+| codex | codex | `--model` | — |
+| gemini | gemini | `--model` | `GEMINI_MODEL` |
+| cursor | cursor-agent (`.cmd` on Windows) | `--model` | — |
+| devin | devin | `--model` | `DEVIN_MODEL` |
+| agy | agy | `--model` | — |
+| cline | cline | `--model` | — |
+| omp | omp | `--model` | — |
+| mastracode | mastracode | — | — |
+| opencode | opencode | `--model` | `OPENCODE_MODEL` |
+| copilot | copilot | `--model` | — |
+| kimi | kimi | `--model` | — |
+| kiro | kiro-cli | `--model` | — |
+| droid | droid | `--model` | — |
+| amp | amp | `--model` | — |
+| grok | grok | `--model` | — |
+| hermes | hermes | `--model` | — |
+| kilo | kilo | `--model` | — |
+| qodercli | qodercli | `--model` | — |
+| qwen | qwen | `--model` | — |
+| letta | letta | `--model` | — |
+| maki | maki | `--model` | — |
+| muse | muse | `--model` | — |
+
+`--model <MODEL>` appends the kind's model flag and value to the agent command, right after the executable and before any `-- <agent-args>`. Any non-empty string is accepted; Orbix does not validate model names. `orbix agent start reviewer --kind codex --model gpt-5.1 --pane w1:p2 -- --full-auto` runs `codex --model gpt-5.1 --full-auto`. A kind with no model flag (`mastracode`) fails with `agent_model_unsupported`; an empty `--model ""` is a usage error.
+
+The default-model env column is informational: the variable the agent's own CLI reads for its default model. Orbix never sets or reads it, so a spawn without `--model` uses whatever that CLI picks.
+
+## Spawn a worker
+
+```bash
+orbix agent spawn <NAME> --kind <KIND> [--model <MODEL>] [--pane <ID>] [--cwd <DIR>] [--direction right|down] [--tab <ID>] [--focus] [--team <T>] [--prompt <TEXT>] [--wait] [--timeout <MS>] [-- <AGENT_ARG>...]
+```
+
+One command does `pane split` → `agent start` → (`agent tag`) → (`agent prompt`). The defaults keep the user's layout and focus untouched:
+
+- The split is next to the calling pane (`ORBIX_PANE_ID`), or the focused pane when there is no caller pane. `--pane` splits next to that pane instead; `--tab` splits the focused pane of that tab.
+- The new pane starts in the split target's current working directory. `--cwd` overrides it.
+- `--direction` defaults to `right`. The new pane never takes focus unless you pass `--focus` (`--no-focus` is accepted and is the default).
+- `--timeout` bounds agent startup readiness (`>3000` to `<=300000` ms, default `30000`).
+- With `--prompt --wait`, the prompt wait follows `agent prompt --wait`: `agent_prompt_stalled` after 5 seconds without activity, `timeout`, or a settled `idle`, `done`, or `blocked`.
+
+```json
+{"id":"cli:agent:spawn","result":{"type":"agent_spawned",
+  "pane":{"pane_id":"w1:p2","terminal_id":"...","workspace_id":"w1","tab_id":"w1:t1","focused":false,"cwd":"/repo","...":"PaneInfo"},
+  "agent":{"name":"worker","agent":"codex","model":"gpt-5.1","team":"backend","agent_status":"idle",
+           "interactive_ready":true,"launch_pending":false,"pane_id":"w1:p2","...":"AgentInfo"},
+  "argv":["codex","--model","gpt-5.1"]}}
+```
+
+If the start fails after the split, the pane that spawn created is closed again and nothing else in the layout changes. If the agent is blocked during startup, the command returns `agent_not_ready`, but the agent keeps its name and the pane stays.
+
+## Send, wait, and read messages
+
+```bash
+orbix agent send <TO> "<MESSAGE>" [--team] [--no-inject] [--interrupt] [--wait] [--timeout <MS>]
+orbix agent inbox [--all] [--wait] [--timeout <MS>] [--json]
+orbix agent broadcast "<MESSAGE>" [--team <T>] [--no-inject] [--interrupt]
+```
+
+- `from` is the agent in the caller's pane: its name when named, the caller's pane id for an unnamed agent, or `user` when the caller pane has no agent.
+- `to` is a live agent name or a pane id hosting an agent. `user` is valid too, for messages from agents to the human. With `--team`, `to` is a team name.
+- An inbox is in memory and bounded to 200 messages; the oldest is dropped. It is dropped when the agent releases the pane or the pane closes.
+- Sending to yourself fails with `agent_message_self_addressed`.
+
+The message shape:
+
+```json
+{"id":"m1","from":"lead","to":"worker","body":"Review src/api.rs and reply with findings.",
+ "ts":1761849600123,"injected":false,"read":false}
+```
+
+`id` is `m<N>` from a server-wide counter. `ts` is unix milliseconds. `injected` means the body was submitted into the recipient pane. `read` means the recipient listed it with `orbix agent inbox`.
+
+A reply is just a message back. Tell workers to answer with the sender's name:
+
+```bash
+orbix agent send lead "Findings: ..."
+```
+
+Without `--wait`, `agent send` returns the delivery state and the recipient's current `AgentInfo`:
+
+```json
+{"id":"cli:agent:send","result":{"type":"agent_message_sent","delivery":"injected",
+  "message":{"id":"m1","from":"lead","to":"worker","body":"...","ts":1761849600123,"injected":true,"read":false},
+  "agent":{"name":"worker","agent_status":"idle","...":"AgentInfo"}}}
+```
+
+`delivery` is `injected` (submitted now), `queued` (waiting for the recipient to settle), or `inbox` (`--no-inject`). With `--wait`, the command waits for the injection and for the recipient's next settled state, bounded by `--timeout`, and returns:
+
+```json
+{"id":"cli:agent:send","result":{"type":"agent_message_delivered",
+  "message":{"id":"m1","...":"AgentMessage","injected":true},
+  "agent":{"name":"worker","agent_status":"done","...":"AgentInfo"}}}
+```
+
+`--wait` first waits for the recipient to settle, which triggers the injection. It then requires observed `working` or `blocked` activity within 5000 ms of the injection, else `agent_prompt_stalled`. It then waits for the next settled `idle`, `done`, or `blocked`. With `--interrupt` the injection is immediate. A `timeout` does not mean the message was not delivered; do not resend blindly.
+
+`agent inbox` lists the caller identity's inbox, newest last. By default it returns unread messages only and marks them `read`. `--all` returns every message without changing the read state. `--wait` blocks until at least one message exists, bounded by `--timeout`. JSON is the only output format; `--json` is accepted for symmetry:
+
+```json
+{"id":"cli:agent:inbox","result":{"type":"agent_inbox","to":"lead","unread":1,"messages":[
+  {"id":"m1","from":"worker","to":"lead","body":"Findings: ...","ts":1761849601999,"injected":true,"read":false}
+]}}
+```
+
+`agent broadcast` sends to every live agent, or every live member of team `T` with `--team`, except the sender. Each recipient gets its own result in `agent list` order, and a failed recipient does not stop the others. `count` is the number of `ok` results:
+
+```json
+{"id":"cli:agent:broadcast","result":{"type":"agent_broadcast","team":null,"count":2,"results":[
+  {"to":"worker-a","ok":true,"delivery":"injected","agent_status":"idle",
+   "message":{"id":"m1","from":"lead","to":"worker-a","body":"...","ts":1761849600123,"injected":true,"read":false}},
+  {"to":"worker-b","ok":true,"delivery":"queued","agent_status":"working",
+   "message":{"id":"m2","from":"lead","to":"worker-b","body":"...","ts":1761849600123,"injected":false,"read":false}}
+]}}
+```
+
+A failed recipient has `ok: false` and an `error: {code, message}` object instead.
+
+## Message header
+
+A delivered message reaches the recipient's input as `[message from <sender>] ` followed by the body, submitted as one ordered submission through the prompt path (bracketed-paste aware, text then Enter). Multi-line bodies keep their newlines after the header. Orbix adds nothing else; the recipient decides how to reply.
+
+```text
+[message from lead] Review src/api.rs and reply with findings.
+```
+
+## Delivery rules
+
+What happens when `agent send` runs depends on the recipient's state:
+
+| Recipient state when `agent send` runs | default | `--interrupt` |
+| --- | --- | --- |
+| `idle` / `done` (settled) | inject now → `injected: true` | inject now |
+| `working` | queue (`injected: false`) | inject now |
+| `blocked` (approval/question dialog) | queue — never auto-injected | queue — `--interrupt` is ignored too |
+| `unknown` (agent present, state not classified) | queue | inject now |
+| launch pending (agent still starting) | queue | queue |
+| `--no-inject` | inbox only, never auto-delivered | inbox only |
+
+Queued messages are delivered automatically when the recipient next settles (`idle` or `done`), oldest first, each as its own submission. A queued message stays in the inbox until then. If the recipient agent exits or is replaced before delivery, the inbox is dropped. `blocked` is never auto-injected: the human must clear the dialog.
+
+## Teams
+
+```bash
+orbix agent tag <TARGET> --team <T>
+orbix agent tag <TARGET> --clear
+```
+
+A team is an in-memory tag for routing: `agent send --team`, `agent broadcast --team`, and `agent inbox`. It is not persisted across a server restart. `--team` at spawn tags the agent once it has started. The response is the agent's `agent_info`. A team cannot be tagged while the agent's launch is still pending (`agent_launch_pending`), and an unknown team fails with `team_not_found`.
+
+`agent list` and `agent get` show `team` only when the agent is tagged and `model` only when it was started with `--model`. Both are cleared with the agent's name when the agent exits, is released, or is replaced.
+
+## Run a plan
+
+```bash
+orbix orchestrate run <plan.json|-> [--no-wait] [--timeout <MS>]
+orbix orchestrate status <RUN-ID>
+orbix orchestrate stop <RUN-ID>
+```
+
+`-` reads the plan from stdin. A plan names each worker, its kind and model, and the task to send:
+
+```json
+{
+  "team": "backend",
+  "layout": "auto",
+  "wait": true,
+  "timeout": 600000,
+  "workers": [
+    {"name": "worker-a", "kind": "codex", "model": "gpt-5.1", "cwd": "/repo",
+     "task": "Implement X in src/x.rs. Reply with a summary."},
+    {"name": "worker-b", "kind": "claude", "worktree": {"branch": "orch/worker-b", "base": "main"},
+     "task": "Review the diff on branch orch/worker-b and reply with findings.",
+     "args": ["--permission-mode", "plan"]}
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `workers` | Required, at least one. Each has a unique `name`, a required `kind`, and a required non-empty `task`. |
+| `model` | Optional model, passed as the kind's model flag. |
+| `cwd` | Optional working directory for the worker. |
+| `args` | Optional native agent arguments, passed after `--`. |
+| `worktree` | Optional. A string is the branch name, or pass an object `{branch?, path?, base?, label?}` to `worktree.create`. The worker starts in the new worktree workspace's root pane instead of a split. |
+| `team` | Tagged on every worker. Default none. |
+| `layout` | `auto` (default), `right`, or `down`. |
+| `wait` | Default `true`. Wait for every worker to settle before printing. |
+| `timeout` | Milliseconds allowed for readiness and settling. Default none. |
+
+CLI flags override the plan: `--no-wait` forces `wait: false` and `--timeout` overrides `timeout`.
+
+With `layout: auto`, the first worker splits the caller pane to the right and each further worker splits its predecessor pane downward, so the lead stays on the left with workers stacked on the right. `right` and `down` split the caller pane repeatedly in that direction. Workers with `worktree` never split.
+
+Orbix creates worktrees, spawns all workers, sends each `task` with `agent send` (queued while the worker is still starting), waits for every worker to settle (`idle`, `done`, `blocked`, or exit), collects each reply, and prints a report keyed by worker name:
+
+```json
+{"id":"cli:orchestrate:run","result":{"type":"orchestrate_report","run_id":"r1","status":"done",
+  "workers":{
+    "worker-a":{"name":"worker-a","pane_id":"w1:p2","state":"done","reply":"Implemented X ...","reply_source":"inbox","error":null},
+    "worker-b":{"name":"worker-b","pane_id":"w1:p3","state":"blocked","reply":"...","reply_source":"read","error":null}
+  }}}
+```
+
+A worker's `reply` is the newest inbox message it sent to the caller after the task was delivered (`reply_source: "inbox"`). Otherwise it is the last 40 lines of `agent read --source recent-unwrapped` (`reply_source: "read"`), or `null` when neither exists.
+
+With `--no-wait`, the run prints immediately and the server delivers the tasks in the background:
+
+```json
+{"id":"cli:orchestrate:run","result":{"type":"orchestrate_run","run":{
+  "run_id":"r1","team":"backend","status":"running","created_at":1761849600000,
+  "workers":[{"name":"worker-a","kind":"codex","model":"gpt-5.1","pane_id":"w1:p2","terminal_id":"...",
+              "workspace_id":"w1","cwd":"/repo","task":"...","agent_status":"idle",
+              "task_delivery":"injected","reply":null,"reply_source":null,"error":null}],
+  "report":null}}}
+```
+
+A run's `status` is `running`, then `done` when all workers settled, `timed_out` when the timeout expired first (the report is partial and workers keep running), or `stopped` after `orchestrate stop`. A per-worker `error`, such as `agent_not_found` when its pane closed before settling, never aborts the other workers. A worker that could not be spawned aborts the run: the worker panes already created are closed and the command fails with `orchestrate_spawn_failed`.
+
+`orchestrate status` prints the same run with live `agent_status` per worker and the report once finished. Runs are in memory only. `orchestrate stop` closes only the panes the run created and leaves every other pane untouched:
+
+```json
+{"id":"cli:orchestrate:stop","result":{"type":"orchestrate_stopped","run_id":"r1","status":"stopped",
+  "closed":["w1:p2","w1:p3"],"errors":{}}}
+```
+
+`errors` maps pane id to an error code for panes that could not be closed. A worker pane the user already closed is skipped. Stopping a finished run only reports its status.
+
+## Error codes
+
+All of these exit 1:
+
+| Code | Meaning |
+| --- | --- |
+| `agent_model_unsupported` | The kind has no model flag (`mastracode`). |
+| `invalid_agent_team` | The team name is not `[a-z][a-z0-9_-]{0,31}`. |
+| `agent_message_self_addressed` | `to` resolves to the sender. |
+| `empty_agent_message` | The message body is empty or whitespace. |
+| `team_not_found` | The `--team` target has no live members. |
+| `agent_not_running` | The recipient pane closed while waiting. |
+| `orchestrate_invalid_plan` | The plan is structurally invalid (no workers, duplicate names, ...). |
+| `orchestrate_plan_invalid` | The plan file or stdin is unreadable or not valid JSON. |
+| `orchestrate_spawn_failed` | A worker could not be spawned; the run aborted. |
+| `orchestrate_run_not_found` | Unknown run id. |
+
+`agent send` can also fail with `agent_not_found`, `agent_target_ambiguous`, `timeout`, and `agent_prompt_stalled`. `agent spawn` returns the `agent start` errors (`invalid_agent_name`, `unsupported_agent_kind`, `agent_name_taken`, `agent_pane_busy`, `agent_pane_unavailable`, `agent_start_failed`, `agent_not_ready`, and others) plus `invalid_agent_argument`, `invalid_agent_timeout`, `pane_not_found`, and `pane_split_failed`.
+
+## Safety
+
+- Never steal focus. Spawn without `--focus`; the new pane never takes focus unless you ask.
+- Only close what you created. `orchestrate stop` closes only the run's own panes; do not close other panes.
+- `blocked` is never auto-injected, even with `--interrupt`. The human must clear the dialog; queue the message and ask.
+- `timeout` does not mean undelivered. The message stays queued or delivered, so read the agent's inbox and screen before resending.
+- `unknown`-state agents only receive messages with `--interrupt`.
+- Inboxes, teams, models, and runs are in server memory; a server restart forgets them.
