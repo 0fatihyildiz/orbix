@@ -1,5 +1,5 @@
-//! `orbix approvals list|wait`: every agent blocked on an approval or question dialog, in one
-//! place.
+//! `orbix approvals list|wait|answer`: every agent blocked on an approval or question
+//! dialog, answered from one place by composing the agent API in-process.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -9,12 +9,12 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::api::schema::{
-    AgentInfo, AgentReadParams, AgentStatus, EmptyParams, Method, ReadFormat, ReadSource, Request,
-    ResponseResult, SuccessResponse,
+    AgentInfo, AgentReadParams, AgentSendKeysParams, AgentStatus, AgentTarget, EmptyParams, Method,
+    ReadFormat, ReadSource, Request, ResponseResult, SuccessResponse,
 };
 use crate::cli::agent::bindings::timeout;
 use crate::cli::projection::cli_projection;
-use crate::cli::projection::{self, boolean, optional_text, Field, ParseError};
+use crate::cli::projection::{self, boolean, optional_text, Field, Input, ParseError};
 
 /// Lines of the blocking dialog kept per agent.
 const EXCERPT_LINES: usize = 12;
@@ -22,6 +22,8 @@ const WAIT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const WAIT_POLL_INTERVAL_MAX: Duration = Duration::from_secs(5);
 const LIST_ID: &str = "cli:approvals:list";
 const WAIT_ID: &str = "cli:approvals:wait";
+const ANSWER_ID: &str = "cli:approvals:answer";
+const ANSWER_NEEDS_INPUT: &str = "orbix approvals answer: pass --keys (for example --keys y or --keys 1,enter) or --text; detection reports that an agent is blocked, not which key approves it";
 
 pub(crate) struct Filters {
     pub(crate) workspace: Option<String>,
@@ -70,11 +72,37 @@ cli_projection! {
     }
 }
 
+pub(crate) struct Answer {
+    pub(crate) target: String,
+    pub(crate) keys: Vec<String>,
+    pub(crate) text: Option<String>,
+}
+
+cli_projection! {
+    AnswerProjection for Answer {
+        target => Field::new(String::new()).input(Input::positional("target", 0, |slot, value| {
+            *slot = value.to_owned();
+            Ok(())
+        }).value_name("TARGET").configure(|arg| arg.allow_hyphen_values(false))),
+        keys => Field::new(Vec::new()).input(Input::<Vec<String>>::value("keys", "K1,K2,...", |slot, value| {
+            slot.extend(value.split(',').map(str::trim).filter(|key| !key.is_empty()).map(str::to_owned));
+            Ok(())
+        }).configure(|arg| arg.conflicts_with("text").help("Comma-separated logical keys, as for agent send-keys (for example y, 1,enter, or esc)"))),
+        text => Field::new(None).input(optional_text("text", "TEXT").configure(|arg| {
+            arg.help("Type this text one key at a time, then press enter")
+        })),
+    }
+}
+
 enum Operation {
     List(Filters),
     Wait {
         filters: Filters,
         timeout_ms: Option<u64>,
+    },
+    Answer {
+        target: String,
+        keys: Vec<String>,
     },
 }
 
@@ -84,7 +112,7 @@ fn leaf(name: &'static str, arguments: Vec<clap::Arg>, about: &'static str) -> C
 
 pub(crate) fn command() -> Command {
     Command::new("approvals")
-        .about("List every agent blocked on an approval or question dialog")
+        .about("See and answer every agent blocked on an approval or question dialog")
         .subcommand_required(true)
         .subcommand(leaf(
             "list",
@@ -99,6 +127,15 @@ pub(crate) fn command() -> Command {
             )
             .after_help("Polls the agent list at most once a second. Without --timeout, waits indefinitely.")
             .override_usage("orbix approvals wait [--workspace ID] [--team TEAM] [--json] [--timeout MS]"),
+        )
+        .subcommand(
+            leaf(
+                "answer",
+                AnswerProjection::arguments(),
+                "Answer a blocked agent's dialog",
+            )
+            .override_usage("orbix approvals answer <TARGET> (--keys K1,K2,...|--text TEXT)")
+            .after_help("The target is checked to still be blocked right before anything is sent. Detection reports the blocked state, not which key approves, so there is no default answer: pass --keys in the agent send-keys vocabulary (esc to cancel) or --text."),
         )
 }
 
@@ -125,6 +162,7 @@ pub(super) fn run_approvals_command(args: &[String]) -> std::io::Result<i32> {
             filters,
             timeout_ms,
         } => wait_for_approvals(filters, timeout_ms),
+        Operation::Answer { target, keys } => answer_one(&target, &keys),
     }
 }
 
@@ -143,6 +181,36 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
                     json: wait.json,
                 },
                 timeout_ms: wait.timeout_ms,
+            }
+        }
+        "answer" => {
+            let answer = AnswerProjection::from_matches(matches)?;
+            let mut keys = answer.keys;
+            if let Some(text) = &answer.text {
+                // `agent.prompt` refuses blocked agents, so text is typed through send-keys,
+                // where a lone space trims away and must be spelled `space`.
+                keys.extend(
+                    text.chars()
+                        .map(|ch| {
+                            match ch {
+                            ' ' => Ok("space".to_owned()),
+                            ch if ch.is_control() => Err(ParseError::Usage(
+                                "orbix approvals answer: --text must not contain control characters"
+                                    .into(),
+                            )),
+                            ch => Ok(ch.to_string()),
+                        }
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                );
+                keys.push("enter".into());
+            }
+            if keys.is_empty() {
+                return Err(ParseError::Usage(ANSWER_NEEDS_INPUT.into()));
+            }
+            Operation::Answer {
+                target: answer.target,
+                keys,
             }
         }
         other => {
@@ -211,6 +279,38 @@ fn blocked_agents(
         blocked.sort_by_key(|agent| agent.state_change_seq);
     }
     Ok(Ok(blocked))
+}
+
+/// `Ok(true)` when the target still hosts a blocked agent; `Err` is the server's error.
+fn still_blocked(id: &str, target: &str) -> std::io::Result<Result<bool, serde_json::Value>> {
+    let response = super::send_request(&Request {
+        id: id.into(),
+        method: Method::AgentGet(AgentTarget {
+            target: target.to_owned(),
+        }),
+    })?;
+    if response.get("error").is_some() {
+        return Ok(Err(response));
+    }
+    Ok(Ok(response["result"]["agent"]["agent_status"] == "blocked"))
+}
+
+fn send_keys(
+    id: &str,
+    target: &str,
+    keys: &[String],
+) -> std::io::Result<Result<(), serde_json::Value>> {
+    let response = super::send_request(&Request {
+        id: id.into(),
+        method: Method::AgentSendKeys(AgentSendKeysParams {
+            target: target.to_owned(),
+            keys: keys.to_vec(),
+        }),
+    })?;
+    match response.get("error") {
+        Some(_) => Ok(Err(response)),
+        None => Ok(Ok(())),
+    }
 }
 
 /// The last lines of the detection snapshot, trailing whitespace removed.
@@ -337,6 +437,39 @@ fn wait_for_approvals(filters: Filters, timeout_ms: Option<u64>) -> std::io::Res
     }
 }
 
+fn answer_one(target: &str, keys: &[String]) -> std::io::Result<i32> {
+    match still_blocked(ANSWER_ID, target)? {
+        Err(error) => return super::print_response(&error),
+        Ok(false) => {
+            return super::print_response(&cli_error(
+                ANSWER_ID,
+                "agent_not_blocked",
+                format!("agent {target} is not blocked"),
+            ))
+        }
+        Ok(true) => {}
+    }
+    match send_keys(ANSWER_ID, target, keys)? {
+        Ok(()) => {
+            let sent = json!({"to": target, "ok": true});
+            super::print_response(&answered(ANSWER_ID, vec![sent]))
+        }
+        Err(error) => super::print_response(&error),
+    }
+}
+
+fn answered(id: &str, results: Vec<serde_json::Value>) -> serde_json::Value {
+    let count = results.iter().filter(|result| result["ok"] == true).count();
+    json!({
+        "id": id,
+        "result": {
+            "type": "approvals_answered",
+            "count": count,
+            "results": results,
+        }
+    })
+}
+
 fn cli_error(id: &str, code: &str, message: impl Into<String>) -> serde_json::Value {
     json!({
         "id": id,
@@ -380,6 +513,47 @@ mod tests {
             Err(ParseError::Clap(error)) if error.exit_code() == 2
         ));
         for values in [vec!["list", "extra"], vec!["wait", "extra"], vec!["rerun"]] {
+            assert!(
+                matches!(parse(&values), Err(ParseError::Clap(error)) if error.exit_code() == 2),
+                "{values:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn approvals_answer_requires_explicit_keys_or_text() {
+        let Operation::Answer { target, keys } =
+            parse(&["answer", "reviewer", "--keys", "y, enter"]).unwrap()
+        else {
+            panic!("answer")
+        };
+        assert_eq!(target, "reviewer");
+        assert_eq!(keys, ["y", "enter"]);
+        let Operation::Answer { target, keys } =
+            parse(&["answer", "reviewer", "--text", "Yes +"]).unwrap()
+        else {
+            panic!("answer --text")
+        };
+        // Text is typed through send-keys: one key per character, then enter.
+        assert_eq!(target, "reviewer");
+        assert_eq!(keys, ["Y", "e", "s", "space", "+", "enter"]);
+        // No default answer: a missing --keys/--text is a usage error, as is control
+        // characters in --text; a missing target is Clap's own error.
+        for values in [
+            vec!["answer", "reviewer"],
+            vec!["answer", "reviewer", "--keys", ","],
+            vec!["answer", "reviewer", "--text", "two\nlines"],
+        ] {
+            assert!(
+                matches!(parse(&values), Err(ParseError::Usage(_))),
+                "{values:?}"
+            );
+        }
+        for values in [
+            vec!["answer"],
+            vec!["answer", "--keys", "y", "--text", "yes"],
+            vec!["answer", "-x", "--keys", "y"],
+        ] {
             assert!(
                 matches!(parse(&values), Err(ParseError::Clap(error)) if error.exit_code() == 2),
                 "{values:?}"
