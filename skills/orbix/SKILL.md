@@ -248,3 +248,8 @@ If a larger recent read still does not reveal the completed response, ask the ag
 - Never run `orbix server stop` from an active session unless the user explicitly intends to stop the server and its pane processes.
 - Never kill the main Orbix process. Use named test sessions for experiments that need an isolated server.
 - CLI server errors are JSON on stderr with exit status 1. CLI syntax errors exit with status 2.
+
+## Night mode
+
+`orbix night status`, `orbix night ideas`, and `orbix night pin "<task>"` are safe to run when the user asks what a night would do or wants something queued: they read notes and agent sessions on this machine and print or queue text. Never run `orbix night run`, `orbix night serve`, `orbix night schedule`, or `orbix night unschedule` unless the user explicitly asks for a night to be run, served, or scheduled: a night starts every installed coding agent headless on the user's ideas and spends their subscription budget. Report the printed `status` lines and ranked ideas as they are; secrets in mined text are already `[redacted]`.
+
