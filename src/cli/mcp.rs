@@ -1,6 +1,7 @@
 //! `orbix mcp`: expose the Orbix CLI as MCP tools over stdio.
 
 mod protocol;
+mod runner;
 mod serve;
 mod tools;
 
@@ -14,7 +15,8 @@ pub(super) fn command() -> Command {
             "stdout, nothing else on stdout. Register it with an MCP client as `orbix mcp`.\n",
             "Every tool runs this binary's CLI against the session selected by ORBIX_SESSION and\n",
             "ORBIX_SOCKET_PATH. Start it inside an Orbix pane (ORBIX_PANE_ID) so messages carry the\n",
-            "caller identity.",
+            "caller identity.\n",
+            "Tool calls run one at a time: another call queues behind a long one while ping stays responsive.",
         ))
 }
 
@@ -51,5 +53,6 @@ mod tests {
         let help = String::from_utf8(help).unwrap();
         assert!(help.contains("Usage: orbix mcp"), "{help}");
         assert!(help.contains("one message per line"), "{help}");
+        assert!(help.contains("Tool calls run one at a time"), "{help}");
     }
 }
