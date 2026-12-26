@@ -120,20 +120,27 @@ impl Cancel {
 /// Spawns `current_exe()` with the CLI argv; `ORBIX_MCP_CHILD` replaces the binary.
 pub(crate) struct CommandRunner {
     exe: PathBuf,
+    prefix: Vec<String>,
 }
 
 impl CommandRunner {
-    pub(crate) fn new(exe: PathBuf) -> Self {
-        Self { exe }
+    pub(crate) fn new(exe: PathBuf, prefix: Vec<String>) -> Self {
+        Self { exe, prefix }
     }
 
-    /// The binary is `ORBIX_MCP_CHILD` when set, else this executable.
+    /// The binary is `ORBIX_MCP_CHILD` when set, else this executable. A
+    /// `--machine` launch of the server forwards every tool to that machine.
     pub(crate) fn from_env() -> std::io::Result<Self> {
         let exe = match std::env::var_os("ORBIX_MCP_CHILD") {
             Some(path) => PathBuf::from(path),
             None => std::env::current_exe()?,
         };
-        Ok(Self::new(exe))
+        let mut prefix = Vec::new();
+        if let Some(machine) = super::super::target::machine_selector() {
+            prefix.push("--machine".to_owned());
+            prefix.push(machine);
+        }
+        Ok(Self::new(exe, prefix))
     }
 }
 
@@ -143,6 +150,7 @@ impl Runner for CommandRunner {
     fn run(&self, invocation: &Invocation, cancel: &Cancel) -> Outcome {
         let mut command = Command::new(&self.exe);
         command
+            .args(&self.prefix)
             .args(&invocation.args)
             // The child must never see the JSON-RPC stream on its own stdio.
             .stdin(if invocation.stdin.is_some() {
@@ -381,12 +389,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn command_runner_captures_output_stdin_and_exit_codes() {
-        let runner = CommandRunner::new(PathBuf::from("/bin/sh"));
+        let runner = CommandRunner::new(PathBuf::from("/bin/sh"), vec!["-c".to_owned()]);
         let cancel = Cancel::default();
 
         let echoed = runner.run(
             &Invocation {
-                args: vec!["-c".to_owned(), "cat".to_owned()],
+                args: vec!["cat".to_owned()],
                 stdin: Some("{\"workers\":[]}".to_owned()),
                 limit: Duration::from_secs(5),
             },
@@ -399,7 +407,7 @@ mod tests {
 
         let failing = runner.run(
             &Invocation {
-                args: vec!["-c".to_owned(), "echo out; echo err >&2; exit 3".to_owned()],
+                args: vec!["echo out; echo err >&2; exit 3".to_owned()],
                 stdin: None,
                 limit: Duration::from_secs(5),
             },
@@ -414,9 +422,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn command_runner_kills_the_child_on_timeout_or_cancellation() {
-        let runner = CommandRunner::new(PathBuf::from("/bin/sh"));
+        let runner = CommandRunner::new(PathBuf::from("/bin/sh"), vec!["-c".to_owned()]);
         let sleep = Invocation {
-            args: vec!["-c".to_owned(), "sleep 30".to_owned()],
+            args: vec!["sleep 30".to_owned()],
             stdin: None,
             limit: Duration::from_millis(150),
         };
@@ -445,7 +453,7 @@ mod tests {
 
     #[test]
     fn command_runner_reports_a_missing_binary() {
-        let runner = CommandRunner::new(PathBuf::from("/nonexistent/orbix"));
+        let runner = CommandRunner::new(PathBuf::from("/nonexistent/orbix"), Vec::new());
         let outcome = runner.run(&invocation(&["status", "--json"]), &Cancel::default());
         assert_eq!(outcome.code, None);
         assert!(outcome

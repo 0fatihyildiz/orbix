@@ -59,6 +59,16 @@ fn usage_error(error: String) -> io::Result<super::CommandOutcome> {
     Ok(super::CommandOutcome::Handled(2))
 }
 
+/// The saved profile a `--machine` run targets, as the selector child CLI calls reuse.
+pub(super) fn machine_selector() -> Option<String> {
+    TARGET.with(|target| {
+        target
+            .borrow()
+            .as_ref()
+            .map(|target| target.profile.id.to_string())
+    })
+}
+
 pub(super) fn is_remote() -> bool {
     TARGET.with(|target| target.borrow().is_some())
 }
@@ -301,7 +311,9 @@ fn validate_machine_command(args: &[String]) -> Result<(), String> {
                         .any(|arg| arg == "--file" || arg.starts_with("--file=")))
         }
         "api" => subcommand == "snapshot",
-        "status" => subcommand == "server",
+        // The server forwards every tool call as `orbix --machine <id> ...`.
+        "mcp" => subcommand.is_empty(),
+        "status" => subcommand == "server" || args[2..] == ["--json"],
         "plugin" => matches!(
             subcommand,
             "link" | "unlink" | "enable" | "disable" | "list" | "action" | "log" | "logs" | "pane"
@@ -453,6 +465,8 @@ mod tests {
             &["integration", "install", "pi"],
             &["api", "schema", "--output", "schema.json"],
             &["status", "client"],
+            &["status", "--json", "server"],
+            &["mcp", "--version"],
         ] {
             let mut input = args(&["orbix"]);
             input.extend(args(command));
@@ -467,6 +481,8 @@ mod tests {
             &["tab", "list"],
             &["api", "snapshot"],
             &["server", "stop"],
+            &["status", "--json"],
+            &["mcp"],
         ] {
             let mut input = args(&["orbix"]);
             input.extend(args(command));
