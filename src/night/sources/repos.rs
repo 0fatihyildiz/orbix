@@ -246,7 +246,6 @@ mod tests {
     fn ctx<'a>(root: &'a TempDir, sources: &'a crate::config::NightSourcesConfig) -> Context<'a> {
         Context {
             sources,
-            home: root.path().to_path_buf(),
             config_dir: root.path().to_path_buf(),
             now: at(),
             days: 21,

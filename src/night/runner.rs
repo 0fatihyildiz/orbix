@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use time::OffsetDateTime;
@@ -15,15 +16,25 @@ use super::clock::Clock;
 use super::limits::{self, Matcher};
 use super::util;
 
-static STOP: AtomicBool = AtomicBool::new(false);
+/// The night's stop flag, shared by every run and wait. Ctrl-C sets it; a test
+/// sets its own, so two nights in one test process never stop each other.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Stop(Arc<AtomicBool>);
 
-/// Asks every run and every wait to end; Ctrl-C calls this.
-pub(crate) fn request_stop() {
-    STOP.store(true, Ordering::SeqCst);
-}
+impl Stop {
+    /// Asks every run and every wait to end.
+    pub(crate) fn stop(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 
-pub(crate) fn stopped() -> bool {
-    STOP.load(Ordering::SeqCst)
+    pub(crate) fn stopped(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// The flag itself, for the clocks and command runners that take one.
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
+    }
 }
 
 /// What the caller says once a second while the agent runs.
@@ -45,6 +56,8 @@ pub(crate) enum Outcome {
     Failed(String),
     /// Still running at the deadline, or the night was stopped; ended at that time.
     Timeout(OffsetDateTime),
+    /// The night was stopped while the agent ran (Ctrl-C): what it wrote stays.
+    Interrupted,
 }
 
 /// How often the agent is asked about, and the tick called.
@@ -64,13 +77,17 @@ pub(crate) fn invoke(
     log: &Path,
     deadline: OffsetDateTime,
     clock: &dyn Clock,
+    stop: &Stop,
     tick: &mut dyn FnMut() -> TickAction,
 ) -> Outcome {
     let argv = agent.argv(prompt);
     let Some((bin, args)) = argv.split_first() else {
         return Outcome::Failed("empty command".into());
     };
-    if clock.now() >= deadline || stopped() {
+    if stop.stopped() {
+        return Outcome::Interrupted;
+    }
+    if clock.now() >= deadline {
         return Outcome::Timeout(clock.now());
     }
     let start_len = std::fs::metadata(log).map(|m| m.len()).unwrap_or(0);
@@ -109,7 +126,7 @@ pub(crate) fn invoke(
         match child.try_wait() {
             Ok(Some(exit)) => status = Some(exit),
             Ok(None) => {
-                if stopped() || clock.now() >= deadline {
+                if stop.stopped() || clock.now() >= deadline {
                     timed_out_at = Some(clock.now());
                     break;
                 }
@@ -136,6 +153,7 @@ pub(crate) fn invoke(
     terminate(&mut child);
     let Some(status) = status else {
         return match timed_out_at {
+            Some(_) if stop.stopped() && clock.now() < deadline => Outcome::Interrupted,
             Some(at) => Outcome::Timeout(at),
             None => Outcome::Stopped,
         };
@@ -250,6 +268,7 @@ mod tests {
             &tmp.path().join("log.txt"),
             deadline,
             clock,
+            &Stop::default(),
             &mut || TickAction::Continue,
         );
         (outcome, tmp)
@@ -342,6 +361,7 @@ mod tests {
             &tmp.path().join("log.txt"),
             at(7, 30) + time::Duration::days(1),
             &clock,
+            &Stop::default(),
             &mut || {
                 ticks += 1;
                 if ticks >= 2 {
@@ -362,13 +382,26 @@ mod tests {
             left.is_empty(),
             "a tool the agent started is still running: {left}"
         );
-        // Ctrl-C: the stop flag ends the run.
-        request_stop();
-        assert!(stopped());
-        let (outcome, _) = run("echo ran", "p", at(7, 30), &clock);
-        assert_eq!(outcome, Outcome::Timeout(at(23, 0)));
-        STOP.store(false, Ordering::SeqCst);
-        assert!(!stopped());
+        // Ctrl-C: the stop flag ends the run before anything starts.
+        let stop = Stop::default();
+        stop.stop();
+        assert!(stop.stopped());
+        let tmp = TempDir::new("runner-stopped");
+        let outcome = invoke(
+            &sh("echo ran > out.txt"),
+            &Matcher::new(&[]),
+            "p",
+            tmp.path(),
+            &tmp.path().join("log.txt"),
+            at(7, 30) + time::Duration::days(1),
+            &clock,
+            &stop,
+            &mut || TickAction::Continue,
+        );
+        assert_eq!(outcome, Outcome::Interrupted);
+        assert!(!tmp.path().join("out.txt").exists());
+        let other = Stop::default();
+        assert!(!other.stopped());
     }
 
     #[cfg(unix)]
@@ -387,6 +420,7 @@ mod tests {
                 &tmp.path().join("log"),
                 at(7, 30) + time::Duration::days(1),
                 &clock,
+                &Stop::default(),
                 &mut || TickAction::Continue
             ),
             Outcome::Failed("empty command".into())
@@ -394,7 +428,7 @@ mod tests {
         let mut missing = sh("echo hi");
         missing.command = vec!["/no/such/orbix-agent-xyz".into()];
         assert!(matches!(
-            invoke(&missing, &Matcher::new(&[]), "p", tmp.path(), &tmp.path().join("log"), at(7, 30) + time::Duration::days(1), &clock, &mut || TickAction::Continue),
+            invoke(&missing, &Matcher::new(&[]), "p", tmp.path(), &tmp.path().join("log"), at(7, 30) + time::Duration::days(1), &clock, &Stop::default(), &mut || TickAction::Continue),
             Outcome::Failed(msg) if msg.starts_with("could not start")
         ));
     }

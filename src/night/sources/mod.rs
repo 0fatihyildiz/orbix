@@ -47,7 +47,6 @@ pub(crate) struct SourceReport {
 #[derive(Debug, Clone)]
 pub(crate) struct Context<'a> {
     pub sources: &'a NightSourcesConfig,
-    pub home: PathBuf,
     pub config_dir: PathBuf,
     pub now: OffsetDateTime,
     pub days: u32,

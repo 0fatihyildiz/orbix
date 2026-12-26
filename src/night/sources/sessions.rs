@@ -607,7 +607,6 @@ mod tests {
         }];
         let ctx = Context {
             sources: &crate::config::NightSourcesConfig::default(),
-            home: root.path().to_path_buf(),
             config_dir: root.path().to_path_buf(),
             now: at(),
             days: 21,

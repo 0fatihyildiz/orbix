@@ -86,14 +86,6 @@ impl Log {
         }
     }
 
-    /// A log that goes nowhere, for a dry run.
-    pub(crate) fn silent() -> Log {
-        Log::open(
-            &std::env::temp_dir().join(format!("orbix-night-silent-{}", std::process::id())),
-            |_| {},
-        )
-    }
-
     pub(crate) fn emit(&self, kind: &str, agent: &str, task: &str, msg: &str, at: OffsetDateTime) {
         let event = Event::now(kind, agent, task, msg, at);
         let line = serde_json::to_string(&event).ok();
@@ -151,16 +143,22 @@ pub(crate) fn ended(dir: &Path) -> bool {
 pub(crate) fn condensed(events: &[Event]) -> String {
     let mut out = String::new();
     for e in events {
-        let mut parts = vec![e.clock().to_string(), e.kind.clone()];
-        for part in [&e.agent, &e.task, &e.msg] {
-            if !part.is_empty() {
-                parts.push(part.clone());
-            }
-        }
-        out.push_str(&parts.join("  "));
+        out.push_str(&line(e));
         out.push('\n');
     }
     out
+}
+
+/// One event as the night prints it while it runs: its clock time, kind, agent,
+/// task, and message, two spaces apart, with the empty ones left out.
+pub(crate) fn line(e: &Event) -> String {
+    let mut parts = vec![e.clock().to_string(), e.kind.clone()];
+    for part in [&e.agent, &e.task, &e.msg] {
+        if !part.is_empty() {
+            parts.push(part.clone());
+        }
+    }
+    parts.join("  ")
 }
 
 #[cfg(test)]

@@ -184,11 +184,13 @@ fn claude_probe(agent: &Agent, now: OffsetDateTime) -> Option<Usage> {
         .path
         .as_deref()
         .or_else(|| agent.command.first().map(Path::new))?;
+    // Keyed by the binary too: two installs of one agent do not share an answer.
+    let key = format!("{}:{}", agent.name, bin.display());
     let cache = probe_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let fresh = cache
-        .get(&agent.name)
+        .get(&key)
         .filter(|(at, _)| at.elapsed() < PROBE_TTL)
         .map(|(_, text)| text.clone());
     drop(cache);
@@ -205,7 +207,7 @@ fn claude_probe(agent: &Agent, now: OffsetDateTime) -> Option<Usage> {
             probe_cache()
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(agent.name.clone(), (Instant::now(), text.clone()));
+                .insert(key.clone(), (Instant::now(), text.clone()));
             text
         }
     };

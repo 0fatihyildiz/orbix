@@ -306,7 +306,7 @@ pub(crate) fn systemd_units(orbix: &Path, spec: &ScheduleSpec) -> (String, Strin
 }
 
 /// Where the night's own log goes when scheduled.
-pub(crate) fn scheduled_log(home: &Path) -> PathBuf {
+pub(crate) fn scheduled_log() -> PathBuf {
     super::state_dir().join("schedule.log")
 }
 
@@ -384,7 +384,7 @@ pub(crate) fn install(
         .capture("crontab", &["-l".to_string()], None)
         .map(|out| out.stdout)
         .unwrap_or_default();
-    let line = cron_line(orbix, spec, &scheduled_log(&home));
+    let line = cron_line(orbix, spec, &scheduled_log());
     let updated = updated_crontab(&existing, &line);
     let out = host
         .capture("crontab", &["-".to_string()], Some(&updated))
@@ -395,7 +395,7 @@ pub(crate) fn install(
     Ok(format!(
         "crontab line runs every day at {} (log: {})",
         spec.at,
-        util::tilde(&scheduled_log(&home))
+        util::tilde(&scheduled_log())
     ))
 }
 

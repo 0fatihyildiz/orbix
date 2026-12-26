@@ -16,6 +16,8 @@ pub(crate) mod ideas;
 pub(crate) mod limits;
 pub(crate) mod prompts;
 pub(crate) mod redact;
+pub(crate) mod report;
+pub(crate) mod run;
 pub(crate) mod runner;
 pub(crate) mod schedule;
 pub(crate) mod sources;

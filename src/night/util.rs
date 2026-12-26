@@ -125,6 +125,26 @@ pub(crate) fn slug(text: &str) -> String {
     }
 }
 
+/// `tilde`, quoted for a shell when it needs it, so a command built with it can
+/// be pasted as is: `~/'My Projects/app'`. The `~/` stays outside the quotes.
+pub(crate) fn shell_path(path: &Path) -> String {
+    let home = crate::night::home_dir();
+    if !home.as_os_str().is_empty() && path == home {
+        return "~".to_string();
+    }
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric() || "/._-+@%,:=".contains(c) || (cfg!(windows) && c == '\\')
+    };
+    let (head, rest) = match path.strip_prefix(&home) {
+        Ok(rel) if !home.as_os_str().is_empty() => ("~/", rel.display().to_string()),
+        _ => ("", path.display().to_string()),
+    };
+    if !rest.is_empty() && rest.chars().all(plain) {
+        return format!("{head}{rest}");
+    }
+    format!("{head}'{}'", rest.replace('\'', "'\\''"))
+}
+
 /// A percent as the user wrote it: `20` stays `20` and `12.5` stays `12.5`.
 pub(crate) fn set_percent(p: f64) -> String {
     if p.fract() == 0.0 {

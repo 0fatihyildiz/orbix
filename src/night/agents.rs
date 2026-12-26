@@ -521,15 +521,6 @@ impl Agent {
         self.path.is_some()
     }
 
-    /// Whether a reserve can hold this agent back: only agents whose budget
-    /// Orbix can read.
-    pub(crate) fn supports_reserve(&self) -> bool {
-        matches!(
-            self.usage,
-            UsageKind::Claude | UsageKind::Codex | UsageKind::Agy
-        ) || (self.usage == UsageKind::Gemini && self.daily_requests.is_some())
-    }
-
     /// The argv that runs `prompt`: the template with `{prompt}` and `{deny}`
     /// expanded, or with the prompt appended when the template has no slot.
     pub(crate) fn argv(&self, prompt: &str) -> Vec<String> {

@@ -144,7 +144,10 @@ impl Clock for ManualClock {
         }
     }
 
-    fn pause(&self, _at_most: StdDuration, _stop: &AtomicBool) {}
+    fn pause(&self, _at_most: StdDuration, _stop: &AtomicBool) {
+        // A real pause, so a worker waiting for a peer's run does not spin.
+        std::thread::sleep(StdDuration::from_millis(2));
+    }
 }
 
 #[cfg(test)]

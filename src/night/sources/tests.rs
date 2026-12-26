@@ -262,7 +262,6 @@ fn a_vault_is_read_with_exclusions_and_repo_note_files() {
     .unwrap();
     let ctx = Context {
         sources: &sources,
-        home: root.path().to_path_buf(),
         config_dir: root.path().to_path_buf(),
         now: at(),
         days: 21,
@@ -324,7 +323,6 @@ fn exclusions_follow_real_paths() {
             root.path().join("notes/sub").display()
         ))
         .unwrap(),
-        home: root.path().to_path_buf(),
         config_dir: root.path().to_path_buf(),
         now: at(),
         days: 21,
