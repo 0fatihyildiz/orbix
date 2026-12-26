@@ -9,6 +9,7 @@
 //! through the agent's own permission flags where it has them.
 
 pub(crate) mod agents;
+pub(crate) mod awake;
 pub(crate) mod clock;
 pub(crate) mod events;
 pub(crate) mod ideas;
@@ -16,6 +17,7 @@ pub(crate) mod limits;
 pub(crate) mod prompts;
 pub(crate) mod redact;
 pub(crate) mod runner;
+pub(crate) mod schedule;
 pub(crate) mod sources;
 pub(crate) mod tasks;
 pub(crate) mod usage;
