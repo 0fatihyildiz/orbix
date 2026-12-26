@@ -3,8 +3,8 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use crate::api::schema::{
-    AgentPromptParams, AgentRenameParams, AgentSendKeysParams, AgentStartParams, AgentTarget,
-    PaneReadResult, ResponseResult,
+    AgentPromptParams, AgentRenameParams, AgentSendKeysParams, AgentStartParams, AgentTagParams,
+    AgentTarget, PaneReadResult, ResponseResult,
 };
 use crate::app::App;
 
@@ -67,6 +67,25 @@ impl App {
             Err(err) => return encode_error_body(id, self.agent_rename_error_body(err)),
         };
 
+        encode_success(id, ResponseResult::AgentInfo { agent })
+    }
+
+    pub(super) fn handle_agent_tag(&mut self, id: String, params: AgentTagParams) -> String {
+        if params
+            .team
+            .as_deref()
+            .is_some_and(|team| !crate::app::agents::valid_agent_team(team))
+        {
+            return encode_error(
+                id,
+                "invalid_agent_team",
+                crate::app::agents::INVALID_AGENT_TEAM_MESSAGE,
+            );
+        }
+        let agent = match self.tag_agent_target(&params.target, params.team) {
+            Ok(agent) => agent,
+            Err(err) => return encode_error_body(id, self.agent_target_error_body(err)),
+        };
         encode_success(id, ResponseResult::AgentInfo { agent })
     }
 

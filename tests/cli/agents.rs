@@ -536,6 +536,8 @@ fn agent_spawn_splits_starts_and_prompts_without_stealing_focus() {
             "pi",
             "--model",
             "sonnet",
+            "--team",
+            "backend",
             "--timeout",
             "8000",
             "--",
@@ -555,6 +557,7 @@ fn agent_spawn_splits_starts_and_prompts_without_stealing_focus() {
     assert_eq!(spawned["result"]["agent"]["name"], "worker");
     assert_eq!(spawned["result"]["agent"]["agent"], "pi");
     assert_eq!(spawned["result"]["agent"]["model"], "sonnet");
+    assert_eq!(spawned["result"]["agent"]["team"], "backend");
     assert_eq!(spawned["result"]["agent"]["interactive_ready"], true);
     assert_eq!(spawned["result"]["agent"]["pane_id"], worker_pane);
     assert_eq!(
@@ -576,6 +579,35 @@ fn agent_spawn_splits_starts_and_prompts_without_stealing_focus() {
         "the fake agent receives the native flag before its own args"
     );
 
+    // Teams are routing tags: visible in agent list, retargeted with agent tag.
+    assert_eq!(
+        run_cli_json(&socket_path, &["agent", "list"])["result"]["agents"][0]["team"],
+        "backend"
+    );
+    let retagged = run_cli_json(
+        &socket_path,
+        &["agent", "tag", "worker", "--team", "frontend"],
+    );
+    assert_eq!(retagged["result"]["agent"]["team"], "frontend");
+    let bad_team = run_cli(
+        &socket_path,
+        &["agent", "tag", "worker", "--team", "Bad Team"],
+    );
+    assert_eq!(bad_team.status.code(), Some(1));
+    let bad_team: serde_json::Value = serde_json::from_slice(&bad_team.stderr).unwrap();
+    assert_eq!(bad_team["error"]["code"], "invalid_agent_team");
+    let bad_spawn = run_cli_with_env(
+        &socket_path,
+        &[
+            "agent", "spawn", "other", "--kind", "pi", "--team", "Bad Team",
+        ],
+        &caller,
+    );
+    assert_eq!(bad_spawn.status.code(), Some(1));
+    let cleared = run_cli_json(&socket_path, &["agent", "tag", "worker", "--clear"]);
+    assert!(cleared["result"]["agent"].get("team").is_none());
+    let missing = run_cli(&socket_path, &["agent", "tag", "worker"]);
+    assert_eq!(missing.status.code(), Some(2));
     let duplicate = run_cli_with_env(
         &socket_path,
         &["agent", "spawn", "worker", "--kind", "pi"],

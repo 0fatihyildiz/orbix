@@ -1469,6 +1469,13 @@
                 "null"
               ]
             },
+            "team": {
+              "description": "Team tag applied to the started agent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "timeout_ms": {
               "description": "Startup readiness timeout in milliseconds, as for `agent.start`.",
               "format": "uint64",
@@ -1534,6 +1541,24 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "AgentTagParams": {
+          "properties": {
+            "target": {
+              "type": "string"
+            },
+            "team": {
+              "description": "Team tag used for `--team` sends and broadcasts; `None` (or `--clear`) removes it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "type": "object"
         },
         "AgentTarget": {
           "properties": {
@@ -5626,6 +5651,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/AgentSendParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.tag",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentTagParams"
             }
           },
           "required": [

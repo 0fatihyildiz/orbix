@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crate::api::schema::{
     AgentInboxParams, AgentPromptParams, AgentPromptWaitOptions, AgentReadParams,
     AgentRenameParams, AgentSendKeysParams, AgentSendParams, AgentSpawnParams, AgentStartParams,
-    AgentTarget, AgentWaitParams, EmptyParams, ErrorBody, ErrorResponse, Method,
+    AgentTagParams, AgentTarget, AgentWaitParams, EmptyParams, ErrorBody, ErrorResponse, Method,
     PaneProcessInfoParams, PaneTarget, Request,
 };
 
@@ -58,6 +58,7 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Read(params) => agent_read(params),
         Operation::SendKeys(params) => agent_send_keys(params),
         Operation::Rename(params) => agent_rename(params),
+        Operation::Tag(params) => agent_tag(params),
         Operation::Wait(params) => agent_wait(params),
         Operation::Prompt(params) => agent_prompt(params),
         Operation::Send(params) => agent_send(params),
@@ -705,6 +706,13 @@ fn agent_inbox(mut params: AgentInboxParams) -> std::io::Result<i32> {
     super::print_response(&super::send_request(&Request {
         id: "cli:agent:inbox".into(),
         method: Method::AgentInbox(params),
+    })?)
+}
+
+fn agent_tag(params: AgentTagParams) -> std::io::Result<i32> {
+    super::print_response(&super::send_request(&Request {
+        id: "cli:agent:tag".into(),
+        method: Method::AgentTag(params),
     })?)
 }
 

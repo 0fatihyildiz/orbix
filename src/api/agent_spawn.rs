@@ -37,9 +37,20 @@ pub(crate) fn spawn_agent(
         timeout_ms,
         args,
         caller_pane_id,
+        team,
         ..
     } = params;
     let direction = direction.unwrap_or(SplitDirection::Right);
+    if team
+        .as_deref()
+        .is_some_and(|team| !crate::app::agents::valid_agent_team(team))
+    {
+        return encode_error(
+            &request_id,
+            "invalid_agent_team",
+            crate::app::agents::INVALID_AGENT_TEAM_MESSAGE,
+        );
+    }
     let target_pane_id = match tab_id {
         Some(tab_id) => match focused_pane_in_tab(&request_id, &tab_id, api_tx) {
             Ok(pane_id) => Some(pane_id),
@@ -77,21 +88,49 @@ pub(crate) fn spawn_agent(
         args,
         timeout_ms,
     };
+    let close_spawned_pane = |api_tx: &ApiRequestSender| {
+        let _ = dispatch(
+            &request_id,
+            "close",
+            Method::PaneClose(crate::api::schema::PaneTarget {
+                pane_id: pane.pane_id.clone(),
+            }),
+            api_tx,
+        );
+    };
     let (agent, argv) = match start_when_shell_ready(&request_id, &pane, start_params, api_tx) {
         Ok(ResponseResult::AgentStarted { agent, argv }) => (agent, argv),
-        Ok(_) => return unexpected_response(&request_id, "agent.start"),
+        Ok(_) => {
+            close_spawned_pane(api_tx);
+            return unexpected_response(&request_id, "agent.start");
+        }
         Err(response) => {
             // The split was ours alone; a failed start must not leave a stray pane behind.
-            let _ = dispatch(
-                &request_id,
-                "close",
-                Method::PaneClose(crate::api::schema::PaneTarget {
-                    pane_id: pane.pane_id.clone(),
-                }),
-                api_tx,
-            );
+            close_spawned_pane(api_tx);
             return response;
         }
+    };
+    let agent = match team {
+        Some(team) => match dispatch(
+            &request_id,
+            "tag",
+            Method::AgentTag(crate::api::schema::AgentTagParams {
+                target: agent.name.clone().unwrap_or_else(|| pane.pane_id.clone()),
+                team: Some(team),
+            }),
+            api_tx,
+        ) {
+            Ok(ResponseResult::AgentInfo { agent }) => agent,
+            Ok(_) => {
+                close_spawned_pane(api_tx);
+                return unexpected_response(&request_id, "agent.tag");
+            }
+            Err(response) => {
+                close_spawned_pane(api_tx);
+                return response;
+            }
+        },
+        None => agent,
     };
     encode_success(
         request_id,

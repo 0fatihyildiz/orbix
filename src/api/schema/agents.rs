@@ -232,6 +232,10 @@ cli_params! {
         /// The pane the caller runs in; the server splits beside it by default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        /// Team tag applied to the started agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub team: Option<String> => Field::new(None).input(optional_text("team", "TEAM")
+            .configure(|arg| arg.help("Tag the started agent with a team"))),
         /// CLI-only: prompt submitted once the agent is ready.
         #[serde(skip)]
         #[schemars(skip)]
@@ -275,6 +279,23 @@ pub enum AgentDelivery {
     Queued,
     /// Stored only (`inject: false`).
     Inbox,
+}
+
+cli_params! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct AgentTagParams => AgentTagProjection {
+        pub target: String => Field::new(String::new()).input(bindings::target()),
+        /// Team tag used for `--team` sends and broadcasts; `None` (or `--clear`) removes it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub team: Option<String> => Field::new(None)
+            .input(optional_text("team", "TEAM").configure(|arg| {
+                arg.help("Team tag for message routing; names use the agent-name grammar")
+            }))
+            .input(Input::flag("clear", |slot, _| {
+                *slot = None;
+                Ok(())
+            })),
+    }
 }
 
 cli_params! {

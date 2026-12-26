@@ -3,12 +3,12 @@ use clap::{ArgGroup, ArgMatches, Command};
 use crate::api::schema::agents::{
     AgentInboxProjection, AgentPromptProjection, AgentPromptWaitProjection, AgentReadProjection,
     AgentRenameProjection, AgentSendKeysProjection, AgentSendProjection, AgentSpawnProjection,
-    AgentStartProjection, AgentWaitProjection,
+    AgentStartProjection, AgentTagProjection, AgentWaitProjection,
 };
 use crate::api::schema::{
     AgentInboxParams, AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams,
-    AgentSendParams, AgentSpawnParams, AgentStartParams, AgentStatus, AgentTarget, AgentWaitParams,
-    ReadFormat, ReadSource, READ_FORMATS, READ_SOURCES,
+    AgentSendParams, AgentSpawnParams, AgentStartParams, AgentStatus, AgentTagParams, AgentTarget,
+    AgentWaitParams, ReadFormat, ReadSource, READ_FORMATS, READ_SOURCES,
 };
 pub(crate) use crate::cli::projection::optional_text;
 use crate::cli::projection::{
@@ -269,6 +269,7 @@ pub(crate) enum Operation {
     Read(AgentReadParams),
     SendKeys(AgentSendKeysParams),
     Rename(AgentRenameParams),
+    Tag(AgentTagParams),
     Wait(AgentWaitParams),
     Prompt(AgentPromptParams),
     Send(AgentSendParams),
@@ -299,6 +300,9 @@ pub(crate) fn command() -> Command {
         .subcommand(leaf("rename", AgentRenameProjection::arguments(), "Rename an agent")
             .override_usage("orbix agent rename <TARGET> <NAME>|--clear")
             .group(ArgGroup::new("rename").args(["name", "clear"]).required(true)))
+        .subcommand(leaf("tag", AgentTagProjection::arguments(), "Tag an agent with a team for message routing")
+            .override_usage("orbix agent tag <TARGET> --team <TEAM>|--clear")
+            .group(ArgGroup::new("tag").args(["team", "clear"]).required(true)))
         .subcommand(leaf("wait", AgentWaitProjection::arguments(), "Wait until an agent reaches one of the requested states")
             .override_usage("orbix agent wait <TARGET> [OPTIONS]")
             .after_help("Without --until, matches idle, done, or blocked. Use --until unknown explicitly when needed. Without --timeout, waits indefinitely."))
@@ -339,6 +343,7 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
         }
         "send-keys" => Operation::SendKeys(AgentSendKeysProjection::from_matches(matches)?),
         "rename" => Operation::Rename(AgentRenameProjection::from_matches(matches)?),
+        "tag" => Operation::Tag(AgentTagProjection::from_matches(matches)?),
         "wait" => Operation::Wait(AgentWaitProjection::from_matches(matches)?),
         "send" => Operation::Send(AgentSendProjection::from_matches(matches)?),
         "inbox" => Operation::Inbox(AgentInboxProjection::from_matches(matches)?),

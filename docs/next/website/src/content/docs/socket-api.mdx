@@ -106,7 +106,7 @@ Raw socket method names use dot notation:
 | Pane | `pane.split`, `pane.swap`, `pane.move`, `pane.zoom`, `pane.layout`, `pane.process_info`, `pane.neighbor`, `pane.edges`, `pane.focus_direction`, `pane.resize`, `pane.list`, `pane.current`, `pane.get`, `pane.rename`, `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.read`, `pane.report_agent`, `pane.report_agent_session`, `pane.report_metadata`, `pane.clear_agent_authority`, `pane.release_agent`, `pane.close`, `pane.wait_for_output` |
 | Popup | `popup.close` |
 | Layout | `layout.export`, `layout.apply`, `layout.set_split_ratio` |
-| Agent | `agent.list`, `agent.kinds`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.send`, `agent.inbox`, `agent.rename`, `agent.focus`, `agent.start`, `agent.spawn`, `agent.view.set`, `agent.view.clear` |
+| Agent | `agent.list`, `agent.kinds`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.send`, `agent.inbox`, `agent.rename`, `agent.tag`, `agent.focus`, `agent.start`, `agent.spawn`, `agent.view.set`, `agent.view.clear` |
 | Events | `events.subscribe`, `events.wait` |
 | Integrations | `integration.install`, `integration.uninstall` |
 | Plugins | `plugin.link`, `plugin.list`, `plugin.unlink`, `plugin.enable`, `plugin.disable`, `plugin.action.list`, `plugin.action.invoke`, `plugin.log.list`, `plugin.pane.open`, `plugin.pane.focus`, `plugin.pane.close` |
@@ -114,6 +114,8 @@ Raw socket method names use dot notation:
 `agent.kinds` takes no parameters and returns the compiled catalog of kinds with `executable`, `model_flag`, and `default_model_env`. `agent.spawn` composes `pane.split` and `agent.start` on the connection thread: pass `caller_pane_id` to split beside the caller (otherwise `pane_id`, then the focused pane), an optional `tab_id` to split that tab's focused pane, and the `agent.start` fields; it retries a brand-new pane whose shell is still initializing for up to two seconds, closes the pane again if the start fails, and answers `agent_spawned` with `pane`, `agent`, and `argv` as soon as the launch command is queued.
 
 `agent.send` (`to`, `text`, `from_pane_id?`, `inject`, `interrupt?`, `wait?`, `timeout_ms?`) stores a message for the recipient agent — a live name, a pane id hosting an agent, or `user` — and injects it as `[message from <sender>] <text>` when the recipient is settled; `from_pane_id` names the sender's pane so the server can identify the sender (agent name, else pane id, else `user`). It answers `agent_message_sent` with `message`, `delivery` (`injected` | `queued` | `inbox`), and the recipient `agent`. `agent.inbox` (`caller_pane_id?`, `all?`, `wait?`, `timeout_ms?`) returns the caller identity's inbox as `agent_inbox` (`to`, `unread`, `messages`), marking unread messages read unless `all` is set.
+
+`agent.tag` (`target`, `team?`) sets or clears an agent's team tag and returns `agent_info`; `agent.spawn` accepts the same `team` field to tag the agent it starts. `AgentInfo.team` is present only while tagged.
 
 `agent.wait` is server-owned and event-driven. It pins the resolved pane occupant so a replacement cannot satisfy the wait. `agent.prompt` accepts an optional `wait` object with `until` and `timeout_ms`; this submits the prompt and starts the wait in one request, avoiding a race between separate calls. If the resolved agent is already `blocked`, `agent.prompt` returns `agent_blocked` without sending input or starting the wait.
 

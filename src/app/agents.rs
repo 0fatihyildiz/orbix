@@ -12,6 +12,13 @@ const INVALID_AGENT_TIMEOUT_MESSAGE: &str =
     "agent start timeout must be greater than 3000ms and at most 300000ms";
 const INVALID_AGENT_NAME_MESSAGE: &str = "agent name must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
 
+pub(crate) const INVALID_AGENT_TEAM_MESSAGE: &str = "agent team must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
+
+/// Teams share the agent-name grammar so they are safe to type as `--team` values.
+pub(crate) fn valid_agent_team(name: &str) -> bool {
+    valid_agent_name(name)
+}
+
 fn valid_agent_name(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some('a'..='z'))
@@ -139,6 +146,25 @@ impl App {
                 AgentRenameError::Target(TerminalTargetError::NotFound {
                     target: target.to_string(),
                 })
+            })
+    }
+
+    pub(super) fn tag_agent_target(
+        &mut self,
+        target: &str,
+        team: Option<String>,
+    ) -> Result<crate::api::schema::AgentInfo, TerminalTargetError> {
+        let resolved = self.resolve_agent_target(target)?;
+        let Some(terminal) = self.state.terminals.get_mut(resolved.terminal_id.as_str()) else {
+            return Err(TerminalTargetError::NotFound {
+                target: target.to_string(),
+            });
+        };
+        terminal.agent_team = team;
+        self.emit_pane_updated(resolved.ws_idx, resolved.pane_id);
+        self.agent_info(resolved.ws_idx, resolved.pane_id)
+            .ok_or_else(|| TerminalTargetError::NotFound {
+                target: target.to_string(),
             })
     }
 
@@ -503,8 +529,9 @@ pub(super) enum AgentRenameError {
 
 #[cfg(test)]
 mod tests {
-    use super::{valid_agent_name, App};
+    use super::{valid_agent_name, valid_agent_team, App};
     use crate::api::schema::AgentStartParams;
+    use crate::app::terminal_targets::TerminalTargetError;
     use crate::app::AppPolicy;
     use crate::config::Config;
     use crate::workspace::Workspace;
@@ -588,6 +615,29 @@ mod tests {
             .expect("mastracode has no model flag");
         let body = app.agent_start_error_body(err);
         assert_eq!(body.code, "agent_model_unsupported");
+    }
+
+    #[tokio::test]
+    async fn tagging_sets_and_clears_the_team_reported_by_agent_info() {
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
+        app.start_agent(start_params(&pane_id, "pi", None, &[]))
+            .ok()
+            .expect("pi starts");
+        let tagged = app
+            .tag_agent_target("worker", Some("backend".into()))
+            .unwrap();
+        assert_eq!(tagged.team.as_deref(), Some("backend"));
+        assert_eq!(
+            app.tag_agent_target("worker", None).unwrap().team,
+            None,
+            "clearing drops the tag"
+        );
+        assert!(matches!(
+            app.tag_agent_target("missing", Some("backend".into())),
+            Err(TerminalTargetError::NotFound { .. })
+        ));
+        assert!(valid_agent_team("backend-2_x"));
+        assert!(!valid_agent_team("Backend"));
     }
 
     #[test]

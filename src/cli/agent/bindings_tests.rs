@@ -23,6 +23,7 @@ fn params(args: &[&str]) -> serde_json::Value {
         Operation::Spawn(params) => Method::AgentSpawn(params),
         Operation::Send(params) => Method::AgentSend(params),
         Operation::Inbox(params) => Method::AgentInbox(params),
+        Operation::Tag(params) => Method::AgentTag(params),
         _ => panic!("expected API params"),
     };
     serde_json::to_value(Request {
@@ -271,6 +272,32 @@ fn agent_projection_send_and_inbox_flags() {
             "{args:?}"
         );
     }
+}
+
+#[test]
+fn agent_projection_tag_requires_a_team_or_clear() {
+    assert_eq!(
+        params(&["tag", "worker", "--team", "backend"]),
+        serde_json::json!({"target":"worker", "team":"backend"})
+    );
+    assert_eq!(
+        params(&["tag", "worker", "--clear"]),
+        serde_json::json!({"target":"worker"})
+    );
+    for args in [
+        vec!["tag", "worker"],
+        vec!["tag", "worker", "--team", "backend", "--clear"],
+    ] {
+        assert!(
+            matches!(parse(&args), Err(ParseError::Clap(error)) if error.exit_code() == 2),
+            "{args:?}"
+        );
+    }
+    // spawn --team rides along as a plain field.
+    assert_eq!(
+        params(&["spawn", "name", "--kind", "pi", "--team", "backend"]),
+        serde_json::json!({"name":"name", "kind":"pi", "focus":false, "team":"backend"})
+    );
 }
 
 #[test]
