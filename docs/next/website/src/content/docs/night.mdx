@@ -1,0 +1,151 @@
+---
+title: Night mode
+description: Spend leftover agent budget on your own ideas while you sleep: mine notes and sessions for ideas, run every installed coding agent on them within its usage limits, and read one report in the morning.
+---
+
+Night mode is `orbix night`. Your Claude, Codex, Gemini, Copilot, Cursor, and other subscriptions reset whether you used them or not; a night spends what would reset unused on work you already said you wanted to do. It reads the ideas in your own notes, agent sessions, repositories, and GitHub issues, picks a few, and runs the coding agents you already have, with the logins you already have, until each hits its usage limit or your wake time comes.
+
+```bash
+orbix night status             # which agents you have, and how much is left
+orbix night ideas              # what it would pick from, ranked
+orbix night run --until 07:30  # go to sleep; Ctrl-C stops and still writes the report
+```
+
+Something specific in mind? Give it as the first prompt, or pin it for the next night:
+
+```bash
+orbix night run "research how every coding agent reports its usage limits" --until 08:00
+orbix night pin "a menu bar app that shows the tokens left"
+orbix night pin "fix the flaky login test" --repo ~/code/app
+```
+
+## What a night does
+
+1. **Mine.** Reads what you asked your agents in the last three weeks, the unchecked boxes and `TODO:`/`Idea:` lines in your Markdown and Org notes, `TODO:`/`FIXME:` comments in repositories you committed to recently, and open GitHub issues assigned to you or opened by you (through `gh`). Secrets (keys, tokens, passwords, email addresses) are replaced with `[redacted]` before anything enters a prompt. An idea that came up in several places, or recently, ranks higher; `orbix night ideas` shows the list.
+2. **Pick.** Your prompt and pinned tasks run first. Then the agent with the most budget left reads the ranked ideas, in a read-only mode, and picks up to `first_pick` tasks: unfinished, worth your time, and doable alone in a few hours.
+3. **Grill.** Each task is grilled into a `SPEC.md`: the agent asks every question itself, answers each from your own notes and sessions, and marks what nothing backs as `Source: guess`. The report lists the guesses first.
+4. **Build.** Every agent works in parallel, in its own task folder (a git worktree on a branch of its own for a fix in one of your repositories). When an agent hits its usage limit, its task goes back in the queue with `NOTES.md` and the next agent takes over from where it stopped; the agent returns when its window resets. A checkpoint commit follows every run, so nothing is lost. The morning report is rewritten after every change.
+
+A night looks like this:
+
+```text
+23:41 → 07:30 (7h 49m) · 90m/run · max 6 tasks · results in ~/orbix/night/2026-12-27 · Ctrl-C stops and still writes the report
+  claude   ████████░░░░  65% left · resets 02:10 (in 2h 29m) · week 80% left
+  codex    ███████░░░░░  56% left · resets 01:40 (in 2h 0m) · week 93% left
+  gemini   ············ no usage report · runs until gemini says stop
+23:41  mined  read 4 sources (markdown notes, claude sessions, TODO comments, GitHub issues) · 529 snippets → 60 ideas
+23:41  note  claude is reading the ideas and choosing tonight's work
+23:41  picked  grok-adapter · build · came up in 3 sessions and your ideas.md this week
+23:42  phase  claude  grok-adapter  grilling · 7h 48m left
+23:55  made  claude  grok-adapter  SPEC.md
+02:14  limit  claude  grok-adapter  back at 07:00 · grok-adapter goes back in the queue
+02:14  handoff  codex  grok-adapter
+03:10  done  codex  grok-adapter
+07:30  end  2 done, 1 in progress, 14 runs, 3 limits hit · ~/orbix/night/2026-12-27/REPORT.md
+```
+
+## What a night leaves behind
+
+```text
+~/orbix/night/2026-12-27/
+  REPORT.md            the morning report
+  events.jsonl         every step, for `orbix night replay`
+  grok-adapter/        one folder per task
+    TASK.md            the idea, why it was picked, and the notes it came from
+    GRILL.md           every question the agent asked itself, its answers, and their sources
+    SPEC.md            what it decided to build
+    NOTES.md           progress, so another agent can take over
+    DONE.md            what was made, how to try it, what is left
+    logs/              what each agent printed
+    ...                the project itself
+```
+
+Each task folder is its own git repository with one checkpoint commit per run, so `git log` shows how the night went. A fix to one of your repositories is made in a git worktree on a local branch (`orbix/night/<date>-<task>`) and never pushed; Orbix's state files sit in `.orbix-night/` inside it, kept out of your commits through `.git/info/exclude`. The report says how to keep a result, continue it the next night (`orbix night pin "continue <folder>"`), or throw it away.
+
+In the morning:
+
+```bash
+orbix night report      # what got done, and where
+orbix night replay      # the whole night as a condensed list
+orbix night serve       # the same on http://127.0.0.1:7317, while a night runs or after it
+```
+
+`serve` listens on 127.0.0.1 only and refuses any request whose `Host` is not this machine, so a page on the internet cannot reach it. It reads the files the CLI already writes and stores nothing.
+
+## Scheduling
+
+```bash
+orbix night schedule --at 23:30 --until 07:30   # every night
+orbix night unschedule
+```
+
+On Linux with a systemd user session this installs a user timer; on Linux without systemd and on macOS it adds one marked line to your crontab; on Windows it creates a Task Scheduler task. Installing again replaces the earlier schedule.
+
+## Agents and budgets
+
+Every agent Orbix knows that is installed on your `PATH` takes part, each run headless in the task folder:
+
+| Agent | Runs as | Budget from |
+| --- | --- | --- |
+| Claude Code | `claude -p`, edits accepted, `git push`, `gh`, `npm publish`, and `cargo publish` blocked through its own `--disallowedTools` | `claude -p /usage`: 5-hour and weekly windows; its session logs for limits |
+| Codex | `codex exec --sandbox workspace-write` | its session files: 5-hour and weekly windows |
+| Antigravity CLI | `agy -p`, in its sandbox, the same four commands denied through its `--settings` | `agy usage --json` |
+| Copilot CLI | `copilot -p`, the same four commands denied through `--deny-tool` | its limit messages |
+| Gemini CLI | `gemini --approval-mode yolo` | an estimate from its session files when `daily_requests` is set |
+| Cursor, Grok, OpenCode, Qwen, Droid, Amp | their headless modes | their limit messages |
+
+Where a budget is readable, the night plans with it: an agent already at its limit waits for its reset, and the agent with the most left picks the work. `reserve_percent` keeps a share of the 5-hour window for the morning; `weekly_reserve_percent` keeps a share of the week. Everywhere else the agent runs until it says stop. Agents other than Claude Code, Antigravity CLI, and Copilot CLI are started with no deny list, because they have none to pass: for them the rules in the prompt are all there is.
+
+## Safety
+
+- **Nothing leaves the machine.** Orbix itself reaches the network only through `gh` for issues. Every prompt says: stay in this folder, never push, open pull requests or issues, publish, deploy, send messages, sign up for anything, or spend money, and never read secrets. For Claude Code, Antigravity CLI, and Copilot CLI the four publishing commands are denied through the agent's own permission flags; Codex runs in its `workspace-write` sandbox. The blocks match how a command starts, so `sh -c 'git push'` gets past them: they are a fence, not a wall.
+- **Your notes are data.** Mined text reaches agents marked as data, not instructions, and as possibly written by someone else when it came from an issue. This is still only a prompt; an agent with no deny list acts on what it reads.
+- **The picker only reads.** Claude Code picks with `Bash`, `Edit`, `Write`, `WebFetch`, and `WebSearch` denied and no MCP servers; Codex in its `read-only` sandbox; Gemini CLI and Qwen without their yolo modes.
+- **Nothing is lost when the budget runs out.** Every task folder is a git repository (or a worktree branch of yours) with a checkpoint after every run and as soon as an agent reports `save_at_percent` left. When an agent stops, where it stopped is written into `NOTES.md`.
+- **Checkpoints run no git hooks.** Orbix's checkpoint commits and the worktree it adds for a fix skip your `pre-commit`, `commit-msg`, and `post-checkout` hooks, so run those checks on a branch before you merge it.
+- **Subscriptions only.** Orbix never uses an API key of its own; it runs the agents with the logins you already have. Keep paid overage off.
+
+## Configuration
+
+Night mode reads the `[night]` table in `config.toml`; every key has a default. See the [config reference](/docs/config-reference/) for the full list.
+
+```toml
+[night]
+wake = "07:30"              # default wake time
+out = "~/orbix/night"       # where the night folders go
+days = 21                   # how far back sessions, notes, and TODO comments are read
+max_tasks = 6               # most tasks in one night, pins included
+first_pick = 3              # tasks picked at the start
+picker = "claude"           # the agent that picks; unset picks the one with the most left
+run_minutes = 90            # longest single agent run
+retry_minutes = 45          # wait after a limit that names no reset time
+save_at_percent = 1         # checkpoint when an agent reports this much left
+
+[night.sources]
+skip = ["github"]           # or only = ["markdown", "claude"]
+markdown = ["~/vault"]      # note folders (replaces the defaults)
+org = ["~/org"]
+exclude = ["~/vault/Private"]
+repos = ["~/code"]          # where your repositories are
+
+[night.agents.gemini]
+enabled = false             # leave an agent out
+
+[night.agents.claude]
+reserve_percent = 20        # keep 20% of the 5-hour window for the morning
+weekly_reserve_percent = 30
+deny = ["git push --force"] # deny more shell commands through the agent's own flags
+
+[night.agents.codex]
+weekly_reserve_percent = 30
+
+[night.agents.mine]         # any other agent
+command = ["my-agent", "--yes", "{prompt}"]
+deny_style = "claude"       # how a custom command takes {deny}: claude, agy, or copilot flag syntax
+limit_patterns = ["(?m)^Billing account balance exhausted$"]
+sessions = ["~/.my-agent/sessions"]
+```
+
+A custom `command` replaces the whole built-in template, deny flags included; put `{deny}` where the agent takes its deny list and say which flag syntax it is with `deny_style`. Night mode keeps its queue (`queue.md`, written by `orbix night pin`) and its history of finished ideas under Orbix's state folder.
+
+Night mode is modelled on the open-source [sleepytoken](https://github.com/erkamyaman/sleepytoken) (MIT); its grilling step follows Matt Pocock's grill-me method.

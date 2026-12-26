@@ -82,6 +82,10 @@ read the `AGENTS.md` of the directory you are changing; the root one describes t
 
 if you are an ai agent helping with this repository, read [`AGENTS.md`](./AGENTS.md) before making changes and read [`CONTRIBUTING.md`](./CONTRIBUTING.md) before opening issues or PRs.
 
+## night mode
+
+`orbix night` spends leftover coding-agent budget on your own ideas while you sleep: it mines your notes, agent sessions, and repositories for ideas, then runs the installed agents headless on them, each within its usage limits, and writes one morning report. `orbix night status` shows what is installed and left, `orbix night ideas` shows what it would pick from, and `orbix night run --until 07:30` runs the night. see [night mode](https://github.com/anubhavg-icpl/orbix/blob/master/docs/next/website/src/content/docs/night.mdx) for the night's shape, scheduling, configuration, and what is and is not enforced.
+
 ## development
 
 building requires [rust](https://rustup.rs) 1.96.1 and [zig](https://ziglang.org/download/) 0.16.0.

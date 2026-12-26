@@ -81,6 +81,10 @@ orbix
 
 如果你是协助本仓库的 AI 智能体：在改动代码前阅读 [`AGENTS.md`](./AGENTS.md)，在创建 issue 或 PR 前阅读 [`CONTRIBUTING.md`](./CONTRIBUTING.md)。
 
+## 夜间模式
+
+`orbix night` 在你睡觉时把coding 智能体的剩余额度花在你自己的想法上：它从你的笔记、智能体会话和仓库中挖掘想法，然后让已安装的智能体以无头方式在其用量限制内并行构建，并在早晨生成一份报告。`orbix night status` 显示已安装的智能体及其剩余额度，`orbix night ideas` 显示候选想法，`orbix night run --until 07:30` 运行一晚。夜间流程、定时调度、配置项以及哪些约束是强制执行的，见 [夜间模式](https://github.com/anubhavg-icpl/orbix/blob/master/docs/next/website/src/content/docs/night.mdx)。
+
 ## 开发
 
 构建需要 [rust](https://rustup.rs) 1.96.1 和 [zig](https://ziglang.org/download/) 0.16.0。
