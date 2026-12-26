@@ -572,6 +572,47 @@ its own reconnect handling. Existing pane processes are unchanged by this cleanu
 
 `--env KEY=VALUE` can be repeated on process-launching commands. It applies to the newly launched process only. Orbix-managed variables such as `ORBIX_SOCKET_PATH`, `ORBIX_BIN_PATH`, `ORBIX_ENV`, `ORBIX_WORKSPACE_ID`, `ORBIX_TAB_ID`, `ORBIX_PANE_ID`, `ORBIX_PLUGIN_ID`, `ORBIX_PLUGIN_ROOT`, `ORBIX_PLUGIN_CONFIG_DIR`, `ORBIX_PLUGIN_STATE_DIR`, `ORBIX_PLUGIN_ENTRYPOINT_ID`, and `ORBIX_PLUGIN_CONTEXT_JSON` stay authoritative when they conflict with caller-provided env.
 
+## MCP server
+
+`orbix mcp` turns the CLI into an MCP (Model Context Protocol) server over stdio, so any MCP-capable coding agent or IDE can drive Orbix with tools instead of the skill.
+
+```bash
+orbix mcp
+orbix --machine workbox mcp   # the tools act on a saved SSH machine
+```
+
+Register it with an MCP client as the command `orbix` with the argument `mcp`. The server speaks newline-delimited JSON-RPC 2.0 on stdin and stdout: one message per line, nothing else on stdout. It answers `initialize`, `ping`, `tools/list`, and `tools/call`. A line that is not JSON is a `-32700` parse error, valid JSON that is not a JSON-RPC request `-32600`, an unknown method `-32601`, an unknown tool or malformed input `-32602`, and a request before `initialize` `-32002`. Closing stdin stops the running tool call and exits 0; `SIGTERM` and `SIGINT` do the same.
+
+Every tool runs this binary's CLI against the session selected by `ORBIX_SESSION` and `ORBIX_SOCKET_PATH`, inheriting the server's environment. Start it inside an Orbix pane (`ORBIX_PANE_ID`) when its messages must come from that pane's agent. Tool calls run one at a time: a long call queues the calls behind it while `ping` and cancellation stay responsive.
+
+Each tool returns the CLI's JSON envelope as text. A failed command is a tool error (`isError: true`) carrying `code: message` from the CLI's error envelope, the usage text for a usage error (exit 2), or `cancelled`. `timeout_ms` is passed to the CLI as `--timeout` and also bounds the whole call; for `orbix_agent_spawn` it only bounds startup readiness. Without it a call is bounded by 10 minutes, and whatever the CLI already started on the Orbix server keeps running.
+
+| Tool | Inputs (`?` optional) | Runs |
+| --- | --- | --- |
+| `orbix_status` | | `orbix status --json` |
+| `orbix_workspace_list` | | `orbix workspace list` |
+| `orbix_tab_list` | `workspace?` | `orbix tab list` |
+| `orbix_pane_list` | `workspace?` | `orbix pane list` |
+| `orbix_pane_read` | `pane`, `lines?`, `source?` | `orbix pane read <pane>` |
+| `orbix_pane_split` | `pane?`, `direction?`, `cwd?`, `no_focus?` | `orbix pane split` |
+| `orbix_pane_run` | `pane`, `command` | `orbix pane run <pane> <command>` |
+| `orbix_agent_kinds` | | `orbix agent kinds --json` |
+| `orbix_agent_list` | | `orbix agent list` |
+| `orbix_agent_get` | `target` | `orbix agent get <target>` |
+| `orbix_agent_read` | `target`, `lines?`, `source?` | `orbix agent read <target>` |
+| `orbix_agent_wait` | `target`, `until?`, `timeout_ms?` | `orbix agent wait <target>` |
+| `orbix_agent_prompt` | `target`, `text`, `wait?`, `until?`, `timeout_ms?` | `orbix agent prompt <target> <text>` |
+| `orbix_agent_spawn` | `name`, `kind`, `model?`, `cwd?`, `direction?`, `tab?`, `pane?`, `team?`, `prompt?`, `wait?`, `timeout_ms?`, `args?` | `orbix agent spawn <name> --kind <kind>` |
+| `orbix_agent_send` | `to`, `text`, `team?`, `no_inject?`, `interrupt?`, `wait?`, `timeout_ms?` | `orbix agent send <to> <text>` |
+| `orbix_agent_inbox` | `all?`, `wait?`, `timeout_ms?` | `orbix agent inbox` |
+| `orbix_agent_broadcast` | `text`, `team?`, `no_inject?`, `interrupt?` | `orbix agent broadcast <text>` |
+| `orbix_agent_tag` | `target`, `team` or `clear` | `orbix agent tag <target>` |
+| `orbix_orchestrate_run` | `plan`, `no_wait?`, `timeout_ms?` | `orbix orchestrate run -` with the plan on stdin |
+| `orbix_orchestrate_status` | `run_id` | `orbix orchestrate status <run_id>` |
+| `orbix_orchestrate_stop` | `run_id` | `orbix orchestrate stop <run_id>` |
+
+The agent tools follow the [Agents](#agents) semantics: a message is injected only into a settled (`idle`/`done`) recipient, queued while the recipient works, waits at a dialog, or is still starting, and never injected into a `blocked` agent; `wait` returns once the recipient next settles. Each tool's description in `tools/list` repeats the rules its inputs rely on.
+
 ## Read sources
 
 | Source | Meaning |

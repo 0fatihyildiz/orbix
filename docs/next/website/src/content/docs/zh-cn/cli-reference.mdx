@@ -479,6 +479,47 @@ orbix plugin pane close <pane_id>
 
 `--env KEY=VALUE` 可以在启动进程的命令上重复使用,只作用于新启动的进程。当与调用方提供的环境变量冲突时,`ORBIX_SOCKET_PATH`、`ORBIX_BIN_PATH`、`ORBIX_ENV`、`ORBIX_WORKSPACE_ID`、`ORBIX_TAB_ID`、`ORBIX_PANE_ID`、`ORBIX_PLUGIN_ID`、`ORBIX_PLUGIN_ROOT`、`ORBIX_PLUGIN_CONFIG_DIR`、`ORBIX_PLUGIN_STATE_DIR`、`ORBIX_PLUGIN_ENTRYPOINT_ID` 和 `ORBIX_PLUGIN_CONTEXT_JSON` 等 Orbix 管理的变量保持权威。
 
+## MCP 服务器
+
+`orbix mcp` 把 CLI 变成基于 stdio 的 MCP (Model Context Protocol) 服务器,让任何支持 MCP 的编程智能体或 IDE 无需技能即可通过工具驱动 Orbix。
+
+```bash
+orbix mcp
+orbix --machine workbox mcp   # 工具作用于已保存的 SSH 机器
+```
+
+在 MCP 客户端中注册命令 `orbix`、参数 `mcp`。服务器在 stdin 和 stdout 上使用换行分隔的 JSON-RPC 2.0:每行一条消息,stdout 上不输出任何其他内容。它响应 `initialize`、`ping`、`tools/list` 和 `tools/call`。不是 JSON 的行返回 `-32700` 解析错误,不是 JSON-RPC 请求的 JSON 返回 `-32600`,未知方法返回 `-32601`,未知工具或格式错误的输入返回 `-32602`,`initialize` 之前的请求返回 `-32002`。关闭 stdin 会停止正在运行的工具调用并以 0 退出;`SIGTERM` 和 `SIGINT` 同样如此。
+
+每个工具都会在 `ORBIX_SESSION` 和 `ORBIX_SOCKET_PATH` 选定的会话上运行本二进制的 CLI,并继承服务器的环境变量。如果消息必须来自某个窗格的智能体,请在该 Orbix 窗格内 (`ORBIX_PANE_ID`) 启动它。工具调用一次只运行一个:长调用期间,后续调用会排队,而 `ping` 和取消仍然及时响应。
+
+每个工具把 CLI 的 JSON 封装作为文本返回。失败的命令是工具错误 (`isError: true`),包含来自 CLI 错误封装的 `code: message`、用法错误 (退出码 2) 时的用法文本,或 `cancelled`。`timeout_ms` 会作为 `--timeout` 传给 CLI,同时也是整个调用的上限;对 `orbix_agent_spawn` 它只限制启动就绪等待。不指定时调用以 10 分钟为上限,而 CLI 已经在 Orbix 服务器上启动的操作会继续运行。
+
+| 工具 | 输入 (`?` 为可选) | 运行的命令 |
+| --- | --- | --- |
+| `orbix_status` | | `orbix status --json` |
+| `orbix_workspace_list` | | `orbix workspace list` |
+| `orbix_tab_list` | `workspace?` | `orbix tab list` |
+| `orbix_pane_list` | `workspace?` | `orbix pane list` |
+| `orbix_pane_read` | `pane`, `lines?`, `source?` | `orbix pane read <pane>` |
+| `orbix_pane_split` | `pane?`, `direction?`, `cwd?`, `no_focus?` | `orbix pane split` |
+| `orbix_pane_run` | `pane`, `command` | `orbix pane run <pane> <command>` |
+| `orbix_agent_kinds` | | `orbix agent kinds --json` |
+| `orbix_agent_list` | | `orbix agent list` |
+| `orbix_agent_get` | `target` | `orbix agent get <target>` |
+| `orbix_agent_read` | `target`, `lines?`, `source?` | `orbix agent read <target>` |
+| `orbix_agent_wait` | `target`, `until?`, `timeout_ms?` | `orbix agent wait <target>` |
+| `orbix_agent_prompt` | `target`, `text`, `wait?`, `until?`, `timeout_ms?` | `orbix agent prompt <target> <text>` |
+| `orbix_agent_spawn` | `name`, `kind`, `model?`, `cwd?`, `direction?`, `tab?`, `pane?`, `team?`, `prompt?`, `wait?`, `timeout_ms?`, `args?` | `orbix agent spawn <name> --kind <kind>` |
+| `orbix_agent_send` | `to`, `text`, `team?`, `no_inject?`, `interrupt?`, `wait?`, `timeout_ms?` | `orbix agent send <to> <text>` |
+| `orbix_agent_inbox` | `all?`, `wait?`, `timeout_ms?` | `orbix agent inbox` |
+| `orbix_agent_broadcast` | `text`, `team?`, `no_inject?`, `interrupt?` | `orbix agent broadcast <text>` |
+| `orbix_agent_tag` | `target`, `team` 或 `clear` | `orbix agent tag <target>` |
+| `orbix_orchestrate_run` | `plan`, `no_wait?`, `timeout_ms?` | `orbix orchestrate run -` (计划通过 stdin 传入) |
+| `orbix_orchestrate_status` | `run_id` | `orbix orchestrate status <run_id>` |
+| `orbix_orchestrate_stop` | `run_id` | `orbix orchestrate stop <run_id>` |
+
+智能体工具遵循上文“智能体”一节的语义:消息只会注入到已稳定 (`idle`/`done`) 的接收者;接收者工作中、等待对话框或仍在启动时消息会排队;永远不会注入到 `blocked` 的智能体。`wait` 在接收者下一次稳定时返回。每个工具的说明也包含在 `tools/list` 中,重复其输入所依赖的规则。
+
 ## 读取来源
 
 | 来源 | 含义 |

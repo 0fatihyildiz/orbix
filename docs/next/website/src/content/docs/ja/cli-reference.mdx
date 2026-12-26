@@ -479,6 +479,47 @@ orbix plugin pane close <pane_id>
 
 `--env KEY=VALUE` はプロセスを起動するコマンドで繰り返し指定できます。新しく起動されるプロセスにのみ適用されます。`ORBIX_SOCKET_PATH`、`ORBIX_BIN_PATH`、`ORBIX_ENV`、`ORBIX_WORKSPACE_ID`、`ORBIX_TAB_ID`、`ORBIX_PANE_ID`、`ORBIX_PLUGIN_ID`、`ORBIX_PLUGIN_ROOT`、`ORBIX_PLUGIN_CONFIG_DIR`、`ORBIX_PLUGIN_STATE_DIR`、`ORBIX_PLUGIN_ENTRYPOINT_ID`、`ORBIX_PLUGIN_CONTEXT_JSON` のような Orbix 管理の変数は、呼び出し側が与えた環境変数と衝突した場合も権威を保ちます。
 
+## MCP サーバー
+
+`orbix mcp` は CLI を stdio 経由の MCP (Model Context Protocol) サーバーに変え、MCP 対応のコーディングエージェントや IDE がスキルなしでツールとして Orbix を操作できるようにします。
+
+```bash
+orbix mcp
+orbix --machine workbox mcp   # ツールは保存済み SSH マシンに対して動作します
+```
+
+MCP クライアントにはコマンド `orbix`、引数 `mcp` として登録します。サーバーは stdin と stdout で改行区切りの JSON-RPC 2.0 を話します: 1 行に 1 メッセージで、stdout にはそれ以外の何も出力しません。`initialize`、`ping`、`tools/list`、`tools/call` に応答します。JSON でない行は `-32700` のパースエラー、JSON-RPC リクエストでない JSON は `-32600`、不明なメソッドは `-32601`、不明なツールや不正な入力は `-32602`、`initialize` より前のリクエストは `-32002` になります。stdin を閉じると実行中のツール呼び出しを停止して 0 で終了します。`SIGTERM` と `SIGINT` も同様です。
+
+各ツールはこのバイナリの CLI を、`ORBIX_SESSION` と `ORBIX_SOCKET_PATH` で選ばれたセッションに対して実行し、サーバーの環境変数を引き継ぎます。メッセージをそのペインのエージェントから送らせたい場合は、Orbix ペイン内 (`ORBIX_PANE_ID`) で起動してください。ツール呼び出しは一度に 1 つずつ実行されます。長い呼び出しの間、後続の呼び出しは待機し、`ping` とキャンセルには応答し続けます。
+
+各ツールは CLI の JSON エンベロープをテキストとして返します。失敗したコマンドはツールエラー (`isError: true`) で、CLI のエラーエンベロープ由来の `code: message`、使用法エラー (終了コード 2) なら使用法のテキスト、または `cancelled` を含みます。`timeout_ms` は CLI に `--timeout` として渡され、呼び出し全体の上限にもなります。`orbix_agent_spawn` では起動の準備完了待ちの上限にのみ使われます。指定しない場合、呼び出しの上限は 10 分です。CLI が Orbix サーバー上で既に開始した処理は、その後も動き続けます。
+
+| ツール | 入力 (`?` は省略可) | 実行するコマンド |
+| --- | --- | --- |
+| `orbix_status` | | `orbix status --json` |
+| `orbix_workspace_list` | | `orbix workspace list` |
+| `orbix_tab_list` | `workspace?` | `orbix tab list` |
+| `orbix_pane_list` | `workspace?` | `orbix pane list` |
+| `orbix_pane_read` | `pane`, `lines?`, `source?` | `orbix pane read <pane>` |
+| `orbix_pane_split` | `pane?`, `direction?`, `cwd?`, `no_focus?` | `orbix pane split` |
+| `orbix_pane_run` | `pane`, `command` | `orbix pane run <pane> <command>` |
+| `orbix_agent_kinds` | | `orbix agent kinds --json` |
+| `orbix_agent_list` | | `orbix agent list` |
+| `orbix_agent_get` | `target` | `orbix agent get <target>` |
+| `orbix_agent_read` | `target`, `lines?`, `source?` | `orbix agent read <target>` |
+| `orbix_agent_wait` | `target`, `until?`, `timeout_ms?` | `orbix agent wait <target>` |
+| `orbix_agent_prompt` | `target`, `text`, `wait?`, `until?`, `timeout_ms?` | `orbix agent prompt <target> <text>` |
+| `orbix_agent_spawn` | `name`, `kind`, `model?`, `cwd?`, `direction?`, `tab?`, `pane?`, `team?`, `prompt?`, `wait?`, `timeout_ms?`, `args?` | `orbix agent spawn <name> --kind <kind>` |
+| `orbix_agent_send` | `to`, `text`, `team?`, `no_inject?`, `interrupt?`, `wait?`, `timeout_ms?` | `orbix agent send <to> <text>` |
+| `orbix_agent_inbox` | `all?`, `wait?`, `timeout_ms?` | `orbix agent inbox` |
+| `orbix_agent_broadcast` | `text`, `team?`, `no_inject?`, `interrupt?` | `orbix agent broadcast <text>` |
+| `orbix_agent_tag` | `target`, `team` または `clear` | `orbix agent tag <target>` |
+| `orbix_orchestrate_run` | `plan`, `no_wait?`, `timeout_ms?` | `orbix orchestrate run -` (プランは stdin へ) |
+| `orbix_orchestrate_status` | `run_id` | `orbix orchestrate status <run_id>` |
+| `orbix_orchestrate_stop` | `run_id` | `orbix orchestrate stop <run_id>` |
+
+エージェントのツールは上の「エージェント」の節と同じセマンティクスに従います: メッセージが注入されるのは受信側が settled (`idle`/`done`) のときだけで、作業中、ダイアログ待ち、起動中の受信側には待機行列に入り、`blocked` のエージェントに注入されることはありません。`wait` は受信側が次に settled になった時点で返ります。各ツールの説明は `tools/list` にも含まれ、その入力が依存するルールを繰り返しています。
+
 ## 読み取りソース
 
 | ソース | 意味 |
