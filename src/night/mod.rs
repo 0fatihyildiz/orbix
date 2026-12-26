@@ -9,6 +9,8 @@
 //! through the agent's own permission flags where it has them.
 
 pub(crate) mod clock;
+pub(crate) mod limits;
+pub(crate) mod redact;
 
 use std::path::PathBuf;
 
