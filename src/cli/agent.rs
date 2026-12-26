@@ -390,7 +390,19 @@ fn agent_spawn(params: AgentSpawnParams) -> std::io::Result<i32> {
     };
     let agent = match wait_for_named_agent(&name, &pane_id, timeout, &expected_kind, &terminal_id) {
         Ok(Ok(agent)) => agent,
-        Ok(Err(error)) => return super::print_response(&error),
+        Ok(Err(error)) => {
+            // Only a blocked-at-startup agent keeps its pane (and its name); any other
+            // readiness failure leaves a dead or wrong occupant on screen, so close it.
+            if error["error"]["code"].as_str() != Some("agent_not_ready") {
+                let _ = super::send_request(&Request {
+                    id: "cli:agent:spawn:close".into(),
+                    method: Method::PaneClose(PaneTarget {
+                        pane_id: pane_id.clone(),
+                    }),
+                });
+            }
+            return super::print_response(&error);
+        }
         Err(err) => {
             return print_agent_transport_error(
                 err,

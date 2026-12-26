@@ -1056,6 +1056,63 @@ fn agent_send_wait_and_inbox_wait_block_until_delivery() {
 }
 
 #[test]
+fn agent_spawn_closes_the_pane_when_startup_times_out() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let bin = base.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    // A "pi" that only ever looks busy: it never settles, so readiness can never be reached.
+    let fake_pi = bin.join("pi");
+    fs::write(
+        &fake_pi,
+        "#!/bin/sh\nwhile :; do printf 'Working...\\n'; /bin/sleep 1; done\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let lead_pane = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let spawned = run_cli_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "spawn",
+            "dead",
+            "--kind",
+            "pi",
+            "--timeout",
+            "4000",
+        ],
+        &[("ORBIX_PANE_ID", lead_pane.as_str())],
+    );
+    assert_eq!(spawned.status.code(), Some(1));
+    let spawned: serde_json::Value = serde_json::from_slice(&spawned.stderr).unwrap();
+    assert_eq!(spawned["error"]["code"], "timeout");
+    let panes = run_cli_json(&socket_path, &["pane", "list"])["result"]["panes"].clone();
+    assert_eq!(
+        panes.as_array().unwrap().len(),
+        1,
+        "the pane spawn created is closed again: {panes}"
+    );
+    assert_eq!(panes[0]["pane_id"], lead_pane);
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
 fn agent_kinds_lists_model_flags_in_json_and_text() {
     let base = unique_test_dir();
     let config_home = base.join("config");
