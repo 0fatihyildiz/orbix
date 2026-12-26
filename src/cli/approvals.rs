@@ -99,10 +99,10 @@ cli_projection! {
             arg.help("Type this text one key at a time, then press enter")
         })),
         workspace => Field::new(None).input(optional_text("workspace", "ID").configure(|arg| {
-            arg.help("Only agents in this workspace").requires("all")
+            arg.help("Only agents in this workspace, with --all")
         })),
         team => Field::new(None).input(optional_text("team", "TEAM").configure(|arg| {
-            arg.help("Only agents tagged with this team").requires("all")
+            arg.help("Only agents tagged with this team, with --all")
         })),
     }
 }
@@ -208,6 +208,13 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
         }
         "answer" => {
             let answer = AnswerProjection::from_matches(matches)?;
+            // Clap waives a `requires` on an arg that conflicts with a present one, and --all
+            // conflicts with the target, so the filters are checked here.
+            if !answer.all && (answer.workspace.is_some() || answer.team.is_some()) {
+                return Err(ParseError::Usage(
+                    "orbix approvals answer: --workspace and --team narrow --all; a single target takes neither".into(),
+                ));
+            }
             let mut keys = answer.keys;
             if let Some(text) = &answer.text {
                 // `agent.prompt` refuses blocked agents, so text is typed through send-keys,
@@ -600,12 +607,14 @@ mod tests {
         assert_eq!(keys, ["Y", "e", "s", "space", "+", "enter"]);
         assert_eq!(filters.team.as_deref(), Some("backend"));
         // No default answer: a missing --keys/--text is a usage error, as is control
-        // characters in --text; a missing target or --all is Clap's own error.
+        // characters in --text and a batch filter next to a single target; a missing
+        // target or --all is Clap's own error.
         for values in [
             vec!["answer", "reviewer"],
             vec!["answer", "--all"],
             vec!["answer", "--all", "--keys", ","],
             vec!["answer", "reviewer", "--text", "two\nlines"],
+            vec!["answer", "reviewer", "--team", "backend", "--keys", "y"],
         ] {
             assert!(
                 matches!(parse(&values), Err(ParseError::Usage(_))),
@@ -616,7 +625,6 @@ mod tests {
             vec!["answer"],
             vec!["answer", "reviewer", "--all", "--keys", "y"],
             vec!["answer", "--keys", "y", "--text", "yes"],
-            vec!["answer", "reviewer", "--team", "backend", "--keys", "y"],
             vec!["answer", "-x", "--keys", "y"],
         ] {
             assert!(
