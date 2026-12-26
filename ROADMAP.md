@@ -21,17 +21,21 @@ Orbix is the terminal runtime and orchestrator any coding agent can drive. One R
 - **plugins** — manifest-declared actions, event hooks, and panes installed from a GitHub repository: [plugins](docs/next/website/src/content/docs/plugins.mdx)
 - **native Windows** — ConPTY-based support, generally available with documented gaps: [Windows support](docs/next/website/src/content/docs/windows-beta.mdx)
 
+## shipped in the next release
+
+These are on `master` and ship with the next release; preview builds already carry them.
+
+- **agent orchestration** — `agent kinds` with per-kind model flags and `--model` passthrough, one-step `agent spawn`, `agent send|inbox|broadcast` (an agent-to-agent mailbox that delivers only when the recipient has settled and never auto-injects into a `blocked` agent), teams as routing tags, and `orchestrate run|status|stop` for declarative JSON plans with per-worker worktrees and a collected report: [agent orchestration](docs/next/website/src/content/docs/orchestration.mdx)
+- **approvals queue** — `orbix approvals list|wait|answer` lists every `blocked` agent with an excerpt of its dialog and answers it with explicit keys or text, one target or `--all`: [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx#agents)
+- **`orbix mcp` server** — a stdio MCP server that exposes the CLI as tools, so any MCP client can drive Orbix instead of typing: [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx#mcp-server)
+- **night mode** — `orbix night status|ideas|run|pin|queue|report|replay|serve|schedule`: quota-aware overnight building that works only from pinned ideas, only on branches, and inside budgets: [night mode](docs/next/website/src/content/docs/night.mdx)
+- **trust pack** — `SECURITY.md`, attested and SBOM-carrying releases, and a release-integrity guide: [security](docs/next/website/src/content/docs/security.mdx), [verify a release](docs/next/website/src/content/docs/release-integrity.mdx)
+
 ## in progress
 
 None of this is released. Names and shapes may change before they ship.
 
-- **agent orchestration** *(in progress)* — `agent kinds` with per-kind model flags and `--model` passthrough
-- **agent orchestration** *(in progress)* — one-step `agent spawn` (split, start, tag, prompt, wait)
-- **agent orchestration** *(in progress)* — `agent send|inbox|broadcast`, an agent-to-agent mailbox that delivers only when the recipient has settled and never auto-injects into a `blocked` agent
-- **agent orchestration** *(in progress)* — teams as routing tags for `send --team` and team broadcasts
-- **agent orchestration** *(in progress)* — `orchestrate run|status|stop` for declarative JSON plans with per-worker worktrees and a collected report
-- **night mode** *(in progress)* — `orbix night status|ideas|run|pin|queue|report|replay|serve|schedule`: quota-aware overnight building that works only from pinned ideas, only on branches, and inside budgets
-- **trust pack** *(in progress)* — `SECURITY.md`, attested and SBOM-carrying releases, and a release-integrity guide
+Nothing at the moment; the next items are listed under *next (wave 1)* below.
 
 ## next (wave 1)
 
@@ -49,16 +53,13 @@ Sizes: **S** small, **M** medium, **L** large. Order is the intended order; item
 | input and PTY hardening | sane defaults inside tmux or Zellij, no keybinding clashes with agent TUIs, per-pane mouse modes, and clean reset after full-screen apps | a conformance test proves the default keybindings contain no Ctrl-letter, Shift+Enter, or Ctrl+J conflicts | M |
 | published performance numbers | a performance page refreshed each stable release, with the hardware it was measured on | `just bench-publish` writes the page for render scaling, API latency, and idle CPU | S |
 
-Trust pack and night mode are listed under *in progress* and are expected to land alongside this wave.
-
 ## later (waves 2–3)
 
 | item | what it gives you | done when | size |
 | --- | --- | --- | --- |
 | durable teams and a tmux shim | teams survive a server restart, and an agent's own teammates appear as native Orbix panes | `send --team` reaches every live member after a restart | M |
 | structured drivers (ACP and native protocols) | structured events, session resume, and programmatic approvals for agents that offer more than a terminal, with PTY as the fallback | a spawn negotiates ACP, then the native protocol, then PTY, and records which tier it got | L |
-| approvals inbox and per-kind policy | one keyboard list of every approval and question across all sessions and machines, answered with one key | the same command class is approved for N agents with one keypress and one ledger line each | L |
-| `orbix mcp` server | any MCP client can orchestrate through tools instead of typing | the MCP inspector and two real clients complete a spawn, send, and wait round trip | M |
+| approvals inbox and per-kind policy | one keyboard list of every approval and question across all sessions and machines, answered with one key, on top of the `orbix approvals` CLI queue | the same command class is approved for N agents with one keypress and one ledger line each | L |
 | cost ledger, budgets, back-off, OTel export | cost and tokens per pane, task, and account; a `--max-cost` that stops work; rate-limit parking with an ETA | a budget breach stops the task and is journaled, every time | L |
 | hook-delivered mail with untrusted-content fencing | mail arrives through the recipient's own hooks, marked as untrusted input, with steer-versus-queue choice | a pane cannot send a message that claims to come from a human | M |
 | fan-out, shared task list, file reservations | launch N workers on one prompt as one durable run, with claims and conflict reports instead of clobbered files | `orbix reserve <files>` reports a conflict without blocking | L |
