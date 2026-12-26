@@ -1228,6 +1228,38 @@
     },
     "request": {
       "$defs": {
+        "AgentBroadcastParams": {
+          "properties": {
+            "from_pane_id": {
+              "description": "The pane the caller runs in; its agent is excluded from the recipients.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inject": {
+              "default": false,
+              "type": "boolean"
+            },
+            "interrupt": {
+              "type": "boolean"
+            },
+            "team": {
+              "description": "Restrict recipients to this team.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
         "AgentInboxParams": {
           "properties": {
             "all": {
@@ -5678,6 +5710,22 @@
         {
           "properties": {
             "method": {
+              "const": "agent.broadcast",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentBroadcastParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "agent.inbox",
               "type": "string"
             },
@@ -7102,6 +7150,62 @@
           ],
           "type": "object"
         },
+        "AgentSendResult": {
+          "description": "Per-recipient outcome of `agent.broadcast` (and of a team `agent.send`).",
+          "properties": {
+            "agent_status": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "delivery": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentDelivery"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/ErrorBody"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentMessage"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "to",
+            "ok"
+          ],
+          "type": "object"
+        },
         "AgentSessionInfo": {
           "properties": {
             "agent": {
@@ -7157,6 +7261,21 @@
             "failed"
           ],
           "type": "string"
+        },
+        "ErrorBody": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
         },
         "EventData": {
           "oneOf": [
@@ -9962,6 +10081,37 @@
                 "to",
                 "unread",
                 "messages"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "count": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "results": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/AgentSendResult"
+                  },
+                  "type": "array"
+                },
+                "team": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "const": "agent_broadcast",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "count",
+                "results"
               ],
               "type": "object"
             },

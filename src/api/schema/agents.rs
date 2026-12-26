@@ -283,6 +283,41 @@ pub enum AgentDelivery {
 
 cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct AgentBroadcastParams => AgentBroadcastProjection {
+        // Not verbatim: as the first operand it would otherwise swallow `--help`. Leading
+        // dashes are still accepted through `allow_hyphen_values`, or after `--`.
+        pub text: String => Field::new(String::new()).input(bindings::text_position("text", "TEXT", 0)),
+        /// The pane the caller runs in; its agent is excluded from the recipients.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub from_pane_id: Option<String> => Field::new(None::<String>),
+        /// Restrict recipients to this team.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub team: Option<String> => Field::new(None).input(optional_text("team", "TEAM")
+            .configure(|arg| arg.help("Only agents tagged with this team"))),
+        #[serde(default)]
+        pub inject: bool => Field::new(true).input(boolean("no-inject", false)),
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub interrupt: bool => Field::new(false).input(boolean("interrupt", true)),
+    }
+}
+
+/// Per-recipient outcome of `agent.broadcast` (and of a team `agent.send`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentSendResult {
+    pub to: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<AgentDelivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_status: Option<AgentStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<AgentMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<super::ErrorBody>,
+}
+
+cli_params! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct AgentTagParams => AgentTagProjection {
         pub target: String => Field::new(String::new()).input(bindings::target()),
         /// Team tag used for `--team` sends and broadcasts; `None` (or `--clear`) removes it.
@@ -319,7 +354,7 @@ cli_params! {
         pub wait: bool => Field::new(false).input(Input::flag("wait", |slot, _| {
             *slot = true;
             Ok(())
-        }).configure(|arg| arg.conflicts_with("no-inject").help("Wait for injection and the recipient's next settled state"))),
+        }).configure(|arg| arg.conflicts_with("no-inject").conflicts_with("team").help("Wait for injection and the recipient's next settled state"))),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub timeout_ms: Option<u64> => Field::new(None).input(
             bindings::timeout().configure(|arg| arg.requires("wait")),

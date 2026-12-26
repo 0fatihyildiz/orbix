@@ -1183,6 +1183,9 @@ impl App {
             Method::AgentSend(params) => return self.handle_agent_send(request.id, params),
             Method::AgentInbox(params) => return self.handle_agent_inbox(request.id, params),
             Method::AgentTag(params) => return self.handle_agent_tag(request.id, params),
+            Method::AgentBroadcast(params) => {
+                return self.handle_agent_broadcast(request.id, params)
+            }
             Method::AgentWait(_) => {
                 return responses::encode_error(
                     request.id,

@@ -181,6 +181,7 @@ mod tests {
             "agent.spawn",
             "agent.prompt",
             "agent.send",
+            "agent.broadcast",
             "agent.send_keys",
             "pane.split",
             "pane.swap",

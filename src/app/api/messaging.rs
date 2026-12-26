@@ -7,15 +7,14 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::api::schema::{
-    AgentDelivery, AgentInboxParams, AgentMessage, AgentPromptParams, AgentSendParams,
-    ResponseResult,
+    AgentBroadcastParams, AgentDelivery, AgentInboxParams, AgentMessage, AgentPromptParams,
+    AgentSendParams, AgentSendResult, ErrorBody, ResponseResult,
 };
 use crate::app::agent_inbox::{USER_IDENTITY, USER_INBOX_KEY};
 use crate::app::App;
 use crate::detect::AgentState;
 use crate::terminal::TerminalState;
 
-use super::agents::agent_not_found;
 use super::responses::{encode_error, encode_error_body, encode_success};
 
 /// Opening of the one-line header submitted ahead of every message body.
@@ -97,6 +96,26 @@ impl App {
         if body.is_empty() {
             return encode_error(id, "empty_agent_message", "agent message must not be empty");
         }
+        if params.team {
+            let members = self.team_member_panes(&params.to, &from_key);
+            if members.is_empty() {
+                return encode_error(
+                    id,
+                    "team_not_found",
+                    format!("no live agent is tagged with team {}", params.to),
+                );
+            }
+            let results =
+                self.deliver_to_panes(members, &from, body, params.inject, params.interrupt);
+            return encode_success(
+                id,
+                ResponseResult::AgentBroadcast {
+                    team: Some(params.to),
+                    count: results.iter().filter(|result| result.ok).count(),
+                    results,
+                },
+            );
+        }
         if params.to == USER_IDENTITY {
             if from == USER_IDENTITY {
                 return encode_error(
@@ -127,35 +146,191 @@ impl App {
             Ok(resolved) => resolved,
             Err(err) => return encode_error_body(id, self.agent_target_error_body(err)),
         };
-        let key = resolved.terminal_id.clone();
-        if key == from_key {
+        if resolved.terminal_id == from_key {
             return encode_error(
                 id,
                 "agent_message_self_addressed",
                 format!("agent {} cannot send a message to itself", params.to),
             );
         }
-        let to = self
+        match self.deliver_message_to_pane(
+            resolved.ws_idx,
+            resolved.pane_id,
+            &from,
+            body,
+            params.inject,
+            params.interrupt,
+        ) {
+            Ok((message, delivery, agent)) => encode_success(
+                id,
+                ResponseResult::AgentMessageSent {
+                    message,
+                    delivery,
+                    agent: Some(agent),
+                },
+            ),
+            Err(error) => encode_error_body(id, error),
+        }
+    }
+
+    pub(super) fn handle_agent_broadcast(
+        &mut self,
+        id: String,
+        params: AgentBroadcastParams,
+    ) -> String {
+        let (from, from_key) = self.caller_inbox(params.from_pane_id.as_deref());
+        let body = params.text.trim();
+        if body.is_empty() {
+            return encode_error(id, "empty_agent_message", "agent message must not be empty");
+        }
+        let targets = self.agent_panes_filtered(params.team.as_deref(), &from_key);
+        if params.team.is_some() && targets.is_empty() {
+            return encode_error(
+                id,
+                "team_not_found",
+                format!(
+                    "no live agent is tagged with team {}",
+                    params.team.unwrap_or_default()
+                ),
+            );
+        }
+        let results = self.deliver_to_panes(targets, &from, body, params.inject, params.interrupt);
+        encode_success(
+            id,
+            ResponseResult::AgentBroadcast {
+                team: params.team,
+                count: results.iter().filter(|result| result.ok).count(),
+                results,
+            },
+        )
+    }
+
+    /// Live agent panes tagged with `team` (any team when `None`), in `agent list` order,
+    /// excluding the pane whose terminal id is `exclude_key`.
+    fn agent_panes_filtered(
+        &self,
+        team: Option<&str>,
+        exclude_key: &str,
+    ) -> Vec<(usize, crate::layout::PaneId)> {
+        self.state
+            .workspaces
+            .iter()
+            .enumerate()
+            .flat_map(|(ws_idx, ws)| {
+                ws.tabs.iter().flat_map(move |tab| {
+                    tab.layout
+                        .pane_ids()
+                        .into_iter()
+                        .filter_map(move |pane_id| Some((ws_idx, pane_id)))
+                })
+            })
+            .filter(|(ws_idx, pane_id)| {
+                self.state.workspaces[*ws_idx]
+                    .terminal_id(*pane_id)
+                    .and_then(|terminal_id| self.state.terminals.get(terminal_id))
+                    .is_some_and(|terminal| {
+                        terminal.id.as_str() != exclude_key
+                            && terminal.is_agent_terminal()
+                            && team.is_none_or(|team| terminal.agent_team.as_deref() == Some(team))
+                    })
+            })
+            .collect()
+    }
+
+    fn team_member_panes(
+        &self,
+        team: &str,
+        exclude_key: &str,
+    ) -> Vec<(usize, crate::layout::PaneId)> {
+        self.agent_panes_filtered(Some(team), exclude_key)
+    }
+
+    /// Stores one message per pane and injects each when its recipient is settled.
+    fn deliver_to_panes(
+        &mut self,
+        panes: Vec<(usize, crate::layout::PaneId)>,
+        from: &str,
+        body: &str,
+        inject: bool,
+        interrupt: bool,
+    ) -> Vec<AgentSendResult> {
+        panes
+            .into_iter()
+            .map(|(ws_idx, pane_id)| {
+                self.deliver_message_to_pane(ws_idx, pane_id, from, body, inject, interrupt)
+                    .map_or_else(
+                        |error| AgentSendResult {
+                            to: self.public_pane_id(ws_idx, pane_id).unwrap_or_default(),
+                            ok: false,
+                            delivery: None,
+                            agent_status: None,
+                            message: None,
+                            error: Some(error),
+                        },
+                        |(message, delivery, agent)| AgentSendResult {
+                            to: message.to.clone(),
+                            ok: true,
+                            delivery: Some(delivery),
+                            agent_status: Some(agent.agent_status.clone()),
+                            message: Some(message),
+                            error: None,
+                        },
+                    )
+            })
+            .collect()
+    }
+
+    /// The core of every send: resolve nothing, store for the pane's terminal, inject when
+    /// the delivery rules say so. A refused injection leaves the message queued.
+    fn deliver_message_to_pane(
+        &mut self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        from: &str,
+        body: &str,
+        inject: bool,
+        interrupt: bool,
+    ) -> Result<(AgentMessage, AgentDelivery, crate::api::schema::AgentInfo), ErrorBody> {
+        let Some(key) = self
+            .state
+            .workspaces
+            .get(ws_idx)
+            .and_then(|ws| ws.terminal_id(pane_id))
+            .map(|id| id.to_string())
+        else {
+            return Err(ErrorBody {
+                code: "agent_not_found".into(),
+                message: format!(
+                    "agent pane {} not found",
+                    self.public_pane_id(ws_idx, pane_id).unwrap_or_default()
+                ),
+            });
+        };
+        let terminal = self
             .state
             .terminals
             .get(key.as_str())
-            .and_then(|terminal| terminal.agent_name.clone())
-            .unwrap_or_else(|| {
-                self.public_pane_id(resolved.ws_idx, resolved.pane_id)
-                    .unwrap_or_else(|| params.to.clone())
-            });
-        let Some(terminal) = self.state.terminals.get(key.as_str()) else {
-            return agent_not_found(id, &params.to);
-        };
-        let delivery = delivery_decision(terminal, params.inject, params.interrupt);
-        let message =
-            self.state
-                .agent_inboxes
-                .push(&key, from, to, body.to_owned(), now_ms(), false);
-        let mut message = message;
+            .ok_or_else(|| ErrorBody {
+                code: "agent_not_found".into(),
+                message: "agent pane is gone".into(),
+            })?;
+        let to = terminal
+            .agent_name
+            .clone()
+            .or_else(|| self.public_pane_id(ws_idx, pane_id))
+            .unwrap_or_else(|| key.clone());
+        let delivery = delivery_decision(terminal, inject, interrupt);
+        let mut message = self.state.agent_inboxes.push(
+            &key,
+            from.to_owned(),
+            to,
+            body.to_owned(),
+            now_ms(),
+            false,
+        );
         let delivery = match delivery {
             AgentDelivery::Injected => {
-                if self.inject_agent_message(resolved.ws_idx, resolved.pane_id, &message) {
+                if self.inject_agent_message(ws_idx, pane_id, &message) {
                     self.state.agent_inboxes.mark_injected(&key, &message.id);
                     message.injected = true;
                     AgentDelivery::Injected
@@ -166,15 +341,11 @@ impl App {
             }
             stored_only => stored_only,
         };
-        let agent = self.agent_info(resolved.ws_idx, resolved.pane_id);
-        encode_success(
-            id,
-            ResponseResult::AgentMessageSent {
-                message,
-                delivery,
-                agent,
-            },
-        )
+        let agent = self.agent_info(ws_idx, pane_id).ok_or_else(|| ErrorBody {
+            code: "agent_not_found".into(),
+            message: "agent pane is gone".into(),
+        })?;
+        Ok((message, delivery, agent))
     }
 
     pub(super) fn handle_agent_inbox(&mut self, id: String, params: AgentInboxParams) -> String {
@@ -552,6 +723,111 @@ mod tests {
         assert_eq!(
             bytes.recv().await.unwrap(),
             bytes::Bytes::from_static(b"\r")
+        );
+    }
+
+    fn tag(app: &mut App, target: &str, team: Option<&str>) {
+        app.handle_agent_tag(
+            "tag".into(),
+            crate::api::schema::AgentTagParams {
+                target: target.into(),
+                team: team.map(str::to_owned),
+            },
+        );
+    }
+
+    fn broadcast(app: &mut App, text: &str, from: Option<&str>, team: Option<&str>) -> String {
+        app.handle_agent_broadcast(
+            "broadcast".into(),
+            AgentBroadcastParams {
+                text: text.into(),
+                from_pane_id: from.map(str::to_owned),
+                team: team.map(str::to_owned),
+                inject: true,
+                interrupt: false,
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn broadcast_reaches_every_agent_except_the_sender_and_honors_teams() {
+        let (mut app, lead, worker, _bytes) = app_with_agents();
+        tag(&mut app, &worker, Some("backend"));
+        tag(&mut app, &lead, Some("backend"));
+        let response = broadcast(&mut app, "standup", Some(&lead), None);
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::AgentBroadcast {
+            team,
+            count,
+            results,
+        } = success.result
+        else {
+            panic!("{response}")
+        };
+        assert_eq!((team, count), (None, 1));
+        assert_eq!(results[0].to, "worker");
+        assert_eq!(results[0].delivery, Some(AgentDelivery::Injected));
+        assert_eq!(results[0].message.as_ref().unwrap().from, "lead");
+
+        let response = broadcast(&mut app, "team only", Some(&lead), Some("backend"));
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::AgentBroadcast {
+            team,
+            count,
+            results,
+        } = success.result
+        else {
+            panic!("{response}")
+        };
+        assert_eq!(team.as_deref(), Some("backend"));
+        assert_eq!(count, 1, "the sender is never a recipient: {results:?}");
+        assert_eq!(
+            error_code(&broadcast(&mut app, "nobody", None, Some("missing"))),
+            "team_not_found"
+        );
+        assert_eq!(
+            error_code(&broadcast(&mut app, "  ", None, None)),
+            "empty_agent_message"
+        );
+        // Without a caller pane the human broadcasts to every live agent.
+        let everyone = broadcast(&mut app, "from the human", None, None);
+        assert!(everyone.contains("\"count\":2"), "{everyone}");
+    }
+
+    #[tokio::test]
+    async fn team_sends_fan_out_with_per_recipient_results() {
+        let (mut app, lead, worker, _bytes) = app_with_agents();
+        tag(&mut app, &worker, Some("backend"));
+        tag(&mut app, &lead, Some("backend"));
+        set_state(&mut app, &worker, AgentState::Working);
+        let mut params = AgentSendParams {
+            to: "backend".into(),
+            text: "review".into(),
+            from_pane_id: Some(lead.clone()),
+            team: true,
+            inject: true,
+            interrupt: false,
+            wait: false,
+            timeout_ms: None,
+        };
+        let response = app.handle_agent_send("req".into(), params.clone());
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::AgentBroadcast {
+            team,
+            count,
+            results,
+        } = success.result
+        else {
+            panic!("{response}")
+        };
+        assert_eq!(team.as_deref(), Some("backend"));
+        assert_eq!(count, 1);
+        assert_eq!(results[0].to, "worker");
+        assert_eq!(results[0].delivery, Some(AgentDelivery::Queued));
+        params.to = "frontend".into();
+        assert_eq!(
+            error_code(&app.handle_agent_send("req".into(), params)),
+            "team_not_found"
         );
     }
 

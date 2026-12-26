@@ -24,6 +24,7 @@ fn params(args: &[&str]) -> serde_json::Value {
         Operation::Send(params) => Method::AgentSend(params),
         Operation::Inbox(params) => Method::AgentInbox(params),
         Operation::Tag(params) => Method::AgentTag(params),
+        Operation::Broadcast(params) => Method::AgentBroadcast(params),
         _ => panic!("expected API params"),
     };
     serde_json::to_value(Request {
@@ -253,6 +254,25 @@ fn agent_projection_send_and_inbox_flags() {
         ]),
         serde_json::json!({"to":"team-x", "text":"hello", "team":true, "inject":false, "interrupt":true})
     );
+    assert_eq!(
+        params(&[
+            "broadcast",
+            "standup in five",
+            "--team",
+            "backend",
+            "--no-inject"
+        ]),
+        serde_json::json!({"text":"standup in five", "team":"backend", "inject":false})
+    );
+    assert_eq!(
+        params(&["broadcast", "--", "--interrupt"]),
+        serde_json::json!({"text":"--interrupt", "inject":true})
+    );
+    // --wait qualifies a single recipient only.
+    assert!(matches!(
+        parse(&["send", "backend", "hello", "--team", "--wait"]),
+        Err(ParseError::Clap(error)) if error.exit_code() == 2
+    ));
     assert_eq!(params(&["inbox"]), serde_json::json!({}));
     assert_eq!(
         params(&["inbox", "--all", "--json"]),

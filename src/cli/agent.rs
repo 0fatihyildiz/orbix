@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
 use crate::api::schema::{
-    AgentInboxParams, AgentPromptParams, AgentPromptWaitOptions, AgentReadParams,
-    AgentRenameParams, AgentSendKeysParams, AgentSendParams, AgentSpawnParams, AgentStartParams,
-    AgentTagParams, AgentTarget, AgentWaitParams, EmptyParams, ErrorBody, ErrorResponse, Method,
-    PaneProcessInfoParams, PaneTarget, Request,
+    AgentBroadcastParams, AgentInboxParams, AgentPromptParams, AgentPromptWaitOptions,
+    AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentSendParams, AgentSpawnParams,
+    AgentStartParams, AgentTagParams, AgentTarget, AgentWaitParams, EmptyParams, ErrorBody,
+    ErrorResponse, Method, PaneProcessInfoParams, PaneTarget, Request,
 };
 
 const AGENT_START_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -62,6 +62,7 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Wait(params) => agent_wait(params),
         Operation::Prompt(params) => agent_prompt(params),
         Operation::Send(params) => agent_send(params),
+        Operation::Broadcast(params) => agent_broadcast(params),
         Operation::Inbox(params) => agent_inbox(params),
         Operation::Start(params) => agent_start(params),
         Operation::Spawn(params) => agent_spawn(params),
@@ -698,6 +699,14 @@ fn agent_send(mut params: AgentSendParams) -> std::io::Result<i32> {
     super::print_response(&super::send_request(&Request {
         id: "cli:agent:send".into(),
         method: Method::AgentSend(params),
+    })?)
+}
+
+fn agent_broadcast(mut params: AgentBroadcastParams) -> std::io::Result<i32> {
+    params.from_pane_id = crate::cli::target::caller_pane_id();
+    super::print_response(&super::send_request(&Request {
+        id: "cli:agent:broadcast".into(),
+        method: Method::AgentBroadcast(params),
     })?)
 }
 

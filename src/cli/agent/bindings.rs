@@ -1,14 +1,16 @@
 use clap::{ArgGroup, ArgMatches, Command};
 
 use crate::api::schema::agents::{
-    AgentInboxProjection, AgentPromptProjection, AgentPromptWaitProjection, AgentReadProjection,
-    AgentRenameProjection, AgentSendKeysProjection, AgentSendProjection, AgentSpawnProjection,
-    AgentStartProjection, AgentTagProjection, AgentWaitProjection,
+    AgentBroadcastProjection, AgentInboxProjection, AgentPromptProjection,
+    AgentPromptWaitProjection, AgentReadProjection, AgentRenameProjection, AgentSendKeysProjection,
+    AgentSendProjection, AgentSpawnProjection, AgentStartProjection, AgentTagProjection,
+    AgentWaitProjection,
 };
 use crate::api::schema::{
-    AgentInboxParams, AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams,
-    AgentSendParams, AgentSpawnParams, AgentStartParams, AgentStatus, AgentTagParams, AgentTarget,
-    AgentWaitParams, ReadFormat, ReadSource, READ_FORMATS, READ_SOURCES,
+    AgentBroadcastParams, AgentInboxParams, AgentPromptParams, AgentReadParams, AgentRenameParams,
+    AgentSendKeysParams, AgentSendParams, AgentSpawnParams, AgentStartParams, AgentStatus,
+    AgentTagParams, AgentTarget, AgentWaitParams, ReadFormat, ReadSource, READ_FORMATS,
+    READ_SOURCES,
 };
 pub(crate) use crate::cli::projection::optional_text;
 use crate::cli::projection::{
@@ -273,6 +275,7 @@ pub(crate) enum Operation {
     Wait(AgentWaitParams),
     Prompt(AgentPromptParams),
     Send(AgentSendParams),
+    Broadcast(AgentBroadcastParams),
     Inbox(AgentInboxParams),
     Start(AgentStartParams),
     Spawn(AgentSpawnParams),
@@ -313,6 +316,9 @@ pub(crate) fn command() -> Command {
         .subcommand(leaf("send", AgentSendProjection::arguments(), "Deliver a message to another agent")
             .override_usage("orbix agent send <TO> <MESSAGE> [OPTIONS]")
             .after_help("The message is stored in the recipient's inbox and submitted into its pane as `[message from <sender>] <MESSAGE>` when it is settled (idle/done). Working, blocked, unknown, and still-starting recipients queue it until they settle; --interrupt submits immediately except into blocked agents. The sender is the agent in the calling pane (ORBIX_PANE_ID), else user.\n\nnext: orbix agent inbox --wait"))
+        .subcommand(leaf("broadcast", AgentBroadcastProjection::arguments(), "Send a message to every live agent, or to one team")
+            .override_usage("orbix agent broadcast <MESSAGE> [OPTIONS]")
+            .after_help("Every live agent except the sender gets its own copy; with --team TEAM only that team's members. The response lists one result per recipient."))
         .subcommand(leaf("inbox", AgentInboxProjection::arguments(), "Read messages addressed to the caller's agent")
             .after_help("Lists unread messages and marks them read; --all keeps history. --wait blocks until a message exists."))
         .subcommand(leaf("start", AgentStartProjection::arguments(), "Start a supported interactive agent in an existing pane")
@@ -346,6 +352,7 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
         "tag" => Operation::Tag(AgentTagProjection::from_matches(matches)?),
         "wait" => Operation::Wait(AgentWaitProjection::from_matches(matches)?),
         "send" => Operation::Send(AgentSendProjection::from_matches(matches)?),
+        "broadcast" => Operation::Broadcast(AgentBroadcastProjection::from_matches(matches)?),
         "inbox" => Operation::Inbox(AgentInboxProjection::from_matches(matches)?),
         "prompt" => {
             let mut params = AgentPromptProjection::from_matches(matches)?;

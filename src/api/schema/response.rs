@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::agents::{AgentDelivery, AgentInfo, AgentKindInfo, AgentMessage};
+use super::agents::{AgentDelivery, AgentInfo, AgentKindInfo, AgentMessage, AgentSendResult};
 use super::common::{ClientWindowTitleReason, NotificationShowReason};
 use super::events::EventEnvelope;
 use super::integrations::{
@@ -123,6 +123,11 @@ pub enum ResponseResult {
         to: String,
         unread: usize,
         messages: Vec<AgentMessage>,
+    },
+    AgentBroadcast {
+        team: Option<String>,
+        count: usize,
+        results: Vec<AgentSendResult>,
     },
     AgentList {
         agents: Vec<AgentInfo>,

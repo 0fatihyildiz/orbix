@@ -839,6 +839,46 @@ fn agent_send_injects_on_settle_and_inbox_tracks_unread() {
         "done with the review"
     );
 
+    // Broadcasts and team sends fan out to every live agent except the sender.
+    run_cli_json(
+        &socket_path,
+        &["agent", "tag", "worker", "--team", "backend"],
+    );
+    let broadcast = run_cli_json_with_env(
+        &socket_path,
+        &["agent", "broadcast", "all hands", "--team", "backend"],
+        &lead,
+    );
+    assert_eq!(broadcast["result"]["type"], "agent_broadcast");
+    assert_eq!(broadcast["result"]["team"], "backend");
+    assert_eq!(broadcast["result"]["count"], 1);
+    assert_eq!(broadcast["result"]["results"][0]["to"], "worker");
+    assert!(wait_until(
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        || prompts_contain(&captured_prompts, "[message from lead] all hands")
+    ));
+    let team_send = run_cli_json_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "send",
+            "backend",
+            "team note",
+            "--team",
+            "--no-inject",
+        ],
+        &lead,
+    );
+    assert_eq!(team_send["result"]["results"][0]["delivery"], "inbox");
+    let no_team = run_cli(
+        &socket_path,
+        &["agent", "broadcast", "nobody", "--team", "missing"],
+    );
+    assert_eq!(no_team.status.code(), Some(1));
+    let no_team: serde_json::Value = serde_json::from_slice(&no_team.stderr).unwrap();
+    assert_eq!(no_team["error"]["code"], "team_not_found");
+
     let self_addressed = run_cli_with_env(
         &socket_path,
         &["agent", "send", "lead", "note to self"],
