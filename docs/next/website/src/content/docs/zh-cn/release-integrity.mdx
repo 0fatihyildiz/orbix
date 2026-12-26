@@ -1,0 +1,36 @@
+---
+title: 验证发行版
+description: 在运行之前，确认 Orbix 二进制文件就是发行工作流构建的那一个。
+---
+
+每个 Orbix 发行版都由 GitHub Actions 的 `Release` 工作流从 `v*` 标签构建。你可以确认下载的二进制文件与该工作流产出的完全一致。对于任何不是通过包管理器获得的二进制文件，都应这样做。
+
+## 核对校验和
+
+每个发行版在 `distribution/latest.json` 中记录了每个资产的 SHA-256，`orbix update` 校验的也是这个文件。
+
+1. 打开 [distribution/latest.json](https://github.com/anubhavg-icpl/orbix/blob/master/distribution/latest.json)，在 `sha256` 下找到你的平台。
+2. 在 Linux 上运行 `sha256sum orbix-linux-x86_64`，在 macOS 上运行 `shasum -a 256 orbix-macos-aarch64`，在 Windows 上运行 `Get-FileHash orbix-windows-x86_64.zip`。
+3. 比较两个值。它们必须完全一致。
+
+校验和一致说明该文件就是清单中列出的那个。清单和二进制文件来自同一个仓库，因此这能发现损坏和下错的文件，但不能发现发行版本身被篡改。
+
+## 验证构建证明
+
+附带构建来源记录的发行版携带一份 GitHub 证明（attestation）：由工作流自己的运行器生成的签名记录，写明是哪个提交和工作流构建了该文件。用 GitHub CLI 验证：
+
+```bash
+gh attestation verify orbix -R anubhavg-icpl/orbix
+```
+
+Windows 资产请传入 `.zip` 而不是 `orbix`。通过后会打印仓库、工作流运行以及二进制文件的构建标签。失败则说明该文件不是由该工作流生成，或者事后被更改过。
+
+要查看完整记录（包括源提交和构建日志），对同一命令加上 `--format json`，或者打开该发行版的工作流运行并点击证明链接。
+
+## SBOM 在哪里
+
+每次构建还会生成一份 CycloneDX 软件物料清单 `<asset>.cdx.json`，列出二进制文件中发现的软件包。它以与资产相同的名称，作为 `Release` 工作流运行的构建产物上传到二进制文件旁边。在 [Actions → Release](https://github.com/anubhavg-icpl/orbix/actions/workflows/release.yml) 中打开对应的运行，滚动到 **Artifacts**，下载该资产的归档即可同时获得两个文件。
+
+## 检查失败时怎么办
+
+删除该文件，并从 GitHub 发行版页面重新下载。如果重新下载的文件仍然失败，不要运行它，并按照[安全](/zh-cn/docs/security/)页面私下报告。

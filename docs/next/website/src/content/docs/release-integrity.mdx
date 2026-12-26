@@ -1,0 +1,36 @@
+---
+title: Verify a release
+description: Check that an Orbix binary is the one the release workflow built, before you run it.
+---
+
+Every Orbix release is built by the `Release` GitHub Actions workflow from a `v*` tag. You can confirm that a downloaded binary is exactly what that workflow produced. Do this for any binary you did not get through a package manager.
+
+## Check the checksum
+
+Each release records a SHA-256 for every asset in `distribution/latest.json`, the same file `orbix update` verifies against.
+
+1. Open [distribution/latest.json](https://github.com/anubhavg-icpl/orbix/blob/master/distribution/latest.json) and find your platform under `sha256`.
+2. Run `sha256sum orbix-linux-x86_64` on Linux, `shasum -a 256 orbix-macos-aarch64` on macOS, or `Get-FileHash orbix-windows-x86_64.zip` on Windows.
+3. Compare the two values. They must match exactly.
+
+A matching checksum means the file is the one the manifest lists. The manifest and the binary come from the same repository, so this catches corruption and wrong downloads, not a compromised release.
+
+## Verify the build attestation
+
+Releases built with build provenance carry a GitHub attestation: a signed record, produced by the workflow's own runner, of which commit and workflow built the file. Verify it with the GitHub CLI:
+
+```bash
+gh attestation verify orbix -R anubhavg-icpl/orbix
+```
+
+Pass the `.zip` instead of `orbix` for the Windows asset. A passing result prints the repository, the workflow run, and the tag the binary was built from. A failing result means the file was not produced by that workflow, or was changed afterwards.
+
+To see the full record, including the source commit and build logs, run the same command with `--format json` or open the release's workflow run and follow the attestation link.
+
+## Where the SBOM is
+
+Each build also generates a CycloneDX software bill of materials, `<asset>.cdx.json`, listing the packages found in the binary. It is uploaded next to the binary as a build artifact of the `Release` workflow run, under the same name as the asset. Open the run in [Actions → Release](https://github.com/anubhavg-icpl/orbix/actions/workflows/release.yml), scroll to **Artifacts**, and download the asset's archive to get both files.
+
+## What to do if a check fails
+
+Delete the file and download it again from the GitHub release page. If a freshly downloaded file still fails, do not run it, and report it privately as described in [Security](/docs/security/).

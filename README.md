@@ -50,7 +50,7 @@ watch the Bloodhound Red film suite (1080p stereo-scored masters with editable s
 
 ## install
 
-download a binary from [GitHub releases](https://github.com/anubhavg-icpl/orbix/releases), or build from source (see [development](#development)).
+download a binary from [GitHub releases](https://github.com/anubhavg-icpl/orbix/releases), or build from source (see [development](#development)). before you run a downloaded binary, [verify it](https://github.com/anubhavg-icpl/orbix/blob/master/docs/next/website/src/content/docs/release-integrity.mdx).
 
 then start it where the work lives:
 

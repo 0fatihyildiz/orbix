@@ -49,7 +49,7 @@
 
 ## 安装
 
-从 [GitHub releases](https://github.com/anubhavg-icpl/orbix/releases) 下载二进制文件，或者从源码构建（见[开发](#开发)）。
+从 [GitHub releases](https://github.com/anubhavg-icpl/orbix/releases) 下载二进制文件，或者从源码构建（见[开发](#开发)）。运行下载的二进制文件之前，先[验证它](https://github.com/anubhavg-icpl/orbix/blob/master/docs/next/website/src/content/docs/release-integrity.mdx)。
 
 然后在工作所在的目录启动它：
 
