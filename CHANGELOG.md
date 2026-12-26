@@ -5,6 +5,10 @@
 ### Added
 - **Agent orchestration**: a lead agent can start workers with `orbix agent spawn <name> --kind <kind> --model <model> [--team <team>] [--prompt <text>]`, select a model from `orbix agent kinds`, exchange messages through per-agent inboxes (`orbix agent send`, `agent inbox`, `agent broadcast`, `agent tag --team`), and run a declarative plan with `orbix orchestrate run|status|stop`. Messages are injected only when the recipient is settled and are never auto-injected into a `blocked` agent.
 - **Night mode (`orbix night`)**: spend leftover coding-agent budget on your own ideas while you sleep. Mines notes, agent sessions, repositories, and GitHub issues for ideas with secrets redacted, lets an agent pick and grill work into `SPEC.md`, then runs every installed coding agent headless in parallel within its usage limits, handing a task over through `NOTES.md` when an agent hits its limit, and writes a morning `REPORT.md` with a `events.jsonl` log. `status`, `ideas`, `pin`, `queue`, `run`, `report`, `replay`, `serve` (127.0.0.1 only), and `schedule`/`unschedule`, configured through the `[night]` table.
+- **Security and trust pack**: a rewritten `SECURITY.md` with private vulnerability reporting and a threat model, a [Security](https://github.com/anubhavg-icpl/orbix/blob/master/docs/next/website/src/content/docs/security.mdx) docs page, a [Contributor Covenant code of conduct](CODE_OF_CONDUCT.md), and a [verify a release](https://github.com/anubhavg-icpl/orbix/blob/master/docs/next/website/src/content/docs/release-integrity.mdx) guide. Release builds now attach build-provenance attestations and a CycloneDX SBOM to each artifact.
+
+### Changed
+- **Contributing guide**: rewritten around a quick start, how to add a new agent kind or a translated docs page, and what to expect in review.
 
 ## [1.0.0] - 2026-12-25
 
