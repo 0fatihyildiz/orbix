@@ -17,7 +17,7 @@ use crate::api::subscriptions::{match_output, output_match_read_source};
 use crate::api::{ApiRequestSender, EventHub};
 use crate::ipc::LocalStream;
 
-const AGENT_PROMPT_EFFECT_TIMEOUT_MS: u64 = 5_000;
+pub(super) const AGENT_PROMPT_EFFECT_TIMEOUT_MS: u64 = 5_000;
 
 pub(super) fn wait_for_output(
     request_id: String,
@@ -151,6 +151,7 @@ pub(super) fn wait_for_agent(
         return agent_wait_success(request_id, initial).map(Some);
     }
 
+    let mut stop = || should_stop_connection(stream, running);
     match wait_for_resolved_agent(
         request_id.clone(),
         ResolvedAgentWait {
@@ -163,10 +164,9 @@ pub(super) fn wait_for_agent(
             accept_transient_status: true,
             timeout_kind: AgentWaitTimeoutKind::Status,
         },
-        stream,
+        &mut stop,
         api_tx,
         event_hub,
-        running,
     )? {
         Some(AgentWaitOutcome::Matched(agent)) => agent_wait_success(request_id, *agent).map(Some),
         Some(AgentWaitOutcome::Response(response)) => Ok(Some(response)),
@@ -263,6 +263,7 @@ pub(super) fn prompt_agent(
                 },
             ),
         };
+        let mut stop = || should_stop_connection(stream, running);
         let Some(outcome) = wait_for_resolved_agent(
             request_id.clone(),
             ResolvedAgentWait {
@@ -275,10 +276,9 @@ pub(super) fn prompt_agent(
                 accept_transient_status: true,
                 timeout_kind,
             },
-            stream,
+            &mut stop,
             api_tx,
             event_hub,
-            running,
         )?
         else {
             return Ok(None);
@@ -292,6 +292,7 @@ pub(super) fn prompt_agent(
         return agent_prompt_success(request_id, initial).map(Some);
     }
 
+    let mut stop = || should_stop_connection(stream, running);
     let Some(outcome) = wait_for_resolved_agent(
         request_id.clone(),
         ResolvedAgentWait {
@@ -306,10 +307,9 @@ pub(super) fn prompt_agent(
             accept_transient_status: false,
             timeout_kind: AgentWaitTimeoutKind::Status,
         },
-        stream,
+        &mut stop,
         api_tx,
         event_hub,
-        running,
     )?
     else {
         return Ok(None);
@@ -321,7 +321,10 @@ pub(super) fn prompt_agent(
     agent_prompt_success(request_id, agent).map(Some)
 }
 
-fn remaining_timeout_ms(total_ms: Option<u64>, started: std::time::Instant) -> Option<u64> {
+pub(super) fn remaining_timeout_ms(
+    total_ms: Option<u64>,
+    started: std::time::Instant,
+) -> Option<u64> {
     total_ms.map(|total_ms| {
         let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         total_ms.saturating_sub(elapsed_ms)
@@ -339,35 +342,37 @@ fn agent_prompt_success(
     .map_err(std::io::Error::other)
 }
 
-struct ResolvedAgentWait {
-    target: String,
-    until: Vec<crate::api::schema::AgentStatus>,
-    timeout_ms: Option<u64>,
-    initial: crate::api::schema::AgentInfo,
-    last_event_sequence: u64,
-    after_state_change_seq: Option<u64>,
-    accept_transient_status: bool,
-    timeout_kind: AgentWaitTimeoutKind,
+/// One resolved-agent wait: pins the occupant found in `initial` and matches `until`.
+pub(super) struct ResolvedAgentWait {
+    pub(super) target: String,
+    pub(super) until: Vec<crate::api::schema::AgentStatus>,
+    pub(super) timeout_ms: Option<u64>,
+    pub(super) initial: crate::api::schema::AgentInfo,
+    pub(super) last_event_sequence: u64,
+    pub(super) after_state_change_seq: Option<u64>,
+    pub(super) accept_transient_status: bool,
+    pub(super) timeout_kind: AgentWaitTimeoutKind,
 }
 
 #[derive(Clone, Copy)]
-enum AgentWaitTimeoutKind {
+pub(super) enum AgentWaitTimeoutKind {
     Status,
     PromptStalled { timeout_ms: u64 },
 }
 
-enum AgentWaitOutcome {
+pub(super) enum AgentWaitOutcome {
     Matched(Box<crate::api::schema::AgentInfo>),
     Response(String),
 }
 
-fn wait_for_resolved_agent(
+/// `stop` reports whether the caller went away (a disconnected socket or a stopping
+/// server), so waits without a socket can reuse the same event-driven loop.
+pub(super) fn wait_for_resolved_agent(
     request_id: String,
     wait: ResolvedAgentWait,
-    stream: &mut LocalStream,
+    stop: &mut dyn FnMut() -> std::io::Result<bool>,
     api_tx: &ApiRequestSender,
     event_hub: &EventHub,
-    running: &Arc<AtomicBool>,
 ) -> std::io::Result<Option<AgentWaitOutcome>> {
     let deadline = wait
         .timeout_ms
@@ -384,7 +389,7 @@ fn wait_for_resolved_agent(
     let mut last_event_sequence = wait.last_event_sequence;
 
     loop {
-        if should_stop_connection(stream, running)? {
+        if stop()? {
             return Ok(None);
         }
 
@@ -513,14 +518,14 @@ fn wait_for_resolved_agent(
     }
 }
 
-fn prompt_activity_statuses() -> Vec<crate::api::schema::AgentStatus> {
+pub(super) fn prompt_activity_statuses() -> Vec<crate::api::schema::AgentStatus> {
     vec![
         crate::api::schema::AgentStatus::Working,
         crate::api::schema::AgentStatus::Blocked,
     ]
 }
 
-fn agent_wait_statuses(
+pub(super) fn agent_wait_statuses(
     until: Vec<crate::api::schema::AgentStatus>,
 ) -> Vec<crate::api::schema::AgentStatus> {
     if until.is_empty() {

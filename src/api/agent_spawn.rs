@@ -18,7 +18,7 @@ const PANE_SHELL_READINESS_RETRY_TIMEOUT: Duration = Duration::from_secs(2);
 const PANE_SHELL_READINESS_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Either the decoded success result or the encoded error response (id rewritten to the caller's).
-type Dispatched = Result<ResponseResult, String>;
+pub(super) type Dispatched = Result<ResponseResult, String>;
 
 pub(crate) fn spawn_agent(
     request_id: String,
@@ -177,7 +177,9 @@ fn pane_terminal_id(request_id: &str, pane_id: &str, api_tx: &ApiRequestSender) 
     Some(pane.terminal_id)
 }
 
-fn dispatch(
+/// Sends one request to the app and decodes it: `Ok(result)` or `Err(encoded error
+/// response, id rewritten to the caller's)`. Sub-requests use `"<id>:<suffix>"` ids.
+pub(super) fn dispatch(
     request_id: &str,
     suffix: &str,
     method: Method,
@@ -213,7 +215,7 @@ fn error_code(error_response: &str) -> Option<String> {
         .map(|error| error.error.code)
 }
 
-fn encode_success(request_id: String, result: ResponseResult) -> String {
+pub(super) fn encode_success(request_id: String, result: ResponseResult) -> String {
     serde_json::to_string(&SuccessResponse {
         id: request_id,
         result,
@@ -224,7 +226,11 @@ fn encode_success(request_id: String, result: ResponseResult) -> String {
     })
 }
 
-fn encode_error(request_id: &str, code: &str, message: impl std::fmt::Display) -> String {
+pub(super) fn encode_error(
+    request_id: &str,
+    code: &str,
+    message: impl std::fmt::Display,
+) -> String {
     serde_json::to_string(&ErrorResponse {
         id: request_id.to_owned(),
         error: crate::api::schema::ErrorBody {

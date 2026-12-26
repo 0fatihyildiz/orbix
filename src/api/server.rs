@@ -10,6 +10,7 @@ use tracing::{debug, error, info, warn};
 #[cfg(all(test, unix))]
 use std::fs;
 
+use crate::api::messaging;
 use crate::api::schema::{
     ErrorBody, ErrorResponse, Method, Request, ResponseResult, ServerCapabilities, SuccessResponse,
 };
@@ -476,6 +477,27 @@ fn handle_connection_with_stop(
                 &mut stream,
                 api_tx,
                 event_hub,
+                running,
+            )?;
+            finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
+        }
+        Method::AgentSend(params) if params.wait => {
+            let response = messaging::deliver_agent_message(
+                request_id.clone(),
+                params,
+                &mut stream,
+                api_tx,
+                event_hub,
+                running,
+            )?;
+            finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
+        }
+        Method::AgentInbox(params) if params.wait => {
+            let response = messaging::wait_for_inbox(
+                request_id.clone(),
+                params,
+                &mut stream,
+                api_tx,
                 running,
             )?;
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)

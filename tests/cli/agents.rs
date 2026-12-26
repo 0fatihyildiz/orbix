@@ -826,6 +826,164 @@ fn agent_send_injects_on_settle_and_inbox_tracks_unread() {
 }
 
 #[test]
+fn agent_send_wait_and_inbox_wait_block_until_delivery() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let bin = base.join("bin");
+    let captured_prompts = base.join("pi-prompts");
+    fs::create_dir_all(&bin).unwrap();
+    let fake_pi = bin.join("pi");
+    fs::write(
+        &fake_pi,
+        format!(
+            "#!/bin/sh\nexport ORBIX_AGENT=pi\nreport() {{ '{0}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-pi --agent pi --state \"$1\" >/dev/null 2>&1; }}\nreport idle\nwhile IFS= read -r prompt; do\n  printf '%s\\n' \"$prompt\" >> '{1}'\n  case \"$prompt\" in\n    *'go working') report working; continue ;;\n    settle) report idle; continue ;;\n  esac\n  report working\n  /bin/sleep 0.3\n  report idle\ndone\n",
+            env!("CARGO_BIN_EXE_orbix"),
+            captured_prompts.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let lead_pane = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let spawned = run_cli_json_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "spawn",
+            "worker",
+            "--kind",
+            "pi",
+            "--timeout",
+            "8000",
+        ],
+        &[("ORBIX_PANE_ID", lead_pane.as_str())],
+    );
+    let worker_pane = spawned["result"]["pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let worker = [("ORBIX_PANE_ID", worker_pane.as_str())];
+
+    // An empty inbox times out; --wait never returns an empty listing.
+    let empty = run_cli_with_env(
+        &socket_path,
+        &["agent", "inbox", "--wait", "--timeout", "300"],
+        &worker,
+    );
+    assert_eq!(empty.status.code(), Some(1));
+    let empty: serde_json::Value = serde_json::from_slice(&empty.stderr).unwrap();
+    assert_eq!(empty["error"]["code"], "timeout");
+
+    // A settled recipient: injected now, then observed working, then settled.
+    let delivered = run_cli_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "send",
+            "worker",
+            "first task",
+            "--wait",
+            "--timeout",
+            "15000",
+        ],
+        &[],
+    );
+    assert!(
+        delivered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&delivered.stderr)
+    );
+    let delivered: serde_json::Value = serde_json::from_slice(&delivered.stdout).unwrap();
+    assert_eq!(delivered["result"]["type"], "agent_message_delivered");
+    assert_eq!(delivered["result"]["message"]["injected"], true);
+    assert_eq!(delivered["result"]["message"]["from"], "user");
+    assert!(matches!(
+        delivered["result"]["agent"]["agent_status"].as_str(),
+        Some("idle" | "done")
+    ));
+
+    // A working recipient: the wait blocks until the settle delivers and the turn completes.
+    // The worker itself drives its state (a "go working" message makes it work, the raw
+    // `settle` line makes it settle again), all through its own reporting source.
+    run_cli_json(&socket_path, &["agent", "send", "worker", "go working"]);
+    assert!(wait_until(
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        || {
+            run_cli_json(&socket_path, &["agent", "get", "worker"])["result"]["agent"]
+                ["agent_status"]
+                == "working"
+        }
+    ));
+    let wait_socket = socket_path.clone();
+    let waiting = thread::spawn(move || {
+        run_cli_with_env(
+            &wait_socket,
+            &[
+                "agent",
+                "send",
+                "worker",
+                "second task",
+                "--wait",
+                "--timeout",
+                "15000",
+            ],
+            &[],
+        )
+    });
+    thread::sleep(Duration::from_millis(400));
+    assert!(!prompts_contain(&captured_prompts, "second task"));
+    assert!(
+        run_cli(&socket_path, &["pane", "run", &worker_pane, "settle"])
+            .status
+            .success()
+    );
+    let settled = waiting.join().unwrap();
+    assert!(
+        settled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&settled.stderr)
+    );
+    let settled: serde_json::Value = serde_json::from_slice(&settled.stdout).unwrap();
+    assert_eq!(settled["result"]["type"], "agent_message_delivered");
+    assert!(prompts_contain(
+        &captured_prompts,
+        "[message from user] second task"
+    ));
+
+    // inbox --wait returns as soon as a message exists (earlier messages are read first).
+    run_cli_with_env(&socket_path, &["agent", "inbox"], &worker);
+    run_cli_json(
+        &socket_path,
+        &["agent", "send", "worker", "for your inbox", "--no-inject"],
+    );
+    let inbox = run_cli_with_env(
+        &socket_path,
+        &["agent", "inbox", "--wait", "--timeout", "5000", "--json"],
+        &worker,
+    );
+    assert!(inbox.status.success());
+    let inbox: serde_json::Value = serde_json::from_slice(&inbox.stdout).unwrap();
+    assert_eq!(inbox["result"]["messages"][0]["body"], "for your inbox");
+    assert_eq!(inbox["result"]["unread"], 1);
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
 fn agent_kinds_lists_model_flags_in_json_and_text() {
     let base = unique_test_dir();
     let config_home = base.join("config");

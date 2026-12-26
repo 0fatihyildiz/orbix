@@ -1,6 +1,7 @@
 mod agent_spawn;
 pub mod client;
 mod event_hub;
+mod messaging;
 pub mod schema;
 mod server;
 mod status;
