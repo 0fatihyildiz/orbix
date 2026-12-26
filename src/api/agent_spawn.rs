@@ -88,54 +88,57 @@ pub(crate) fn spawn_agent(
         args,
         timeout_ms,
     };
-    let close_spawned_pane = |api_tx: &ApiRequestSender| {
-        let _ = dispatch(
-            &request_id,
-            "close",
-            Method::PaneClose(crate::api::schema::PaneTarget {
-                pane_id: pane.pane_id.clone(),
-            }),
-            api_tx,
-        );
-    };
-    let (agent, argv) = match start_when_shell_ready(&request_id, &pane, start_params, api_tx) {
-        Ok(ResponseResult::AgentStarted { agent, argv }) => (agent, argv),
-        Ok(_) => {
-            close_spawned_pane(api_tx);
-            return unexpected_response(&request_id, "agent.start");
-        }
+    let (agent, argv) = match start_agent_in_pane(&request_id, &pane, start_params, team, api_tx) {
+        Ok(started) => started,
         Err(response) => {
             // The split was ours alone; a failed start must not leave a stray pane behind.
-            close_spawned_pane(api_tx);
+            let _ = dispatch(
+                &request_id,
+                "close",
+                Method::PaneClose(crate::api::schema::PaneTarget {
+                    pane_id: pane.pane_id.clone(),
+                }),
+                api_tx,
+            );
             return response;
         }
-    };
-    let agent = match team {
-        Some(team) => match dispatch(
-            &request_id,
-            "tag",
-            Method::AgentTag(crate::api::schema::AgentTagParams {
-                target: agent.name.clone().unwrap_or_else(|| pane.pane_id.clone()),
-                team: Some(team),
-            }),
-            api_tx,
-        ) {
-            Ok(ResponseResult::AgentInfo { agent }) => agent,
-            Ok(_) => {
-                close_spawned_pane(api_tx);
-                return unexpected_response(&request_id, "agent.tag");
-            }
-            Err(response) => {
-                close_spawned_pane(api_tx);
-                return response;
-            }
-        },
-        None => agent,
     };
     encode_success(
         request_id,
         ResponseResult::AgentSpawned { pane, agent, argv },
     )
+}
+
+/// Starts (and tags) an agent in an existing pane, retrying while the pane's shell is
+/// still initializing. The caller owns the pane's lifetime when this fails.
+pub(super) fn start_agent_in_pane(
+    request_id: &str,
+    pane: &PaneInfo,
+    params: AgentStartParams,
+    team: Option<String>,
+    api_tx: &ApiRequestSender,
+) -> Result<(crate::api::schema::AgentInfo, Vec<String>), String> {
+    let (agent, argv) = match start_when_shell_ready(request_id, pane, params, api_tx)? {
+        ResponseResult::AgentStarted { agent, argv } => (agent, argv),
+        _ => return Err(unexpected_response(request_id, "agent.start")),
+    };
+    match team {
+        Some(team) => {
+            match dispatch(
+                request_id,
+                "tag",
+                Method::AgentTag(crate::api::schema::AgentTagParams {
+                    target: agent.name.clone().unwrap_or_else(|| pane.pane_id.clone()),
+                    team: Some(team),
+                }),
+                api_tx,
+            )? {
+                ResponseResult::AgentInfo { agent } => Ok((agent, argv)),
+                _ => Err(unexpected_response(request_id, "agent.tag")),
+            }
+        }
+        None => Ok((agent, argv)),
+    }
 }
 
 /// A brand-new pane's shell may still be exec'ing or sourcing its rc files when the
@@ -245,6 +248,24 @@ pub(super) fn dispatch(
     match serde_json::from_value::<SuccessResponse>(value) {
         Ok(success) => Ok(success.result),
         Err(_) => Err(unexpected_response(request_id, "app")),
+    }
+}
+
+/// Inverse of [`dispatch`] for a response string produced on this layer: an error envelope
+/// becomes `Err` (id untouched), anything else decodes as a success result.
+pub(super) fn decode(response: String) -> Dispatched {
+    let value: serde_json::Value = match serde_json::from_str(&response) {
+        Ok(value) => value,
+        Err(_) => {
+            return Err(unexpected_response("", "app"));
+        }
+    };
+    if value.get("error").is_some() {
+        return Err(response);
+    }
+    match serde_json::from_value::<SuccessResponse>(value) {
+        Ok(success) => Ok(success.result),
+        Err(_) => Err(unexpected_response("", "app")),
     }
 }
 

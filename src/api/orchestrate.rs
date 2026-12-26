@@ -1,0 +1,969 @@
+//! `orchestrate.run` / `orchestrate.status` / `orchestrate.stop`: declarative multi-agent
+//! runs composed on the api connection thread from the primitives a lead would otherwise
+//! type (`agent.spawn`, `agent.send`, `agent.get`, `agent.read`). Runs live in memory only.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::api::agent_spawn::{dispatch, encode_error, encode_success, start_agent_in_pane};
+use crate::api::schema::{
+    AgentDelivery, AgentInboxParams, AgentReadParams, AgentSendParams, AgentSpawnParams,
+    AgentStartParams, AgentStatus, ErrorBody, Method, OrchestrateLayout, OrchestrateReportWorkers,
+    OrchestrateRun, OrchestrateRunParams, OrchestrateStatus, OrchestrateTarget, OrchestrateWorker,
+    OrchestrateWorkerReport, OrchestrateWorkerSpec, OrchestrateWorktree, PaneTarget, ReadFormat,
+    ReadSource, ResponseResult, SplitDirection, WorktreeCreateParams,
+};
+use crate::api::ApiRequestSender;
+use crate::app::agents::valid_agent_team;
+
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// A worker that shows no turn within this window after injection counts as settled.
+const ACTIVITY_WINDOW: Duration = Duration::from_secs(5);
+const DEFAULT_STARTUP_TIMEOUT_MS: u64 = 30_000;
+const READ_TAIL_LINES: u32 = 40;
+
+static RUNS: Mutex<BTreeMap<String, OrchestrateRun>> = Mutex::new(BTreeMap::new());
+static NEXT_RUN_ID: AtomicU64 = AtomicU64::new(1);
+
+fn with_run<T>(run_id: &str, update: impl FnOnce(&mut OrchestrateRun) -> T) -> Option<T> {
+    let mut runs = RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    runs.get_mut(run_id).map(update)
+}
+
+fn run_status(run_id: &str) -> Option<OrchestrateStatus> {
+    with_run(run_id, |run| run.status)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn invalid_plan(message: impl Into<String>) -> ErrorBody {
+    ErrorBody {
+        code: "orchestrate_invalid_plan".into(),
+        message: message.into(),
+    }
+}
+
+fn error_body(code: &str, message: impl Into<String>) -> ErrorBody {
+    ErrorBody {
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+/// Decodes an encoded error response produced by [`dispatch`].
+fn decode_error(response: String) -> ErrorBody {
+    serde_json::from_str::<crate::api::schema::ErrorResponse>(&response)
+        .map(|error| error.error)
+        .unwrap_or_else(|_| error_body("internal_error", response))
+}
+
+fn settled(status: AgentStatus) -> bool {
+    matches!(
+        status,
+        AgentStatus::Idle | AgentStatus::Done | AgentStatus::Blocked
+    )
+}
+
+fn validate_plan(params: &OrchestrateRunParams) -> Result<(), ErrorBody> {
+    if params.workers.is_empty() {
+        return Err(invalid_plan("plan needs at least one worker"));
+    }
+    let mut names = BTreeSet::new();
+    for worker in &params.workers {
+        if !valid_agent_team(&worker.name) {
+            return Err(error_body(
+                "invalid_agent_name",
+                format!(
+                    "worker name {} must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)",
+                    worker.name
+                ),
+            ));
+        }
+        if !names.insert(worker.name.as_str()) {
+            return Err(invalid_plan(format!(
+                "duplicate worker name {}",
+                worker.name
+            )));
+        }
+        let Some(kind) = crate::detect::parse_agent_label(&worker.kind) else {
+            return Err(error_body(
+                "unsupported_agent_kind",
+                format!("unsupported interactive agent kind {}", worker.kind),
+            ));
+        };
+        match worker.model.as_deref() {
+            Some("") => {
+                return Err(error_body(
+                    "invalid_agent_model",
+                    "agent model must not be empty",
+                ))
+            }
+            Some(_) if crate::detect::interactive_agent_model_flag(kind).is_none() => {
+                return Err(error_body(
+                    "agent_model_unsupported",
+                    format!("agent kind {} does not support a model flag", worker.kind),
+                ))
+            }
+            _ => {}
+        }
+        if worker.task.trim().is_empty() {
+            return Err(invalid_plan(format!(
+                "worker {} needs a non-empty task",
+                worker.name
+            )));
+        }
+        if worker
+            .args
+            .iter()
+            .any(|arg| arg.chars().any(char::is_control))
+        {
+            return Err(error_body(
+                "invalid_agent_argument",
+                "agent arguments cannot be encoded safely for the target shell",
+            ));
+        }
+    }
+    if params
+        .team
+        .as_deref()
+        .is_some_and(|team| !valid_agent_team(team))
+    {
+        return Err(error_body(
+            "invalid_agent_team",
+            crate::app::agents::INVALID_AGENT_TEAM_MESSAGE,
+        ));
+    }
+    Ok(())
+}
+
+fn register(params: &OrchestrateRunParams) -> String {
+    let run_id = format!("r{}", NEXT_RUN_ID.fetch_add(1, Ordering::Relaxed));
+    let run = OrchestrateRun {
+        run_id: run_id.clone(),
+        team: params.team.clone(),
+        layout: params.layout,
+        status: OrchestrateStatus::Running,
+        created_at: now_ms(),
+        workers: params
+            .workers
+            .iter()
+            .map(|worker| OrchestrateWorker {
+                name: worker.name.clone(),
+                kind: worker.kind.clone(),
+                model: worker.model.clone(),
+                pane_id: String::new(),
+                terminal_id: String::new(),
+                workspace_id: None,
+                cwd: worker.cwd.clone(),
+                worktree_path: None,
+                task: worker.task.clone(),
+                agent_status: None,
+                task_delivery: None,
+                reply: None,
+                reply_source: None,
+                error: None,
+            })
+            .collect(),
+        report: None,
+    };
+    RUNS.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(run_id.clone(), run);
+    run_id
+}
+
+pub(crate) fn run_orchestration(
+    request_id: String,
+    params: OrchestrateRunParams,
+    api_tx: &ApiRequestSender,
+) -> String {
+    if let Err(error) = validate_plan(&params) {
+        return encode_error_body(&request_id, error);
+    }
+    let run_id = register(&params);
+    if params.wait {
+        return execute(&request_id, &run_id, &params, api_tx);
+    }
+    // The run continues on its own thread; the caller gets the live record right away.
+    let thread = (
+        request_id.clone(),
+        run_id.clone(),
+        params.clone(),
+        api_tx.clone(),
+    );
+    if let Err(err) = crate::thread_spawn::spawn_named("orbix-orchestrate", move || {
+        let (request_id, run_id, params, api_tx) = thread;
+        let _ = execute(&request_id, &run_id, &params, &api_tx);
+    }) {
+        with_run(&run_id, |run| run.status = OrchestrateStatus::Failed);
+        return encode_error(
+            &request_id,
+            "orchestrate_spawn_failed",
+            format!("could not start the run thread: {err}"),
+        );
+    }
+    match snapshot(&run_id, api_tx) {
+        Some(run) => encode_success(request_id, ResponseResult::OrchestrateRun { run }),
+        None => run_not_found(&request_id, &run_id),
+    }
+}
+
+fn run_not_found(request_id: &str, run_id: &str) -> String {
+    encode_error(
+        request_id,
+        "orchestrate_run_not_found",
+        format!("no orchestrate run {run_id}"),
+    )
+}
+
+fn encode_error_body(request_id: &str, error: ErrorBody) -> String {
+    encode_error(request_id, &error.code, error.message)
+}
+
+/// Drives one run to completion and returns the report response.
+fn execute(
+    request_id: &str,
+    run_id: &str,
+    params: &OrchestrateRunParams,
+    api_tx: &ApiRequestSender,
+) -> String {
+    let started = Instant::now();
+    let deadline = params.timeout.map(|ms| started + Duration::from_millis(ms));
+    let startup_timeout_ms = deadline
+        .map(|deadline| {
+            deadline
+                .saturating_duration_since(started)
+                .as_millis()
+                .min(u128::from(DEFAULT_STARTUP_TIMEOUT_MS)) as u64
+        })
+        .unwrap_or(DEFAULT_STARTUP_TIMEOUT_MS)
+        .clamp(3_001, DEFAULT_STARTUP_TIMEOUT_MS);
+
+    // 1. Create every worker pane up front so the agents start in parallel.
+    let mut previous_pane: Option<String> = None;
+    for (index, worker) in params.workers.iter().enumerate() {
+        match spawn_worker(
+            request_id,
+            run_id,
+            worker,
+            index,
+            previous_pane.as_deref(),
+            params,
+            startup_timeout_ms,
+            api_tx,
+        ) {
+            Ok(pane_id) => previous_pane = Some(pane_id),
+            Err(error) => {
+                abort(run_id, request_id, api_tx);
+                return encode_error(
+                    request_id,
+                    "orchestrate_spawn_failed",
+                    format!(
+                        "worker {} could not be spawned: {}",
+                        worker.name, error.message
+                    ),
+                );
+            }
+        }
+    }
+
+    // 2. As each worker becomes ready, deliver its task as a message from the caller.
+    let mut task_ts: BTreeMap<String, u64> = BTreeMap::new();
+    let mut task_ids: BTreeMap<String, String> = BTreeMap::new();
+    for (index, worker) in params.workers.iter().enumerate() {
+        if run_status(run_id) != Some(OrchestrateStatus::Running) {
+            break;
+        }
+        match wait_ready(request_id, &worker.name, deadline, api_tx) {
+            Ok(()) => {
+                let sent = dispatch(
+                    request_id,
+                    "task",
+                    Method::AgentSend(AgentSendParams {
+                        to: worker.name.clone(),
+                        text: worker.task.clone(),
+                        from_pane_id: params.caller_pane_id.clone(),
+                        team: false,
+                        inject: true,
+                        interrupt: false,
+                        wait: false,
+                        timeout_ms: None,
+                    }),
+                    api_tx,
+                );
+                match sent {
+                    Ok(ResponseResult::AgentMessageSent {
+                        message, delivery, ..
+                    }) => {
+                        task_ts.insert(worker.name.clone(), message.ts);
+                        task_ids.insert(worker.name.clone(), message.id);
+                        with_run(run_id, |run| {
+                            if let Some(record) = run.workers.get_mut(index) {
+                                record.task_delivery = Some(delivery);
+                            }
+                        });
+                    }
+                    Ok(_) => {
+                        record_error(
+                            run_id,
+                            index,
+                            error_body(
+                                "internal_error",
+                                "agent.send returned an unexpected result",
+                            ),
+                        );
+                    }
+                    Err(response) => record_error(run_id, index, decode_error(response)),
+                }
+            }
+            Err(error) => record_error(run_id, index, error),
+        }
+    }
+
+    // 3. Wait for every tasked worker to settle.
+    for (index, worker) in params.workers.iter().enumerate() {
+        if run_status(run_id) != Some(OrchestrateStatus::Running) {
+            break;
+        }
+        let Some(task_id) = task_ids.get(&worker.name) else {
+            continue;
+        };
+        let delivery = with_run(run_id, |run| {
+            run.workers
+                .get(index)
+                .and_then(|record| record.task_delivery)
+        })
+        .flatten()
+        .unwrap_or(AgentDelivery::Queued);
+        match wait_turn(
+            request_id, run_id, index, worker, task_id, delivery, deadline, api_tx,
+        ) {
+            Ok(status) => {
+                with_run(run_id, |run| {
+                    if let Some(record) = run.workers.get_mut(index) {
+                        record.agent_status = Some(status);
+                    }
+                });
+            }
+            Err(error) => record_error(run_id, index, error),
+        }
+    }
+
+    // 4. Collect replies: a message back to the caller wins, else the pane tail.
+    let stopped = run_status(run_id) != Some(OrchestrateStatus::Running);
+    for (index, worker) in params.workers.iter().enumerate() {
+        if stopped || !task_ids.contains_key(&worker.name) {
+            break;
+        }
+        let (reply, source) = collect_reply(
+            request_id,
+            &worker.name,
+            task_ts.get(&worker.name).copied().unwrap_or(0),
+            params.caller_pane_id.as_deref(),
+            api_tx,
+        );
+        with_run(run_id, |run| {
+            if let Some(record) = run.workers.get_mut(index) {
+                record.reply = reply;
+                record.reply_source = source;
+            }
+        });
+    }
+
+    // 5. Finalize.
+    let report = with_run(run_id, |run| {
+        if run.status == OrchestrateStatus::Running {
+            run.status = if run
+                .workers
+                .iter()
+                .any(|worker| worker.error.as_ref().is_some_and(|e| e.code == "timeout"))
+            {
+                OrchestrateStatus::TimedOut
+            } else {
+                OrchestrateStatus::Done
+            };
+        }
+        let workers: OrchestrateReportWorkers = run
+            .workers
+            .iter()
+            .map(|worker| {
+                (
+                    worker.name.clone(),
+                    OrchestrateWorkerReport {
+                        name: worker.name.clone(),
+                        pane_id: worker.pane_id.clone(),
+                        state: worker.agent_status,
+                        reply: worker.reply.clone(),
+                        reply_source: worker.reply_source.clone(),
+                        error: worker.error.clone(),
+                    },
+                )
+            })
+            .collect();
+        run.report = serde_json::to_value(&workers).ok();
+        (run.status, workers)
+    });
+    let Some((status, workers)) = report else {
+        return run_not_found(request_id, run_id);
+    };
+    encode_success(
+        request_id.to_owned(),
+        ResponseResult::OrchestrateReport {
+            run_id: run_id.to_owned(),
+            status,
+            workers,
+        },
+    )
+}
+
+fn record_error(run_id: &str, index: usize, error: ErrorBody) {
+    with_run(run_id, |run| {
+        if let Some(record) = run.workers.get_mut(index) {
+            record.error = Some(error);
+        }
+    });
+}
+
+/// Closes the panes a failed spawn left behind and marks the run failed.
+fn abort(run_id: &str, request_id: &str, api_tx: &ApiRequestSender) {
+    let panes: Vec<String> = with_run(run_id, |run| {
+        run.status = OrchestrateStatus::Failed;
+        run.workers
+            .iter()
+            .filter(|worker| !worker.pane_id.is_empty())
+            .map(|worker| worker.pane_id.clone())
+            .collect()
+    })
+    .unwrap_or_default();
+    for pane_id in panes {
+        let _ = dispatch(
+            request_id,
+            "abort",
+            Method::PaneClose(PaneTarget { pane_id }),
+            api_tx,
+        );
+    }
+}
+
+fn spawn_worker(
+    request_id: &str,
+    run_id: &str,
+    worker: &OrchestrateWorkerSpec,
+    index: usize,
+    previous_pane: Option<&str>,
+    params: &OrchestrateRunParams,
+    startup_timeout_ms: u64,
+    api_tx: &ApiRequestSender,
+) -> Result<String, ErrorBody> {
+    let team = params.team.clone();
+    let start = AgentStartParams {
+        name: worker.name.clone(),
+        kind: worker.kind.clone(),
+        model: worker.model.clone(),
+        pane_id: String::new(),
+        args: worker.args.clone(),
+        timeout_ms: Some(startup_timeout_ms),
+    };
+    let (pane, workspace_id, worktree_path) = match &worker.worktree {
+        Some(worktree) => {
+            let (branch, path, base, label) = match worktree {
+                OrchestrateWorktree::Branch(branch) => (Some(branch.clone()), None, None, None),
+                OrchestrateWorktree::Spec {
+                    branch,
+                    path,
+                    base,
+                    label,
+                } => (branch.clone(), path.clone(), base.clone(), label.clone()),
+            };
+            let created = dispatch(
+                request_id,
+                "worktree",
+                Method::WorktreeCreate(WorktreeCreateParams {
+                    workspace_id: None,
+                    cwd: worker.cwd.clone(),
+                    branch,
+                    path,
+                    base,
+                    label,
+                    focus: false,
+                    trust_repository: false,
+                }),
+                api_tx,
+            )
+            .map_err(decode_error)?;
+            let ResponseResult::WorktreeCreated {
+                root_pane,
+                workspace,
+                worktree,
+                ..
+            } = created
+            else {
+                return Err(error_body(
+                    "internal_error",
+                    "worktree.create returned an unexpected result",
+                ));
+            };
+            (root_pane, Some(workspace.workspace_id), Some(worktree.path))
+        }
+        None => {
+            // `auto`: the first worker splits beside the caller, each next one below its
+            // predecessor. `right`/`down`: every worker splits off the caller pane.
+            let (target_pane_id, caller_pane_id, direction) = match (params.layout, previous_pane) {
+                (OrchestrateLayout::Auto, Some(previous)) => {
+                    (Some(previous.to_owned()), None, SplitDirection::Down)
+                }
+                (OrchestrateLayout::Down, _) => {
+                    (None, params.caller_pane_id.clone(), SplitDirection::Down)
+                }
+                _ => (None, params.caller_pane_id.clone(), SplitDirection::Right),
+            };
+            // `agent.spawn` is composed on this layer, so call the composer directly.
+            let spawned = crate::api::agent_spawn::spawn_agent(
+                format!("{request_id}:spawn"),
+                AgentSpawnParams {
+                    name: worker.name.clone(),
+                    kind: worker.kind.clone(),
+                    model: worker.model.clone(),
+                    pane_id: target_pane_id,
+                    tab_id: None,
+                    cwd: worker.cwd.clone(),
+                    direction: Some(direction),
+                    focus: false,
+                    timeout_ms: Some(startup_timeout_ms),
+                    args: worker.args.clone(),
+                    caller_pane_id,
+                    team: team.clone(),
+                    prompt: None,
+                    wait: false,
+                },
+                api_tx,
+            );
+            let spawned = crate::api::agent_spawn::decode(spawned).map_err(decode_error)?;
+            let ResponseResult::AgentSpawned { pane, agent, .. } = spawned else {
+                return Err(error_body(
+                    "internal_error",
+                    "agent.spawn returned an unexpected result",
+                ));
+            };
+            (pane, Some(agent.workspace_id), None)
+        }
+    };
+    let pane_id = pane.pane_id.clone();
+    with_run(run_id, |run| {
+        if let Some(record) = run.workers.get_mut(index) {
+            record.pane_id = pane.pane_id.clone();
+            record.terminal_id = pane.terminal_id.clone();
+            record.workspace_id = workspace_id;
+            record.worktree_path = worktree_path;
+        }
+    });
+    // A worktree worker starts in its new workspace's root pane instead of a split.
+    if worker.worktree.is_some() {
+        if let Err(response) = start_agent_in_pane(request_id, &pane, start, team, api_tx) {
+            return Err(decode_error(response));
+        }
+    }
+    Ok(pane_id)
+}
+
+fn agent_get(
+    request_id: &str,
+    name: &str,
+    api_tx: &ApiRequestSender,
+) -> Result<crate::api::schema::AgentInfo, ErrorBody> {
+    match dispatch(
+        request_id,
+        "agent",
+        Method::AgentGet(crate::api::schema::AgentTarget {
+            target: name.to_owned(),
+        }),
+        api_tx,
+    ) {
+        Ok(ResponseResult::AgentInfo { agent }) => Ok(agent),
+        Ok(_) => Err(error_body(
+            "internal_error",
+            "agent.get returned an unexpected result",
+        )),
+        Err(response) => Err(decode_error(response)),
+    }
+}
+
+/// Blocks until the worker accepts input (interactive-ready) or the nearest deadline.
+fn wait_ready(
+    request_id: &str,
+    name: &str,
+    deadline: Option<Instant>,
+    api_tx: &ApiRequestSender,
+) -> Result<(), ErrorBody> {
+    let startup_deadline = Instant::now() + Duration::from_millis(DEFAULT_STARTUP_TIMEOUT_MS);
+    let deadline = match deadline {
+        Some(deadline) => deadline.min(startup_deadline),
+        None => startup_deadline,
+    };
+    loop {
+        match agent_get(request_id, name, api_tx) {
+            Ok(agent) => {
+                if agent.interactive_ready || !agent.launch_pending {
+                    return Ok(());
+                }
+            }
+            Err(error) if error.code == "agent_not_found" || error.code == "agent_not_running" => {
+                return Err(error_body(
+                    "agent_not_found",
+                    format!("worker {name} disappeared before it was ready"),
+                ))
+            }
+            Err(error) => return Err(error),
+        }
+        if Instant::now() >= deadline {
+            return Err(error_body(
+                "timeout",
+                format!("timed out waiting for worker {name} to become ready"),
+            ));
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// Tracks one worker from task injection to its next settled state.
+fn wait_turn(
+    request_id: &str,
+    run_id: &str,
+    index: usize,
+    worker: &OrchestrateWorkerSpec,
+    task_id: &str,
+    delivery: AgentDelivery,
+    deadline: Option<Instant>,
+    api_tx: &ApiRequestSender,
+) -> Result<AgentStatus, ErrorBody> {
+    let pane_id = with_run(run_id, |run| {
+        run.workers.get(index).map(|record| record.pane_id.clone())
+    })
+    .flatten()
+    .unwrap_or_default();
+    let mut injected_at: Option<(Instant, u64)> = None;
+    let mut activity_seen = false;
+    loop {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(error_body(
+                "timeout",
+                format!("timed out waiting for worker {} to settle", worker.name),
+            ));
+        }
+        let agent = agent_get(request_id, &worker.name, api_tx)?;
+        let Some((injected_time, injection_seq)) = injected_at else {
+            if agent.agent_status == AgentStatus::Blocked {
+                // Blocked agents never accept queued input; the task stays in the inbox.
+                return Ok(AgentStatus::Blocked);
+            }
+            if delivery == AgentDelivery::Injected
+                || task_injected(request_id, &pane_id, task_id, api_tx)
+            {
+                injected_at = Some((Instant::now(), agent.state_change_seq));
+            }
+            std::thread::sleep(POLL_INTERVAL);
+            continue;
+        };
+        if agent.state_change_seq > injection_seq {
+            if settled(agent.agent_status) {
+                return Ok(agent.agent_status);
+            }
+            if agent.agent_status == AgentStatus::Working {
+                activity_seen = true;
+            }
+        } else if !activity_seen && injected_time.elapsed() > ACTIVITY_WINDOW {
+            // No observed turn after injection; treat the worker as settled as-is.
+            return Ok(agent.agent_status);
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+fn task_injected(
+    request_id: &str,
+    pane_id: &str,
+    task_id: &str,
+    api_tx: &ApiRequestSender,
+) -> bool {
+    matches!(
+        dispatch(
+            request_id,
+            "inbox",
+            Method::AgentInbox(AgentInboxParams {
+                caller_pane_id: Some(pane_id.to_owned()),
+                all: true,
+                wait: false,
+                timeout_ms: None,
+                json: false,
+            }),
+            api_tx,
+        ),
+        Ok(ResponseResult::AgentInbox { messages, .. }) if messages.iter().any(|message| message.id == task_id && message.injected)
+    )
+}
+
+fn collect_reply(
+    request_id: &str,
+    worker_name: &str,
+    task_ts: u64,
+    caller_pane_id: Option<&str>,
+    api_tx: &ApiRequestSender,
+) -> (Option<String>, Option<String>) {
+    if let Ok(ResponseResult::AgentInbox { messages, .. }) = dispatch(
+        request_id,
+        "replies",
+        Method::AgentInbox(AgentInboxParams {
+            caller_pane_id: caller_pane_id.map(str::to_owned),
+            all: true,
+            wait: false,
+            timeout_ms: None,
+            json: false,
+        }),
+        api_tx,
+    ) {
+        if let Some(reply) = messages
+            .iter()
+            .filter(|message| message.from == worker_name && message.ts >= task_ts)
+            .last()
+        {
+            return (Some(reply.body.clone()), Some("inbox".into()));
+        }
+    }
+    if let Ok(ResponseResult::PaneRead { read }) = dispatch(
+        request_id,
+        "read",
+        Method::AgentRead(AgentReadParams {
+            target: worker_name.to_owned(),
+            source: ReadSource::RecentUnwrapped,
+            lines: Some(READ_TAIL_LINES),
+            format: ReadFormat::Text,
+            strip_ansi: true,
+        }),
+        api_tx,
+    ) {
+        let tail = read.text.trim();
+        if !tail.is_empty() {
+            return (Some(tail.to_owned()), Some("read".into()));
+        }
+    }
+    (None, None)
+}
+
+fn snapshot(run_id: &str, api_tx: &ApiRequestSender) -> Option<OrchestrateRun> {
+    let mut run = with_run(run_id, |run| run.clone())?;
+    let statuses: Vec<Option<AgentStatus>> = run
+        .workers
+        .iter()
+        .map(|worker| {
+            agent_get("orchestrate:status", &worker.name, api_tx)
+                .ok()
+                .map(|agent| agent.agent_status)
+        })
+        .collect();
+    for (worker, status) in run.workers.iter_mut().zip(statuses) {
+        if status.is_some() {
+            worker.agent_status = status;
+        }
+    }
+    Some(run)
+}
+
+pub(crate) fn status(
+    request_id: String,
+    target: OrchestrateTarget,
+    api_tx: &ApiRequestSender,
+) -> String {
+    match snapshot(&target.run_id, api_tx) {
+        Some(run) => encode_success(request_id, ResponseResult::OrchestrateRun { run }),
+        None => run_not_found(&request_id, &target.run_id),
+    }
+}
+
+/// Closes only the panes the run created and that still show the run's terminal.
+pub(crate) fn stop(
+    request_id: String,
+    target: OrchestrateTarget,
+    api_tx: &ApiRequestSender,
+) -> String {
+    let Some(run) = with_run(&target.run_id, |run| run.clone()) else {
+        return run_not_found(&request_id, &target.run_id);
+    };
+    let mut closed = Vec::new();
+    let mut errors: BTreeMap<String, String> = BTreeMap::new();
+    if run.status.is_terminal() {
+        // Finished runs close nothing; their panes are the user's now.
+        return encode_success(
+            request_id,
+            ResponseResult::OrchestrateStopped {
+                run_id: target.run_id,
+                status: run.status,
+                closed,
+                errors,
+            },
+        );
+    }
+    for worker in run
+        .workers
+        .iter()
+        .filter(|worker| !worker.pane_id.is_empty())
+    {
+        let pane_id = worker.pane_id.clone();
+        match dispatch(
+            &request_id,
+            "pane",
+            Method::PaneGet(PaneTarget {
+                pane_id: pane_id.clone(),
+            }),
+            api_tx,
+        ) {
+            Ok(ResponseResult::PaneInfo { pane }) if pane.terminal_id == worker.terminal_id => {
+                match dispatch(
+                    &request_id,
+                    "close",
+                    Method::PaneClose(PaneTarget {
+                        pane_id: pane_id.clone(),
+                    }),
+                    api_tx,
+                ) {
+                    Ok(_) => closed.push(pane_id),
+                    Err(response) => {
+                        let error = decode_error(response);
+                        errors.insert(pane_id, error.code);
+                    }
+                }
+            }
+            // Missing or reused panes are not ours anymore.
+            Ok(_) => {}
+            Err(response) => {
+                let error = decode_error(response);
+                if error.code != "pane_not_found" {
+                    errors.insert(pane_id, error.code);
+                }
+            }
+        }
+    }
+    let status = with_run(&target.run_id, |run| {
+        if run.status == OrchestrateStatus::Running {
+            run.status = OrchestrateStatus::Stopped;
+        }
+        run.status
+    })
+    .unwrap_or(run.status);
+    encode_success(
+        request_id,
+        ResponseResult::OrchestrateStopped {
+            run_id: target.run_id,
+            status,
+            closed,
+            errors,
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn worker(name: &str, task: &str) -> OrchestrateWorkerSpec {
+        OrchestrateWorkerSpec {
+            name: name.into(),
+            kind: "pi".into(),
+            model: None,
+            cwd: None,
+            args: Vec::new(),
+            worktree: None,
+            task: task.into(),
+        }
+    }
+
+    fn plan(workers: Vec<OrchestrateWorkerSpec>) -> OrchestrateRunParams {
+        OrchestrateRunParams {
+            plan_path: String::new(),
+            no_wait: false,
+            timeout_override_ms: None,
+            team: None,
+            layout: OrchestrateLayout::Auto,
+            wait: true,
+            timeout: None,
+            workers,
+            caller_pane_id: None,
+        }
+    }
+
+    #[test]
+    fn plan_validation_reports_the_matching_agent_error_codes() {
+        assert_eq!(
+            validate_plan(&plan(vec![])).unwrap_err().code,
+            "orchestrate_invalid_plan"
+        );
+        let duplicate = plan(vec![worker("a", "t"), worker("a", "t")]);
+        assert_eq!(
+            validate_plan(&duplicate).unwrap_err().code,
+            "orchestrate_invalid_plan"
+        );
+        let bad_name = plan(vec![worker("Bad", "t")]);
+        assert_eq!(
+            validate_plan(&bad_name).unwrap_err().code,
+            "invalid_agent_name"
+        );
+        let bad_kind = plan(vec![OrchestrateWorkerSpec {
+            kind: "nope".into(),
+            ..worker("a", "t")
+        }]);
+        assert_eq!(
+            validate_plan(&bad_kind).unwrap_err().code,
+            "unsupported_agent_kind"
+        );
+        let no_task = plan(vec![worker("a", "  ")]);
+        assert_eq!(
+            validate_plan(&no_task).unwrap_err().code,
+            "orchestrate_invalid_plan"
+        );
+        let mut model = worker("a", "t");
+        model.kind = "mastracode".into();
+        model.model = Some("x".into());
+        assert_eq!(
+            validate_plan(&plan(vec![model])).unwrap_err().code,
+            "agent_model_unsupported"
+        );
+        let mut team = plan(vec![worker("a", "t")]);
+        team.team = Some("Bad Team".into());
+        assert_eq!(validate_plan(&team).unwrap_err().code, "invalid_agent_team");
+        assert!(validate_plan(&plan(vec![worker("a", "t")])).is_ok());
+    }
+
+    #[test]
+    fn plan_json_deserializes_into_the_run_params() {
+        let parsed: OrchestrateRunParams = serde_json::from_str(
+            r#"{"team":"backend","layout":"down","wait":false,"timeout":5000,
+                "workers":[{"name":"worker-a","kind":"codex","model":"gpt-5.1","task":"go"},
+                            {"name":"worker-b","kind":"claude","worktree":"orch/b","task":"check","args":["--x"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.team.as_deref(), Some("backend"));
+        assert_eq!(parsed.layout, OrchestrateLayout::Down);
+        assert!(!parsed.wait);
+        assert_eq!(
+            parsed.workers[1].worktree,
+            Some(OrchestrateWorktree::Branch("orch/b".into()))
+        );
+        assert_eq!(parsed.workers[1].args, ["--x"]);
+        assert_eq!((parsed.plan_path, parsed.no_wait), (String::new(), false));
+    }
+
+    #[test]
+    fn settled_statuses_are_idle_done_and_blocked() {
+        assert!(settled(AgentStatus::Idle));
+        assert!(settled(AgentStatus::Done));
+        assert!(settled(AgentStatus::Blocked));
+        assert!(!settled(AgentStatus::Working));
+        assert!(!settled(AgentStatus::Unknown));
+    }
+}

@@ -70,22 +70,25 @@ cli_params! {
         /// CLI-only: plan path, or `-` for stdin.
         #[serde(skip)]
         #[schemars(skip)]
-        pub plan_path: String => Input::positional("plan", 0, |slot, value| {
+        pub plan_path: String => Field::new(String::new()).input(Input::positional("plan", 0, |slot, value| {
             *slot = value.to_owned();
             Ok(())
-        }).value_name("PLAN"),
+        }).value_name("PLAN")),
         /// CLI-only: answer with the run record immediately (plan `wait: false`).
         #[serde(skip)]
         #[schemars(skip)]
-        pub no_wait: bool => boolean("no-wait", true),
+        pub no_wait: bool => Field::new(false).input(boolean("no-wait", true)),
         /// CLI-only: overrides the plan's `timeout`.
         #[serde(skip)]
         #[schemars(skip)]
-        pub timeout_override_ms: Option<u64> => crate::cli::agent::bindings::timeout()
-            .configure(|arg| arg.help("Bound readiness and settling (overrides the plan's timeout)")),
+        pub timeout_override_ms: Option<u64> => Field::new(None::<u64>).input(
+            crate::cli::agent::bindings::timeout().configure(|arg| {
+                arg.help("Bound readiness and settling (overrides the plan's timeout)")
+            }),
+        ),
         /// Tagged on every worker.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub team: Option<String> => Field::new(None),
+        pub team: Option<String> => Field::new(None::<String>),
         #[serde(default)]
         pub layout: OrchestrateLayout => Field::new(OrchestrateLayout::Auto),
         /// Wait for every worker to settle and answer with the report.
@@ -93,9 +96,9 @@ cli_params! {
         pub wait: bool => Field::new(true),
         /// Milliseconds allowed for readiness plus settling.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub timeout: Option<u64> => Field::new(None),
+        pub timeout: Option<u64> => Field::new(None::<u64>),
         #[serde(default)]
-        pub workers: Vec<OrchestrateWorkerSpec> => Field::new(Vec::new()),
+        pub workers: Vec<OrchestrateWorkerSpec> => Field::new(Vec::<OrchestrateWorkerSpec>::new()),
         /// The pane the caller runs in; workers spawn beside it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pane_id: Option<String> => Field::new(None::<String>),

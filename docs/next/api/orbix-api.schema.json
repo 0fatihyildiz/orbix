@@ -2602,6 +2602,171 @@
           ],
           "type": "string"
         },
+        "OrchestrateLayout": {
+          "description": "How worker panes are arranged around the caller pane.",
+          "oneOf": [
+            {
+              "const": "auto",
+              "description": "First worker splits right from the caller; each next worker splits down from its\npredecessor (lead on the left, workers stacked on the right).",
+              "type": "string"
+            },
+            {
+              "const": "right",
+              "description": "Every worker splits right from the caller pane.",
+              "type": "string"
+            },
+            {
+              "const": "down",
+              "description": "Every worker splits down from the caller pane.",
+              "type": "string"
+            }
+          ]
+        },
+        "OrchestrateRunParams": {
+          "description": "The plan itself: `orchestrate.run` takes it verbatim. The CLI-only fields are not\npart of the wire shape.",
+          "properties": {
+            "caller_pane_id": {
+              "description": "The pane the caller runs in; workers spawn beside it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layout": {
+              "$ref": "#/schemas/request/$defs/OrchestrateLayout",
+              "default": "auto"
+            },
+            "team": {
+              "description": "Tagged on every worker.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeout": {
+              "description": "Milliseconds allowed for readiness plus settling.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wait": {
+              "default": true,
+              "description": "Wait for every worker to settle and answer with the report.",
+              "type": "boolean"
+            },
+            "workers": {
+              "default": [],
+              "items": {
+                "$ref": "#/schemas/request/$defs/OrchestrateWorkerSpec"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "OrchestrateTarget": {
+          "properties": {
+            "run_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "OrchestrateWorkerSpec": {
+          "properties": {
+            "args": {
+              "description": "Native agent arguments, placed after `--` for the agent executable.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Agent name; unique within the plan and among live agents.",
+              "type": "string"
+            },
+            "task": {
+              "description": "The message sent to the worker once it is ready.",
+              "type": "string"
+            },
+            "worktree": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/OrchestrateWorktree"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "task"
+          ],
+          "type": "object"
+        },
+        "OrchestrateWorktree": {
+          "anyOf": [
+            {
+              "description": "Branch name; the path follows `worktree.create` defaults.",
+              "type": "string"
+            },
+            {
+              "description": "Explicit `worktree.create` fields.",
+              "properties": {
+                "base": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "branch": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          ],
+          "description": "A worker's isolated checkout, created with `worktree.create` before the agent starts."
+        },
         "OutputMatch": {
           "oneOf": [
             {
@@ -6334,6 +6499,54 @@
         {
           "properties": {
             "method": {
+              "const": "orchestrate.run",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/OrchestrateRunParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "orchestrate.status",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/OrchestrateTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "orchestrate.stop",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/OrchestrateTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "popup.close",
               "type": "string"
             },
@@ -8269,6 +8482,222 @@
           ],
           "type": "string"
         },
+        "OrchestrateLayout": {
+          "description": "How worker panes are arranged around the caller pane.",
+          "oneOf": [
+            {
+              "const": "auto",
+              "description": "First worker splits right from the caller; each next worker splits down from its\npredecessor (lead on the left, workers stacked on the right).",
+              "type": "string"
+            },
+            {
+              "const": "right",
+              "description": "Every worker splits right from the caller pane.",
+              "type": "string"
+            },
+            {
+              "const": "down",
+              "description": "Every worker splits down from the caller pane.",
+              "type": "string"
+            }
+          ]
+        },
+        "OrchestrateRun": {
+          "properties": {
+            "created_at": {
+              "description": "Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "layout": {
+              "$ref": "#/schemas/success_response/$defs/OrchestrateLayout"
+            },
+            "report": {
+              "description": "The report's `workers` object once the run finished."
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/schemas/success_response/$defs/OrchestrateStatus"
+            },
+            "team": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "workers": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/OrchestrateWorker"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "run_id",
+            "layout",
+            "status",
+            "created_at",
+            "workers"
+          ],
+          "type": "object"
+        },
+        "OrchestrateStatus": {
+          "enum": [
+            "running",
+            "done",
+            "timed_out",
+            "stopped",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "OrchestrateWorker": {
+          "description": "One worker as the live run record sees it.",
+          "properties": {
+            "agent_status": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/ErrorBody"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "pane_id": {
+              "description": "Empty until the pane exists.",
+              "type": "string"
+            },
+            "reply": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reply_source": {
+              "description": "`inbox` when the worker messaged the caller back, `read` for the pane tail.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "task": {
+              "type": "string"
+            },
+            "task_delivery": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentDelivery"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "terminal_id": {
+              "description": "Terminal the run created; `stop` only closes panes still showing it.",
+              "type": "string"
+            },
+            "workspace_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "worktree_path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "pane_id",
+            "terminal_id",
+            "task"
+          ],
+          "type": "object"
+        },
+        "OrchestrateWorkerReport": {
+          "properties": {
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/ErrorBody"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "reply": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reply_source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "pane_id"
+          ],
+          "type": "object"
+        },
         "PaneDirection": {
           "enum": [
             "left",
@@ -10112,6 +10541,83 @@
                 "type",
                 "count",
                 "results"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "run": {
+                  "$ref": "#/schemas/success_response/$defs/OrchestrateRun"
+                },
+                "type": {
+                  "const": "orchestrate_run",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "run"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "run_id": {
+                  "type": "string"
+                },
+                "status": {
+                  "$ref": "#/schemas/success_response/$defs/OrchestrateStatus"
+                },
+                "type": {
+                  "const": "orchestrate_report",
+                  "type": "string"
+                },
+                "workers": {
+                  "additionalProperties": {
+                    "$ref": "#/schemas/success_response/$defs/OrchestrateWorkerReport"
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "type",
+                "run_id",
+                "status",
+                "workers"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "closed": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "errors": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "run_id": {
+                  "type": "string"
+                },
+                "status": {
+                  "$ref": "#/schemas/success_response/$defs/OrchestrateStatus"
+                },
+                "type": {
+                  "const": "orchestrate_stopped",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "run_id",
+                "status",
+                "closed",
+                "errors"
               ],
               "type": "object"
             },

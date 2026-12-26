@@ -46,7 +46,8 @@ pub(super) fn command() -> Command {
         .subcommand(terminal_command())
         .subcommand(session_command())
         .subcommand(integration_command())
-        .subcommand(plugin_command());
+        .subcommand(plugin_command())
+        .subcommand(orchestrate_command());
     configure_help(command, 0)
 }
 
@@ -296,6 +297,10 @@ fn integration_command() -> Command {
 
 fn plugin_command() -> Command {
     super::plugin::command()
+}
+
+fn orchestrate_command() -> Command {
+    super::orchestrate::command()
 }
 
 fn integration_target_arg() -> Arg {
@@ -623,9 +628,14 @@ mod tests {
         assert!(agent
             .get_subcommands()
             .any(|subcommand| subcommand.get_name() == "wait"));
-        assert!(agent
-            .get_subcommands()
-            .all(|subcommand| subcommand.get_name() != "send"));
+        // `agent send` is the agent-to-agent messaging command, not the removed raw
+        // text sender: it addresses a recipient and carries a message body.
+        let agent_send = command_path(&agent, &["send"]);
+        let send_positionals: Vec<_> = agent_send.get_positionals().collect();
+        assert_eq!(send_positionals.len(), 2);
+        assert_eq!(send_positionals[0].get_id(), "to");
+        assert_eq!(send_positionals[1].get_id(), "text");
+        assert!(has_option(agent_send, "wait"));
 
         let pane = command_path(&cmd, &["pane"]);
         assert!(pane

@@ -6,6 +6,7 @@ use super::events::EventEnvelope;
 use super::integrations::{
     IntegrationInstallResult, IntegrationTarget, IntegrationUninstallResult,
 };
+use super::orchestrate::{OrchestrateReportWorkers, OrchestrateRun, OrchestrateStatus};
 use super::panes::{
     LayoutDescription, PaneEdgesResult, PaneFocusDirectionResult, PaneInfo, PaneLayoutSnapshot,
     PaneMoveResult, PaneNeighborResult, PaneProcessInfo, PaneReadResult, PaneResizeResult,
@@ -128,6 +129,20 @@ pub enum ResponseResult {
         team: Option<String>,
         count: usize,
         results: Vec<AgentSendResult>,
+    },
+    OrchestrateRun {
+        run: OrchestrateRun,
+    },
+    OrchestrateReport {
+        run_id: String,
+        status: OrchestrateStatus,
+        workers: OrchestrateReportWorkers,
+    },
+    OrchestrateStopped {
+        run_id: String,
+        status: OrchestrateStatus,
+        closed: Vec<String>,
+        errors: std::collections::BTreeMap<String, String>,
     },
     AgentList {
         agents: Vec<AgentInfo>,
