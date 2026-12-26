@@ -1,0 +1,89 @@
+# roadmap
+
+Orbix is young: one stable release, a small contributor base, and a lot of surface still to build. This file says where the project is headed, what already works, and what comes next. It is a direction, not a schedule.
+
+## vision
+
+Orbix is the terminal runtime and orchestrator any coding agent can drive. One Rust binary owns the terminals, knows what each agent in each pane is doing, and exposes all of it through a CLI and a socket API that a human, a script, or another agent can call. It runs on Linux, macOS, and Windows, works over plain SSH, and keeps everything local: no account, no hosted service, no vendor chosen for you. Agents stay the ones you already run; Orbix only owns their terminals and carries their messages.
+
+## shipped (v1.0.0)
+
+- **terminal workspace manager** — workspaces, tabs, and panes in a mouse-first TUI with tmux-style prefix keys: [quick start](docs/next/website/src/content/docs/quick-start.mdx), [concepts](docs/next/website/src/content/docs/concepts.mdx)
+- **headless server and detach** — a background server keeps terminals running when the client or SSH connection drops, restores the saved layout after a restart, and can resume supported agent sessions: [session state](docs/next/website/src/content/docs/session-state.mdx)
+- **agent detection per pane** — every pane is marked `idle`, `working`, or `blocked`, with notifications when an agent finishes or needs you: [agents](docs/next/website/src/content/docs/agents.mdx)
+- **agent integrations** — per-agent integrations that report state and resume commands from the agent itself: [integrations](docs/next/website/src/content/docs/integrations.mdx)
+- **CLI and socket API** — JSON responses for controlling panes, agents, worktrees, and sessions from scripts and agents, with a published schema: [socket API](docs/next/website/src/content/docs/socket-api.mdx), [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx)
+- **built-in skill** — `orbix --skill` prints the release-matched skill that teaches an agent to drive Orbix from inside a pane: [agent skill](docs/next/website/src/content/docs/agent-skill.mdx)
+- **worktrees** — `worktree create|open|remove` turns a Git worktree checkout into a grouped workspace: [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx#worktrees)
+- **ssh machines** — saved remote machines in one window, with a combined agent list and `--machine` on most commands: [connecting machines](docs/next/website/src/content/docs/connecting-machines.mdx)
+- **desktop app** — `orbix-app`, a native desktop client for the same terminals and agents: [`orbix-app/`](orbix-app/README.md)
+- **headless core** — `orbix-core` (`oc`), the runtime without a UI for agents, scripts, and your own apps: [`orbix-core/`](orbix-core/README.md)
+- **plugins** — manifest-declared actions, event hooks, and panes installed from a GitHub repository: [plugins](docs/next/website/src/content/docs/plugins.mdx)
+- **native Windows** — ConPTY-based support, generally available with documented gaps: [Windows support](docs/next/website/src/content/docs/windows-beta.mdx)
+
+## in progress
+
+None of this is released. Names and shapes may change before they ship.
+
+- **agent orchestration** *(in progress)* — `agent kinds` with per-kind model flags and `--model` passthrough
+- **agent orchestration** *(in progress)* — one-step `agent spawn` (split, start, tag, prompt, wait)
+- **agent orchestration** *(in progress)* — `agent send|inbox|broadcast`, an agent-to-agent mailbox that delivers only when the recipient has settled and never auto-injects into a `blocked` agent
+- **agent orchestration** *(in progress)* — teams as routing tags for `send --team` and team broadcasts
+- **agent orchestration** *(in progress)* — `orchestrate run|status|stop` for declarative JSON plans with per-worker worktrees and a collected report
+- **night mode** *(in progress)* — `orbix night status|ideas|run|pin|queue|report|replay|serve|schedule`: quota-aware overnight building that works only from pinned ideas, only on branches, and inside budgets
+- **trust pack** *(in progress)* — `SECURITY.md`, attested and SBOM-carrying releases, and a release-integrity guide
+
+## next (wave 1)
+
+Sizes: **S** small, **M** medium, **L** large. Order is the intended order; items with no dependency on another item can land in parallel.
+
+| item | what it gives you | done when | size |
+| --- | --- | --- | --- |
+| grants, scoped API tokens, injection lock | the socket refuses what the caller is not allowed to do; a spawned worker can never hold more permission than the agent that started it; panes running an agent with permissions skipped refuse typed input unless forced, and the attempt is recorded | every mutating `agent.*` and `pane.*` call is checked against grants, and tokens carry `readonly`, `operate`, or `admin` scope with an expiry | M |
+| append-only journal and `audit verify` | a hash-chained record of every spawn, message, approval, and kill, with secrets masked before they are written | `orbix audit verify` fails after any single-byte edit of the journal, and a seeded API key never appears in it | M |
+| worktree lifecycle | a per-workspace setup script, linked ignored dependencies, a cap on active worktrees, and cleanup of merged or stale checkouts | `worktree gc` removes a merged checkout after confirmation and never deletes an unmerged branch | M |
+| account slots and env allow-list | run panes under named agent accounts without leaking the parent's keys | a key exported in the parent shell is absent from the child pane's environment | M |
+| program resume (OSC 7577) with trust rules | agents resume after a machine reboot, only where you trust the program to | a resume record is replayed only when its program is trusted, and unsafe flags are dropped by default | M |
+| agent-facing contract | unambiguous targets, documented exit codes, and a self-describing API so agents stop guessing | an ambiguous target exits with a distinct code and changes nothing, and `orbix api describe <method>` prints the schema from the binary | M |
+| scrollback by bytes, offset capture, recording | bounded history per pane, `pane read --since <offset>`, and opt-in asciinema recording | reading a pane from an API client needs no attached client and returns a cursor for the next read | M |
+| input and PTY hardening | sane defaults inside tmux or Zellij, no keybinding clashes with agent TUIs, per-pane mouse modes, and clean reset after full-screen apps | a conformance test proves the default keybindings contain no Ctrl-letter, Shift+Enter, or Ctrl+J conflicts | M |
+| published performance numbers | a performance page refreshed each stable release, with the hardware it was measured on | `just bench-publish` writes the page for render scaling, API latency, and idle CPU | S |
+
+Trust pack and night mode are listed under *in progress* and are expected to land alongside this wave.
+
+## later (waves 2–3)
+
+| item | what it gives you | done when | size |
+| --- | --- | --- | --- |
+| durable teams and a tmux shim | teams survive a server restart, and an agent's own teammates appear as native Orbix panes | `send --team` reaches every live member after a restart | M |
+| structured drivers (ACP and native protocols) | structured events, session resume, and programmatic approvals for agents that offer more than a terminal, with PTY as the fallback | a spawn negotiates ACP, then the native protocol, then PTY, and records which tier it got | L |
+| approvals inbox and per-kind policy | one keyboard list of every approval and question across all sessions and machines, answered with one key | the same command class is approved for N agents with one keypress and one ledger line each | L |
+| `orbix mcp` server | any MCP client can orchestrate through tools instead of typing | the MCP inspector and two real clients complete a spawn, send, and wait round trip | M |
+| cost ledger, budgets, back-off, OTel export | cost and tokens per pane, task, and account; a `--max-cost` that stops work; rate-limit parking with an ETA | a budget breach stops the task and is journaled, every time | L |
+| hook-delivered mail with untrusted-content fencing | mail arrives through the recipient's own hooks, marked as untrusted input, with steer-versus-queue choice | a pane cannot send a message that claims to come from a human | M |
+| fan-out, shared task list, file reservations | launch N workers on one prompt as one durable run, with claims and conflict reports instead of clobbered files | `orbix reserve <files>` reports a conflict without blocking | L |
+| isolation profiles and repo trust | spawn carries an explicit isolation level, inherits the agent's own sandbox where it has one, and refuses on a host that cannot provide it | an unsupported profile fails loudly and never silently downgrades | L |
+| pull request flow | `orbix pr` (create, checks, merge), diffs sent to the owning agent, and failed checks routed back to it | a red check is delivered to the agent that owns the branch, as fenced web content | M |
+| web dashboard and mobile approvals | a self-hosted end-to-end encrypted relay for a fleet view and approve/decline from a phone | a phone approves a blocked agent with no agent credentials on the device | L |
+| container and microVM profiles | OS-enforced isolation for untrusted repositories on hosts that support it | discarding a container-isolated task leaves no container behind | L |
+
+## non-goals
+
+- **no sandboxing of agents.** Orbix owns terminals, not processes. A worktree is not a sandbox, and Orbix does not pretend it is. Isolation comes from the agent's own sandbox or from the container profiles above.
+- **no telemetry by default.** A fresh install makes no outbound calls other than checking for updates. Exporting usage data will always be something you turn on.
+- **no hosted service required.** Everything works against a local or SSH-reachable machine. A relay, when it exists, is self-hosted.
+- **no vendor lock-in.** Orbix does not wrap or replace agents, stores nothing in a proprietary format, and and integrates through open protocols rather than a private one.
+- **not a wrapper around someone else's automation.** Night mode builds only from ideas you pinned, and it never commits to your primary checkout.
+- **no dates.** This roadmap has no deadlines on purpose. Items move when they are ready.
+
+## how to influence the roadmap
+
+- Open a [Discussion](https://github.com/anubhavg-icpl/orbix/discussions) for ideas, use cases, and changes of direction. This is where roadmap items start.
+- File an [Issue](https://github.com/anubhavg-icpl/orbix/issues) for reproducible bugs. Bugs skip the queue.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Features need a discussion and maintainer approval first.
+
+A good proposal states the problem and why it matters, names the agents and OSes it affects, says what "working" looks like in one sentence, and notes what it should *not* do. Proposals that fit a non-goal above will be declined politely.
+
+---
+
+this roadmap is a living document, updated with each release.
