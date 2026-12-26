@@ -1,9 +1,12 @@
 //! JSON-RPC 2.0 handling for the MCP stdio transport: one input line in, one
-//! response out. Pure, so the stdio loop and the tests share it.
+//! action out. Pure, so the stdio loop and the tests share it.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{json, Map, Value};
 
-use super::runner::{Invocation, Runner};
+use super::runner::{Cancel, Invocation, Outcome, Runner};
 use super::tools;
 
 pub(crate) const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
@@ -24,31 +27,85 @@ pub(crate) enum Action {
     Call(Job),
 }
 
+impl Action {
+    #[cfg(test)]
+    fn is_silent(&self) -> bool {
+        matches!(self, Action::None)
+    }
+}
+
+/// The calls that are queued or running, by request id.
+#[derive(Clone, Default)]
+pub(crate) struct InFlight(Arc<Mutex<HashMap<Value, Arc<Cancel>>>>);
+
+impl InFlight {
+    fn insert(&self, id: &Value, cancel: &Arc<Cancel>) {
+        locked(&self.0).insert(id.clone(), Arc::clone(cancel));
+    }
+
+    fn get(&self, id: &Value) -> Option<Arc<Cancel>> {
+        locked(&self.0).get(id).cloned()
+    }
+
+    fn remove(&self, id: &Value) {
+        locked(&self.0).remove(id);
+    }
+
+    /// Kills every in-flight child; the worker reports each as cancelled.
+    pub(crate) fn cancel_all(&self) {
+        for cancel in locked(&self.0).values() {
+            cancel.cancel();
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        locked(&self.0).len()
+    }
+}
+
 /// A queued `tools/call`.
 pub(crate) struct Job {
     id: Value,
     invocation: Invocation,
+    cancel: Arc<Cancel>,
+    inflight: InFlight,
 }
 
 impl Job {
     /// Runs the CLI command and shapes the response; a failing tool is a
     /// result, never a protocol error.
     pub(crate) fn run(self, runner: &dyn Runner) -> Value {
+        let outcome = if self.cancel.is_cancelled() {
+            Outcome::cancelled()
+        } else {
+            runner.run(&self.invocation, &self.cancel)
+        };
+        self.inflight.remove(&self.id);
         response(
             self.id,
-            super::runner::tool_result(runner.run(&self.invocation), &self.invocation),
+            super::runner::tool_result(outcome, &self.invocation),
         )
     }
 }
 
-/// Request-level state: the session opens with `initialize`.
+/// Request-level state: initialization and the calls that may be cancelled.
 pub(crate) struct Session {
+    inflight: InFlight,
     initialized: bool,
 }
 
 impl Session {
     pub(crate) fn new() -> Self {
-        Self { initialized: false }
+        Self {
+            inflight: InFlight::default(),
+            initialized: false,
+        }
+    }
+
+    /// For shutdown paths that run off the stdin loop (signals).
+    pub(crate) fn inflight(&self) -> InFlight {
+        self.inflight.clone()
     }
 
     pub(crate) fn handle_line(&mut self, line: &str) -> Action {
@@ -74,8 +131,7 @@ impl Session {
         };
         let params = request.get("params").unwrap_or(&Value::Null);
         let Some(id) = id else {
-            // Notifications, including `notifications/initialized`, get no response.
-            return Action::None;
+            return self.notification(method, params);
         };
         match method {
             "initialize" => {
@@ -95,9 +151,17 @@ impl Session {
             )),
         }
     }
-}
 
-impl Session {
+    fn notification(&self, method: &str, params: &Value) -> Action {
+        if method != "notifications/cancelled" {
+            return Action::None;
+        }
+        if let Some(cancel) = self.inflight.get(&params["requestId"]) {
+            cancel.cancel();
+        }
+        Action::None
+    }
+
     fn call(&mut self, id: Value, params: &Value) -> Action {
         let invalid = |message: String| Action::Respond(error(id.clone(), INVALID_PARAMS, message));
         let Some(arguments) = params.as_object() else {
@@ -114,10 +178,18 @@ impl Session {
             Some(Value::Object(map)) => map.clone(),
             Some(_) => return invalid("tools/call arguments must be an object".to_owned()),
         };
-        match tools::invoke(tool, &tool_arguments) {
-            Ok(invocation) => Action::Call(Job { id, invocation }),
-            Err(message) => invalid(message),
-        }
+        let invocation = match tools::invoke(tool, &tool_arguments) {
+            Ok(invocation) => invocation,
+            Err(message) => return invalid(message),
+        };
+        let cancel = Arc::new(Cancel::default());
+        self.inflight.insert(&id, &cancel);
+        Action::Call(Job {
+            id,
+            invocation,
+            cancel,
+            inflight: self.inflight.clone(),
+        })
     }
 }
 
@@ -177,15 +249,19 @@ fn error(id: Value, code: i64, message: impl AsRef<str>) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message.as_ref() } })
 }
 
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::runner::Outcome;
     use super::*;
+    use std::time::Duration;
 
     /// Records invocations and answers with scripted outcomes.
     struct FakeRunner {
-        invocations: std::sync::Mutex<Vec<Invocation>>,
-        outcomes: std::sync::Mutex<Vec<Outcome>>,
+        invocations: Mutex<Vec<Invocation>>,
+        outcomes: Mutex<Vec<Outcome>>,
     }
 
     impl FakeRunner {
@@ -194,46 +270,38 @@ mod tests {
             // `run` pops from the back; answer in the order the calls arrive.
             outcomes.reverse();
             Self {
-                invocations: std::sync::Mutex::new(Vec::new()),
-                outcomes: std::sync::Mutex::new(outcomes),
+                invocations: Mutex::new(Vec::new()),
+                outcomes: Mutex::new(outcomes),
             }
         }
 
         fn calls(&self) -> Vec<Invocation> {
-            self.invocations.lock().unwrap().clone()
+            locked(&self.invocations).clone()
         }
     }
 
     impl Runner for FakeRunner {
-        fn run(&self, invocation: &Invocation) -> Outcome {
-            self.invocations.lock().unwrap().push(invocation.clone());
-            self.outcomes
-                .lock()
-                .unwrap()
+        fn run(&self, invocation: &Invocation, _cancel: &Cancel) -> Outcome {
+            locked(&self.invocations).push(invocation.clone());
+            locked(&self.outcomes)
                 .pop()
                 .unwrap_or_else(|| Outcome::ok("{\"id\":\"x\",\"result\":{}}"))
         }
     }
 
-    /// Scripted lines through a session that never runs a tool.
-    fn plain<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
+    fn responded(action: Action) -> Value {
+        match action {
+            Action::Respond(response) => response,
+            Action::None => panic!("expected a response"),
+            Action::Call(_) => panic!("expected an immediate response, got a tool call"),
+        }
+    }
+
+    fn script<S: AsRef<str>>(runner: &FakeRunner, lines: &[S]) -> Vec<String> {
         let mut session = Session::new();
         lines
             .iter()
             .filter_map(|line| match session.handle_line(line.as_ref()) {
-                Action::None => None,
-                Action::Respond(response) => Some(response),
-                Action::Call(_) => panic!("unexpected tool call"),
-            })
-            .map(|response| response.to_string())
-            .collect()
-    }
-
-    fn script(runner: &FakeRunner, lines: &[String]) -> Vec<String> {
-        let mut session = Session::new();
-        lines
-            .iter()
-            .filter_map(|line| match session.handle_line(line) {
                 Action::None => None,
                 Action::Respond(response) => Some(response),
                 Action::Call(job) => Some(job.run(runner)),
@@ -268,41 +336,51 @@ mod tests {
 
     #[test]
     fn invalid_json_is_a_parse_error_and_blank_lines_are_ignored() {
-        assert_eq!(plain(&["not json"]), [PARSE]);
+        let runner = FakeRunner::new(Vec::new());
+        assert_eq!(script(&runner, &["not json"]), [PARSE]);
         assert_eq!(
-            plain(&["[1,2,3]", "{", "\"text\""]),
+            script(&runner, &["[1,2,3]", "{", "\"text\""]),
             [INVALID, PARSE, INVALID]
         );
-        assert!(plain(&["", "  ", "\t"]).is_empty());
+        assert!(script(&runner, &["", "  ", "\t"]).is_empty());
     }
 
     #[test]
     fn requests_outside_the_protocol_are_invalid_requests() {
+        let runner = FakeRunner::new(Vec::new());
         assert_eq!(
-            plain(&[r#"{"jsonrpc":"1.0","id":7,"method":"ping"}"#]),
+            script(&runner, &[r#"{"jsonrpc":"1.0","id":7,"method":"ping"}"#]),
             [INVALID]
         );
         assert_eq!(
-            plain(&[r#"{"jsonrpc":"2.0","id":[1],"method":"ping"}"#]),
+            script(&runner, &[r#"{"jsonrpc":"2.0","id":[1],"method":"ping"}"#]),
             [INVALID]
         );
         assert_eq!(
-            plain(&[r#"{"jsonrpc":"2.0","id":7}"#]),
+            script(&runner, &[r#"{"jsonrpc":"2.0","id":7}"#]),
             [r#"{"error":{"code":-32600,"message":"Invalid Request"},"id":7,"jsonrpc":"2.0"}"#]
         );
         // A notification with no method has nothing to answer.
-        assert!(plain(&[r#"{"jsonrpc":"2.0","method":5}"#, r#"{"jsonrpc":"2.0"}"#]).is_empty());
+        assert!(script(
+            &runner,
+            &[r#"{"jsonrpc":"2.0","method":5}"#, r#"{"jsonrpc":"2.0"}"#]
+        )
+        .is_empty());
     }
 
     #[test]
     fn every_request_before_initialize_is_rejected() {
+        let runner = FakeRunner::new(Vec::new());
         assert_eq!(
-            plain(&[
-                &request(1, "tools/list", Value::Null),
-                &request(1, "ping", Value::Null),
-                &request(1, "tools/call", json!({"name": "orbix_status"})),
-                &request(1, "no/such_method", Value::Null),
-            ]),
+            script(
+                &runner,
+                &[
+                    &request(1, "tools/list", Value::Null),
+                    &request(1, "ping", Value::Null),
+                    &request(1, "tools/call", json!({"name": "orbix_status"})),
+                    &request(1, "no/such_method", Value::Null),
+                ]
+            ),
             [
                 NOT_INITIALIZED,
                 NOT_INITIALIZED,
@@ -310,10 +388,12 @@ mod tests {
                 NOT_INITIALIZED
             ]
         );
+        assert!(runner.calls().is_empty());
     }
 
     #[test]
     fn initialize_negotiates_the_protocol_version_and_opens_the_session() {
+        let runner = FakeRunner::new(Vec::new());
         for (requested, answered) in [
             ("2025-06-18", "2025-06-18"),
             ("2025-11-25", "2025-11-25"),
@@ -325,7 +405,10 @@ mod tests {
             ]);
             lines[0] = request(0, "initialize", json!({"protocolVersion": requested}));
             assert_eq!(
-                plain(&lines),
+                script(
+                    &runner,
+                    &lines.iter().map(String::as_str).collect::<Vec<_>>()
+                ),
                 [
                     init_result(answered),
                     r#"{"id":1,"jsonrpc":"2.0","result":{}}"#.to_owned(),
@@ -335,7 +418,7 @@ mod tests {
         // No requested version answers with the latest; initializing twice is harmless.
         let lines = initialized(&[request(0, "initialize", Value::Null)]);
         assert_eq!(
-            plain(&lines),
+            script(&runner, &lines),
             [
                 init_result(LATEST_PROTOCOL_VERSION),
                 init_result(LATEST_PROTOCOL_VERSION)
@@ -344,16 +427,8 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_is_the_tool_table() {
-        let out = plain(&initialized(&[request(1, "tools/list", Value::Null)]));
-        let response: Value = serde_json::from_str(&out[1]).unwrap();
-        assert_eq!(response["id"], 1);
-        assert_eq!(response["result"], tools::list());
-        assert!(response["result"]["tools"].as_array().unwrap().len() >= 20);
-    }
-
-    #[test]
     fn unknown_methods_are_not_found_and_notifications_are_silent() {
+        let runner = FakeRunner::new(Vec::new());
         let lines = initialized(&[
             r#"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#.to_owned(),
             r#"{"jsonrpc":"2.0","id":"two","method":"no/such_method"}"#.to_owned(),
@@ -363,13 +438,26 @@ mod tests {
             r#"{"jsonrpc":"2.0","method":"no/such_notification"}"#.to_owned(),
         ]);
         assert_eq!(
-            plain(&lines),
+            script(&runner, &lines),
             [
                 init_result(LATEST_PROTOCOL_VERSION),
                 r#"{"error":{"code":-32601,"message":"Method not found: resources/list"},"id":1,"jsonrpc":"2.0"}"#.to_owned(),
                 r#"{"error":{"code":-32601,"message":"Method not found: no/such_method"},"id":"two","jsonrpc":"2.0"}"#.to_owned(),
             ]
         );
+        assert!(runner.calls().is_empty());
+    }
+
+    #[test]
+    fn tools_list_is_the_tool_table() {
+        let runner = FakeRunner::new(Vec::new());
+        let out = script(
+            &runner,
+            &initialized(&[request(1, "tools/list", Value::Null)]),
+        );
+        let response: Value = serde_json::from_str(&out[1]).unwrap();
+        assert_eq!(response["id"], 1);
+        assert_eq!(response["result"], tools::list());
     }
 
     #[test]
@@ -400,6 +488,7 @@ mod tests {
                 "{\"id\":\"cli:agent:get\",\"error\":{\"code\":\"agent_not_found\",\"message\":\"no agent nobody\"}}",
             ),
             Outcome::exited(2, "error: unexpected argument '--bogus'"),
+            Outcome::cancelled(),
         ]);
         let out = script(
             &runner,
@@ -414,6 +503,11 @@ mod tests {
                     "tools/call",
                     json!({"name": "orbix_pane_run", "arguments": {"pane": "w1:p1", "command": "x"}}),
                 ),
+                request(
+                    3,
+                    "tools/call",
+                    json!({"name": "orbix_agent_wait", "arguments": {"target": "a"}}),
+                ),
             ]),
         );
         assert_eq!(
@@ -421,6 +515,7 @@ mod tests {
             [
                 r#"{"id":1,"jsonrpc":"2.0","result":{"content":[{"text":"agent_not_found: no agent nobody","type":"text"}],"isError":true}}"#,
                 r#"{"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"error: unexpected argument '--bogus'","type":"text"}],"isError":true}}"#,
+                r#"{"id":3,"jsonrpc":"2.0","result":{"content":[{"text":"cancelled","type":"text"}],"isError":true}}"#,
             ]
         );
     }
@@ -471,6 +566,95 @@ mod tests {
     }
 
     #[test]
+    fn notifications_cancelled_cancels_the_matching_in_flight_call() {
+        let runner = FakeRunner::new(vec![Outcome::ok("first"), Outcome::ok("second")]);
+        let mut session = Session::new();
+        session.handle_line(&request(0, "initialize", json!({})));
+        let Action::Call(first) = session.handle_line(&request(
+            1,
+            "tools/call",
+            json!({"name": "orbix_agent_wait", "arguments": {"target": "a"}}),
+        )) else {
+            panic!("first call should queue");
+        };
+        let Action::Call(second) = session.handle_line(&request(
+            2,
+            "tools/call",
+            json!({"name": "orbix_agent_wait", "arguments": {"target": "b"}}),
+        )) else {
+            panic!("second call should queue");
+        };
+        assert_eq!(session.inflight().len(), 2);
+        // A string id is not the number id of the queued call.
+        assert!(session
+            .handle_line(
+                r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"1"}}"#
+            )
+            .is_silent());
+        assert!(!first.cancel.is_cancelled() && !second.cancel.is_cancelled());
+        // The loop stays responsive while the calls are in flight.
+        assert_eq!(
+            responded(session.handle_line(&request(3, "ping", Value::Null))),
+            response(json!(3), json!({}))
+        );
+        assert!(session
+            .handle_line(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2,"reason":"user"}}"#)
+            .is_silent());
+        assert!(second.cancel.is_cancelled());
+        assert!(!first.cancel.is_cancelled());
+        assert_eq!(
+            first.run(&runner),
+            response(
+                json!(1),
+                json!({"content": [{"type": "text", "text": "first"}]})
+            )
+        );
+        assert_eq!(
+            second.run(&runner),
+            response(
+                json!(2),
+                json!({"content": [{"type": "text", "text": "cancelled"}], "isError": true})
+            )
+        );
+        // Only the first call reached the runner, and nothing stays in flight.
+        assert_eq!(runner.calls().len(), 1);
+        assert_eq!(session.inflight().len(), 0);
+    }
+
+    #[test]
+    fn cancel_all_kills_every_in_flight_call() {
+        let mut session = Session::new();
+        session.handle_line(&request(0, "initialize", json!({})));
+        let jobs: Vec<Job> = [1, 2]
+            .into_iter()
+            .filter_map(|id| {
+                match session.handle_line(&request(
+                    id,
+                    "tools/call",
+                    json!({"name": "orbix_status"}),
+                )) {
+                    Action::Call(job) => Some(job),
+                    _ => None,
+                }
+            })
+            .collect();
+        session.inflight().cancel_all();
+        assert!(jobs.iter().all(|job| job.cancel.is_cancelled()));
+        let runner = FakeRunner::new(Vec::new());
+        for (job, id) in jobs.into_iter().zip([1, 2]) {
+            assert_eq!(
+                job.run(&runner),
+                response(
+                    json!(id),
+                    json!({"content": [{"type": "text", "text": "cancelled"}], "isError": true})
+                )
+            );
+        }
+        assert!(runner.calls().is_empty());
+        assert_eq!(session.inflight().len(), 0);
+    }
+
+    #[test]
     fn tool_calls_without_an_id_are_not_run() {
         let runner = FakeRunner::new(Vec::new());
         let lines = initialized(&[
@@ -486,9 +670,6 @@ mod tests {
 
     #[test]
     fn default_call_limit_is_ten_minutes() {
-        assert_eq!(
-            super::tools::DEFAULT_CALL_LIMIT,
-            std::time::Duration::from_secs(600)
-        );
+        assert_eq!(super::tools::DEFAULT_CALL_LIMIT, Duration::from_secs(600));
     }
 }

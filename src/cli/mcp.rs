@@ -16,7 +16,8 @@ pub(super) fn command() -> Command {
             "Every tool runs this binary's CLI against the session selected by ORBIX_SESSION and\n",
             "ORBIX_SOCKET_PATH. Start it inside an Orbix pane (ORBIX_PANE_ID) so messages carry the\n",
             "caller identity.\n",
-            "Tool calls run one at a time: another call queues behind a long one while ping stays responsive.",
+            "Tool calls run one at a time; ping and cancellation stay responsive.\n",
+            "Closing stdin stops the running tool call and exits 0; so do SIGTERM and SIGINT.",
         ))
 }
 
@@ -53,6 +54,9 @@ mod tests {
         let help = String::from_utf8(help).unwrap();
         assert!(help.contains("Usage: orbix mcp"), "{help}");
         assert!(help.contains("one message per line"), "{help}");
-        assert!(help.contains("Tool calls run one at a time"), "{help}");
+        assert!(
+            help.contains("ping and cancellation stay responsive"),
+            "{help}"
+        );
     }
 }
