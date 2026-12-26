@@ -199,6 +199,9 @@ pub struct NightAgentConfig {
     pub command: Option<Vec<String>>,
     /// Shell commands to deny on top of the built-in deny list, like "git push".
     pub deny: Vec<String>,
+    /// How a custom command takes the deny list, for an agent Orbix has no built-in
+    /// command for: "claude", "agy", or "copilot" flag syntax, where `{deny}` sits in `command`.
+    pub deny_style: Option<String>,
     /// Regexes that mark the agent's reply as a usage limit, on top of the built-in ones.
     pub limit_patterns: Vec<String>,
     /// Session folders to read for ideas and limits, replacing the built-in ones.
@@ -217,6 +220,7 @@ impl Default for NightAgentConfig {
             enabled: None,
             command: None,
             deny: Vec::new(),
+            deny_style: None,
             limit_patterns: Vec::new(),
             sessions: None,
             reserve_percent: None,

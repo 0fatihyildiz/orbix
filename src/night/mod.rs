@@ -8,9 +8,12 @@
 //! agent runs inside its own task folder with pushing and publishing denied
 //! through the agent's own permission flags where it has them.
 
+pub(crate) mod agents;
 pub(crate) mod clock;
 pub(crate) mod limits;
 pub(crate) mod redact;
+pub(crate) mod usage;
+pub(crate) mod util;
 
 use std::path::PathBuf;
 

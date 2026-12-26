@@ -29,7 +29,7 @@ pub use self::{
         ToastClipboardPosition, ToastConfig, ToastDelivery, ToastOrbixPosition,
         UpdateChannelConfig, MAX_TOAST_DELAY_SECONDS,
     },
-    night::NightConfig,
+    night::{NightAgentConfig, NightConfig, NightSourcesConfig},
     sidebar::{
         AgentSidebarToken, AgentsSidebarConfig, SidebarConfig, SidebarTokenStyle,
         SpaceSidebarToken, SpacesSidebarConfig,
@@ -41,6 +41,7 @@ pub use self::{
 };
 
 pub(crate) use self::keybinds::parse_key_combo;
+pub(crate) use self::night::parse_hhmm;
 pub(crate) use self::write::{update_file_at, write_edit, ConfigEdit};
 pub(crate) use self::{
     io::upsert_top_level_bool,

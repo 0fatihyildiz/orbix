@@ -1598,7 +1598,7 @@
           "key": "night.agents",
           "type": "table of agent rows",
           "default": "unset",
-          "description": "Per-agent settings keyed by agent name, like `[night.agents.claude]`: `enabled`, `command` (argv template with `{prompt}`), `deny` (extra denied shell commands), `limit_patterns`, `sessions`, `reserve_percent`, `weekly_reserve_percent`, and `daily_requests`. See Night mode."
+          "description": "Per-agent settings keyed by agent name, like `[night.agents.claude]`: `enabled`, `command` (argv template with `{prompt}`), `deny` (extra denied shell commands), `deny_style` (how a custom command takes the deny list: claude, agy, or copilot flag syntax, where `{deny}` sits in `command`), `limit_patterns`, `sessions`, `reserve_percent`, `weekly_reserve_percent`, and `daily_requests`. See Night mode."
         },
         {
           "key": "night.sources.skip",

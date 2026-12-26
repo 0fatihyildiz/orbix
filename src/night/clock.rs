@@ -79,16 +79,26 @@ pub(crate) fn local_now() -> OffsetDateTime {
     let Some(local) = crate::platform::local_datetime() else {
         return utc;
     };
-    // The offset to the minute: civil offsets are whole minutes, and the two
-    // readings are taken a moment apart.
+    local.assume_offset(local_offset_at(local, utc))
+}
+
+/// The machine's UTC offset, to the minute: civil offsets are whole minutes,
+/// and the two readings are a moment apart. UTC when it cannot be told.
+fn local_offset_at(local: time::PrimitiveDateTime, utc: OffsetDateTime) -> UtcOffset {
     let minutes = (local.assume_utc() - utc).whole_minutes();
-    let Ok(seconds) = i32::try_from(minutes * 60) else {
-        return utc;
-    };
-    match UtcOffset::from_whole_seconds(seconds) {
-        Ok(offset) => local.assume_offset(offset),
-        Err(_) => utc,
+    match i32::try_from(minutes * 60)
+        .ok()
+        .and_then(|s| UtcOffset::from_whole_seconds(s).ok())
+    {
+        Some(offset) => offset,
+        None => UtcOffset::UTC,
     }
+}
+
+/// This machine's UTC offset right now.
+pub(crate) fn local_offset() -> UtcOffset {
+    let utc = OffsetDateTime::now_utc();
+    crate::platform::local_datetime().map_or(UtcOffset::UTC, |local| local_offset_at(local, utc))
 }
 
 /// A clock a test sets by hand. A wait jumps straight to the time waited for,
