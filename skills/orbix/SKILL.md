@@ -187,7 +187,7 @@ orbix orchestrate status <run-id>
 orbix orchestrate stop <run-id>
 ```
 
-`<to>` is a live agent name or the pane id hosting an agent. Agent and team names match `[a-z][a-z0-9_-]{0,31}`. `--model` is appended as the kind's native model flag (any non-empty value; `mastracode` has none and fails with `agent_model_unsupported`). Spawn splits next to the caller pane, uses its cwd, and never takes focus without `--focus`. Native agent arguments go after `--`.
+`<to>` is a live agent name, the pane id hosting an agent, or `user` (stored only, `delivery: "inbox"`, response `agent` is `null`). Agent and team names match `[a-z][a-z0-9_-]{0,31}`. `--model` is appended as the kind's native model flag (any non-empty value; `mastracode` has none and fails with `agent_model_unsupported`). `--tab` cannot be combined with `--pane`. Spawn splits next to the caller pane, uses its cwd, and never takes focus without `--focus`. Native agent arguments go after `--`.
 
 Delivery rules:
 
@@ -195,14 +195,15 @@ Delivery rules:
 - `blocked`: always queued; `--interrupt` is ignored. The human must clear the dialog.
 - `unknown` (unclassified) or launch pending: queued; `unknown` is injected only with `--interrupt`.
 - `--no-inject`: inbox only. Queued messages deliver when the agent next settles, oldest first.
-- `agent send --wait` waits for injection and the next settled state; `agent inbox --wait` blocks until a message exists. Both honor `--timeout`.
+- `agent send --wait` (not with `--team` or `--no-inject`) waits for injection and the next settled state, answering `agent_message_delivered`, or `agent_message_sent` with `delivery: "queued"` when the recipient settled without accepting it. `agent inbox --wait` blocks until a message exists. Both honor `--timeout`.
+- `agent send <TEAM> --team` and `agent broadcast --team <TEAM>` return `agent_broadcast`: one `results[]` entry per member with `to`, `ok`, `delivery`, `agent_status`, `message`, `error`.
 
 The recipient sees `[message from <sender>] <body>`. Replies are ordinary messages: tell workers to reply with `orbix agent send <sender> "..."`, where `<sender>` is the name shown in the header. Read them with `orbix agent inbox` (default: unread only, marks them read; `--all` keeps read state). The TUI shows no messages.
 
-A plan file has `workers` (unique `name`, `kind`, non-empty `task`; optional `model`, `cwd`, `args`, `worktree`) and optional `team`, `layout` (`auto`|`right`|`down`, default `auto`), `wait` (default `true`), `timeout` (ms). `orchestrate run` prints a report keyed by worker name; each has `state`, `reply`, `reply_source` (`inbox` or `read`), and `error`.
+A plan file has `workers` (unique `name`, `kind`, non-empty `task`; optional `model`, `cwd`, `args`, `worktree`) and optional `team`, `layout` (`auto`|`right`|`down`, default `auto`), `wait` (default `true`), `timeout` (ms). `orchestrate run` validates the plan before creating anything, then prints a report keyed by worker name; each has `state`, `reply`, `reply_source` (`inbox` or `read`), and `error`. A `blocked` worker keeps its task queued and reports `state: "blocked"`; a worker with no turn within 5 s of injection counts as settled. Run `status` is `running`, `done`, `timed_out`, `stopped`, or `failed` (a worker could not be spawned; exit 1 with `orchestrate_spawn_failed`).
 
 - A `timeout` or `agent_prompt_stalled` does not mean the message was not delivered; read the agent before resending.
-- Use `orchestrate stop` to clean up a run; it closes only the panes that run created. Close nothing else.
+- Use `orchestrate stop` to clean up a run; it closes only the panes that run created, a worktree worker's root pane included (`errors` reports `confirmation_required` when the server refuses). Close nothing else.
 - Inboxes, teams, models, and runs live in server memory and are forgotten on restart.
 
 ## Run an ordinary command in another pane
