@@ -10,7 +10,7 @@ use crate::api::schema::{
     AgentBroadcastParams, AgentDelivery, AgentInboxParams, AgentMessage, AgentPromptParams,
     AgentSendParams, AgentSendResult, ErrorBody, ResponseResult,
 };
-use crate::app::agent_inbox::{USER_IDENTITY, USER_INBOX_KEY};
+use crate::app::agent_inbox::{AgentInbox, USER_IDENTITY, USER_INBOX_KEY};
 use crate::app::App;
 use crate::detect::AgentState;
 use crate::terminal::TerminalState;
@@ -132,6 +132,7 @@ impl App {
                 body.to_owned(),
                 now_ms(),
                 false,
+                true,
             );
             return encode_success(
                 id,
@@ -327,6 +328,7 @@ impl App {
             body.to_owned(),
             now_ms(),
             false,
+            !inject,
         );
         let delivery = match delivery {
             AgentDelivery::Injected => {
@@ -414,13 +416,7 @@ impl App {
             .state
             .agent_inboxes
             .get(&terminal_id)
-            .map(|inbox| {
-                inbox
-                    .messages()
-                    .into_iter()
-                    .filter(|message| !message.injected)
-                    .collect()
-            })
+            .map(AgentInbox::pending_messages)
             .unwrap_or_default();
         for message in pending {
             // Oldest first; a refusal keeps this and the rest queued for the next settle.
@@ -834,6 +830,7 @@ mod tests {
     #[tokio::test]
     async fn no_inject_stores_the_message_without_touching_the_pane() {
         let (mut app, lead, worker, mut bytes) = app_with_agents();
+        set_state(&mut app, &worker, AgentState::Working);
         let response = app.handle_agent_send(
             "req".into(),
             AgentSendParams {
@@ -859,6 +856,20 @@ mod tests {
         assert!(
             bytes.try_recv().is_err(),
             "nothing is submitted with --no-inject"
+        );
+
+        // Inbox-only messages stay in the inbox when the recipient settles, too.
+        set_state(&mut app, &worker, AgentState::Idle);
+        let (_, worker_pane) = app.parse_pane_id(&worker).unwrap();
+        app.deliver_pending_agent_messages(0, worker_pane);
+        assert!(
+            bytes.try_recv().is_err(),
+            "inbox-only messages are never auto-delivered"
+        );
+        let all = inbox(&mut app, Some(&worker), true);
+        assert!(
+            all.contains("\"injected\":false") && all.contains("for later"),
+            "{all}"
         );
 
         // The human is a valid recipient; nothing is ever injected into a pane for them.

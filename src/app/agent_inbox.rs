@@ -3,7 +3,7 @@
 //! Pure state: one bounded inbox per agent terminal (keyed by terminal id) plus a
 //! single inbox for the human (`user`). No runtimes, no PTYs.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::api::schema::AgentMessage;
 
@@ -16,6 +16,8 @@ pub(crate) const USER_INBOX_KEY: &str = USER_IDENTITY;
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct AgentInbox {
     messages: VecDeque<AgentMessage>,
+    /// Ids stored with `inject: false`; the settle hook never submits these.
+    inbox_only: HashSet<String>,
 }
 
 impl AgentInbox {
@@ -45,9 +47,23 @@ impl AgentInbox {
         }
     }
 
-    fn push(&mut self, message: AgentMessage) {
+    /// Messages still waiting for automatic delivery on the next settle.
+    pub(crate) fn pending_messages(&self) -> Vec<AgentMessage> {
+        self.messages
+            .iter()
+            .filter(|message| !message.injected && !self.inbox_only.contains(&message.id))
+            .cloned()
+            .collect()
+    }
+
+    fn push(&mut self, message: AgentMessage, inbox_only: bool) {
         if self.messages.len() >= AGENT_INBOX_CAPACITY {
-            self.messages.pop_front();
+            if let Some(dropped) = self.messages.pop_front() {
+                self.inbox_only.remove(&dropped.id);
+            }
+        }
+        if inbox_only {
+            self.inbox_only.insert(message.id.clone());
         }
         self.messages.push_back(message);
     }
@@ -69,6 +85,7 @@ impl AgentInboxes {
         body: String,
         ts: u64,
         injected: bool,
+        inbox_only: bool,
     ) -> AgentMessage {
         self.next_message_id += 1;
         let message = AgentMessage {
@@ -83,7 +100,7 @@ impl AgentInboxes {
         self.inboxes
             .entry(key.to_owned())
             .or_default()
-            .push(message.clone());
+            .push(message.clone(), inbox_only);
         message
     }
 
@@ -111,7 +128,40 @@ mod tests {
     use super::*;
 
     fn push(inboxes: &mut AgentInboxes, key: &str, body: &str) -> AgentMessage {
-        inboxes.push(key, "lead".into(), "worker".into(), body.into(), 1, false)
+        inboxes.push(
+            key,
+            "lead".into(),
+            "worker".into(),
+            body.into(),
+            1,
+            false,
+            false,
+        )
+    }
+
+    #[test]
+    fn inbox_only_messages_are_never_pending() {
+        let mut inboxes = AgentInboxes::default();
+        inboxes.push(
+            "term",
+            "lead".into(),
+            "worker".into(),
+            "note".into(),
+            1,
+            false,
+            true,
+        );
+        push(&mut inboxes, "term", "task");
+        let inbox = inboxes.get("term").unwrap();
+        assert_eq!(inbox.messages().len(), 2);
+        assert_eq!(
+            inbox
+                .pending_messages()
+                .iter()
+                .map(|m| m.body.as_str())
+                .collect::<Vec<_>>(),
+            ["task"]
+        );
     }
 
     #[test]
