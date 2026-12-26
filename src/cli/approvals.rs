@@ -1,6 +1,8 @@
-//! `orbix approvals list`: every agent blocked on an approval or question dialog, in one place.
+//! `orbix approvals list|wait`: every agent blocked on an approval or question dialog, in one
+//! place.
 
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 use clap::{ArgMatches, Command};
 use serde::Serialize;
@@ -10,12 +12,16 @@ use crate::api::schema::{
     AgentInfo, AgentReadParams, AgentStatus, EmptyParams, Method, ReadFormat, ReadSource, Request,
     ResponseResult, SuccessResponse,
 };
+use crate::cli::agent::bindings::timeout;
 use crate::cli::projection::cli_projection;
 use crate::cli::projection::{self, boolean, optional_text, Field, ParseError};
 
 /// Lines of the blocking dialog kept per agent.
 const EXCERPT_LINES: usize = 12;
+const WAIT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const WAIT_POLL_INTERVAL_MAX: Duration = Duration::from_secs(5);
 const LIST_ID: &str = "cli:approvals:list";
+const WAIT_ID: &str = "cli:approvals:wait";
 
 pub(crate) struct Filters {
     pub(crate) workspace: Option<String>,
@@ -48,8 +54,28 @@ cli_projection! {
     }
 }
 
+pub(crate) struct Wait {
+    pub(crate) workspace: Option<String>,
+    pub(crate) team: Option<String>,
+    pub(crate) json: bool,
+    pub(crate) timeout_ms: Option<u64>,
+}
+
+cli_projection! {
+    WaitProjection for Wait {
+        workspace => workspace(),
+        team => team(),
+        json => json_flag(),
+        timeout_ms => Field::new(None).input(timeout().help("Give up after this many milliseconds")),
+    }
+}
+
 enum Operation {
     List(Filters),
+    Wait {
+        filters: Filters,
+        timeout_ms: Option<u64>,
+    },
 }
 
 fn leaf(name: &'static str, arguments: Vec<clap::Arg>, about: &'static str) -> Command {
@@ -65,6 +91,15 @@ pub(crate) fn command() -> Command {
             FiltersProjection::arguments(),
             "List every blocked agent with an excerpt of its dialog",
         ))
+        .subcommand(
+            leaf(
+                "wait",
+                WaitProjection::arguments(),
+                "Wait until at least one agent is blocked, then list it",
+            )
+            .after_help("Polls the agent list at most once a second. Without --timeout, waits indefinitely.")
+            .override_usage("orbix approvals wait [--workspace ID] [--team TEAM] [--json] [--timeout MS]"),
+        )
 }
 
 pub(super) fn run_approvals_command(args: &[String]) -> std::io::Result<i32> {
@@ -78,12 +113,19 @@ pub(super) fn run_approvals_command(args: &[String]) -> std::io::Result<i32> {
             }
             Err(ParseError::Io(error)) => return Err(error),
         };
-    let Operation::List(filters) = operation;
-    let approvals = match blocked_agents(LIST_ID, &filters)? {
-        Ok(approvals) => approvals,
-        Err(error) => return super::print_response(&error),
-    };
-    print_approvals(LIST_ID, &filters, approvals)
+    match operation {
+        Operation::List(filters) => {
+            let approvals = match blocked_agents(LIST_ID, &filters)? {
+                Ok(approvals) => approvals,
+                Err(error) => return super::print_response(&error),
+            };
+            print_approvals(LIST_ID, &filters, approvals)
+        }
+        Operation::Wait {
+            filters,
+            timeout_ms,
+        } => wait_for_approvals(filters, timeout_ms),
+    }
 }
 
 fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
@@ -92,6 +134,17 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
     };
     Ok(match name {
         "list" => Operation::List(FiltersProjection::from_matches(matches)?),
+        "wait" => {
+            let wait = WaitProjection::from_matches(matches)?;
+            Operation::Wait {
+                filters: Filters {
+                    workspace: wait.workspace,
+                    team: wait.team,
+                    json: wait.json,
+                },
+                timeout_ms: wait.timeout_ms,
+            }
+        }
         other => {
             return Err(ParseError::Usage(format!(
                 "unknown approvals command: {other}"
@@ -262,6 +315,35 @@ fn print_approvals(id: &str, filters: &Filters, agents: Vec<AgentInfo>) -> std::
     Ok(0)
 }
 
+fn wait_for_approvals(filters: Filters, timeout_ms: Option<u64>) -> std::io::Result<i32> {
+    let deadline = timeout_ms.and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+    let mut interval = WAIT_POLL_INTERVAL;
+    loop {
+        match blocked_agents(WAIT_ID, &filters)? {
+            Ok(agents) if !agents.is_empty() => return print_approvals(WAIT_ID, &filters, agents),
+            Ok(_) => {}
+            Err(error) => return super::print_response(&error),
+        }
+        let remaining = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+        if remaining.is_some_and(|remaining| remaining.is_zero()) {
+            return super::print_response(&cli_error(
+                WAIT_ID,
+                "timeout",
+                "timed out waiting for a blocked agent",
+            ));
+        }
+        std::thread::sleep(remaining.unwrap_or(interval).min(interval));
+        interval = (interval * 2).min(WAIT_POLL_INTERVAL_MAX);
+    }
+}
+
+fn cli_error(id: &str, code: &str, message: impl Into<String>) -> serde_json::Value {
+    json!({
+        "id": id,
+        "error": { "code": code, "message": message.into() }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,13 +357,29 @@ mod tests {
     }
 
     #[test]
-    fn approvals_list_takes_filters() {
+    fn approvals_list_and_wait_take_filters_and_a_timeout() {
         let Operation::List(filters) =
-            parse(&["list", "--workspace", "w2", "--team", "backend", "--json"]).unwrap();
+            parse(&["list", "--workspace", "w2", "--team", "backend", "--json"]).unwrap()
+        else {
+            panic!("list")
+        };
         assert_eq!(filters.workspace.as_deref(), Some("w2"));
         assert_eq!(filters.team.as_deref(), Some("backend"));
         assert!(filters.json);
-        for values in [vec!["list", "extra"], vec!["rerun"]] {
+        let Operation::Wait {
+            filters,
+            timeout_ms,
+        } = parse(&["wait", "--timeout", "1500"]).unwrap()
+        else {
+            panic!("wait")
+        };
+        assert!(!filters.json);
+        assert_eq!(timeout_ms, Some(1500));
+        assert!(matches!(
+            parse(&["wait", "--timeout", "later"]),
+            Err(ParseError::Clap(error)) if error.exit_code() == 2
+        ));
+        for values in [vec!["list", "extra"], vec!["wait", "extra"], vec!["rerun"]] {
             assert!(
                 matches!(parse(&values), Err(ParseError::Clap(error)) if error.exit_code() == 2),
                 "{values:?}"
