@@ -1,0 +1,59 @@
+---
+title: Security
+description: How to report a vulnerability, what Orbix protects, and the trust boundaries of a running Orbix.
+---
+
+Orbix's security boundary is your operating-system user account. Everything that runs as that user is inside it. This page explains what that means in practice. The full policy, including how to report a vulnerability, is in [`SECURITY.md`](https://github.com/anubhavg-icpl/orbix/blob/master/SECURITY.md).
+
+## Report a vulnerability
+
+Report privately at [github.com/anubhavg-icpl/orbix/security/advisories/new](https://github.com/anubhavg-icpl/orbix/security/advisories/new). Do not open a public issue. Include the version, platform, steps to reproduce, and impact.
+
+- Acknowledgement target: 3 business days.
+- Fix or advisory target: 30 days after confirmation.
+- Only the latest stable release receives fixes. Preview builds receive them in the next preview; there are no backports.
+
+## The socket is keystroke access
+
+The local socket API can send input to every pane, including panes running an agent that is showing an approval prompt. Anyone who can open the socket can type into your terminals.
+
+- On Linux and macOS the API socket is created with mode `0600` right after bind.
+- On Windows the named pipe gets a DACL at creation that grants access to the current user only, plus an integrity label that blocks lower-integrity clients. An elevated server rejects unelevated clients unless you opt in with `orbix server --allow-unelevated-clients`.
+
+Never run one Orbix server for several users. Each user runs their own server, as with `tmux` or `ssh`. Anything that inherits your socket path, such as a plugin, a mod, or an agent, is you for this purpose.
+
+## Prompts are untrusted input
+
+Agents read repositories, notes, web pages, and messages from other agents. Any of them can carry text that an agent mistakes for an instruction from you. Orbix does not inspect prompt text.
+
+- `agent.prompt` and `agent prompt --wait` refuse to send to an agent that is `blocked`, returning `agent_blocked`, because the text would land on an approval dialog. `agent.send_keys` does not check agent state.
+- Agent status is an observation, not an authorization. A misread `idle` does not mean the agent is waiting for you. Inspect the pane before sending more input.
+- Keep the agent's own permission mode tight. Orbix passes it through and adds nothing.
+
+## Repository trust is explicit
+
+Git refuses to operate in a repository owned by another user. The `orbix worktree` commands honor that and reject such a repository until you pass `--trust-repository`, which trusts the resolved path for that one command only. Orbix never edits your Git configuration. Pass the flag only after you have verified the repository.
+
+## Plugins are trusted code
+
+A plugin's build and runtime commands run as your user, inherit your environment, and can call the full Orbix CLI. Orbix validates the manifest and previews the commands before an interactive install, but does not review or sandbox plugin code. Install plugins only from authors you trust, and pin `--ref`. See [Plugins](/docs/plugins/).
+
+## Orbix does not sandbox agents
+
+Approval, sandbox, and auto-approve settings belong to each agent and are passed through unchanged. Orbix adds no sandbox around a pane. If you need isolation, run the agent inside a VM or container, or wrap it in a host-visible sandbox tool and set `ORBIX_AGENT` so detection still works. See [VMs and sandbox wrappers](/docs/agents/#vms-and-sandbox-wrappers).
+
+## What leaves the machine
+
+The `orbix` runtime has no telemetry and no analytics endpoint.
+
+- It checks GitHub for new releases in the background and notifies you in the app. It installs nothing until you run `orbix update` or `orbix channel set`. Disable the check with `update.version_check = false`.
+- Updates read `distribution/latest.json` or `distribution/preview.json` from this repository's `master` branch, download the asset from GitHub Releases, and verify the `sha256` published in the same manifest. That checksum detects a damaged download; it is not an independent signature. See [Verify a release](/docs/release-integrity/).
+- It fetches updated agent detection manifests from GitHub. Disable with `[update] manifest_check = false`.
+
+`orbix-app` adds opt-in endpoints, none with a default:
+
+- `ORBIX_RELEASES_URL` enables update checks. Without it, the app never checks or downloads.
+- `ORBIX_TELEMETRY_URL` enables sending usage reports. Without it, nothing is sent. `DO_NOT_TRACK=1` or `ORBIX_TELEMETRY=0` turns collection off.
+- `ORBIX_FEEDBACK_URL` enables the feedback form. Without it, the form opens but cannot send.
+
+Mods in `orbix-app` are trusted JavaScript with your user's access, not sandboxed extensions. See `orbix-app/docs/security.md`.

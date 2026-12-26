@@ -1,0 +1,59 @@
+---
+title: 安全
+description: 如何报告漏洞、Orbix 保护什么，以及运行中的 Orbix 的信任边界。
+---
+
+Orbix 的安全边界是你的操作系统用户账户。以该用户身份运行的一切都在边界之内。本页说明这在实践中意味着什么。包含漏洞报告方式的完整策略见 [`SECURITY.md`](https://github.com/anubhavg-icpl/orbix/blob/master/SECURITY.md)。
+
+## 报告漏洞
+
+请通过 [github.com/anubhavg-icpl/orbix/security/advisories/new](https://github.com/anubhavg-icpl/orbix/security/advisories/new) 私下报告。不要开公开 issue。请附上版本、平台、复现步骤和影响。
+
+- 确认收到：目标为 3 个工作日。
+- 修复或发布公告：目标为确认后 30 天。
+- 只有最新的稳定版会收到修复。预览版在下一个预览中收到修复；不做向后移植。
+
+## 套接字等于按键权限
+
+本地套接字 API 可以向每个窗格发送输入，包括正在显示审批提示的 agent 窗格。能打开套接字的任何人都可以在你的终端里输入。
+
+- 在 Linux 和 macOS 上，API 套接字在 bind 之后立即以 `0600` 模式创建。
+- 在 Windows 上，命名管道在创建时获得只授予当前用户访问权的 DACL，以及阻止低完整性客户端的完整性标签。提升权限的服务器会拒绝未提升的客户端，除非你用 `orbix server --allow-unelevated-clients` 明确开启。
+
+不要让多个用户共用一个 Orbix 服务器。与 `tmux` 或 `ssh` 一样，每个用户运行自己的服务器。继承你套接字路径的任何东西，例如插件、mod 或 agent，在这方面就是你本人。
+
+## 提示词是不可信输入
+
+agent 会读取仓库、笔记、网页和其他 agent 发来的消息。其中任何一处都可能夹带文字，被 agent 误认为来自你的指令。Orbix 不检查提示词内容。
+
+- `agent.prompt` 和 `agent prompt --wait` 会拒绝向处于 `blocked` 的 agent 发送，并返回 `agent_blocked`，因为文字会落到审批对话框上。`agent.send_keys` 不检查 agent 状态。
+- agent 状态是观察结果，不是授权。误读的 `idle` 并不表示 agent 在等你。发送更多输入前先查看窗格。
+- 保持 agent 自身的权限模式收紧。Orbix 原样传递，不会额外添加任何东西。
+
+## 仓库信任是显式的
+
+Git 拒绝在属于其他用户的仓库中操作。`orbix worktree` 命令遵循这一点，在你传入 `--trust-repository` 之前拒绝此类仓库。该标志只在这一次命令中信任解析后的路径。Orbix 从不修改你的 Git 配置。只有在你核实过仓库后才传入该标志。
+
+## 插件是受信任的代码
+
+插件的构建和运行命令以你的用户身份运行，继承你的环境，并且可以调用完整的 Orbix CLI。Orbix 会校验清单，并在交互式安装前预览命令，但不审查也不沙箱化插件代码。只安装你信任的作者的插件，并固定 `--ref`。参见[插件](/zh-cn/docs/plugins/)。
+
+## Orbix 不沙箱化 agent
+
+审批、沙箱和自动批准设置属于各个 agent，原样传递。Orbix 不在窗格外添加沙箱。如果需要隔离，请在 VM 或容器中运行 agent，或者用宿主机可见的沙箱工具包装它，并设置 `ORBIX_AGENT` 以保持检测有效。参见 [VM 与沙箱包装器](/zh-cn/docs/agents/#虚拟机与沙箱包装器)。
+
+## 哪些数据会离开本机
+
+`orbix` 运行时没有遥测，也没有分析端点。
+
+- 它在后台检查 GitHub 上的新版本，并在应用内通知你。在你运行 `orbix update` 或 `orbix channel set` 之前不会安装任何东西。用 `update.version_check = false` 关闭检查。
+- 更新时从本仓库的 `master` 分支读取 `distribution/latest.json` 或 `distribution/preview.json`，从 GitHub Releases 下载资产，并校验同一清单中公布的 `sha256`。该校验和能发现损坏的下载，但不是独立的签名。参见[验证发行版](/zh-cn/docs/release-integrity/)。
+- 它从 GitHub 获取更新的 agent 检测清单。用 `[update] manifest_check = false` 关闭。
+
+`orbix-app` 增加了几个可选端点，都没有默认值：
+
+- `ORBIX_RELEASES_URL` 启用更新检查。不设置时应用从不检查或下载。
+- `ORBIX_TELEMETRY_URL` 启用发送使用报告。不设置时不发送任何内容。`DO_NOT_TRACK=1` 或 `ORBIX_TELEMETRY=0` 可关闭收集。
+- `ORBIX_FEEDBACK_URL` 启用反馈表单。不设置时表单可以打开但无法发送。
+
+`orbix-app` 中的 mod 是拥有你用户权限的受信任 JavaScript，不是沙箱化的扩展。参见 `orbix-app/docs/security.md`。
