@@ -73,8 +73,6 @@ jobs:
   build:
     needs: validate-release-source
     if: github.repository == 'anubhavg-icpl/orbix'
-    permissions:
-      contents: read
     strategy:
       matrix:
         include:
@@ -103,6 +101,11 @@ jobs:
             name: orbix-windows-x86_64.zip
             libghostty_vt_optimize: ReleaseFast
             libghostty_vt_simd: 'true'
+
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
 
     runs-on: ${{ matrix.os }}
     env:
@@ -194,11 +197,34 @@ jobs:
             throw "Packaged Windows binary has unexpected version identity: $version"
           }
 
+      - name: Stage artifact for attestation
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp -R "$MATRIX_NAME" dist/
+          ls -l dist
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+
+      - name: Generate CycloneDX SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: dist
+          format: cyclonedx-json
+          output-file: dist/${{ matrix.name }}.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/${{ matrix.name }}
+
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.name }}
-          path: ${{ matrix.name }}
+          path: dist
 
   validate-release-inputs:
     needs: validate-release-source
