@@ -75,6 +75,37 @@ fn orchestrate_run_spawns_workers_collects_replies_and_stop_closes_only_its_pane
     assert_eq!(missing.status.code(), Some(1));
     let missing: serde_json::Value = serde_json::from_slice(&missing.stderr).unwrap();
     assert_eq!(missing["error"]["code"], "orchestrate_plan_invalid");
+    // A worker the schema cannot decode is an invalid plan, reported before anything is created.
+    let bad_task = base.join("bad-task.json");
+    fs::write(
+        &bad_task,
+        r#"{"workers":[{"name":"worker-a","kind":"pi"}]}"#,
+    )
+    .unwrap();
+    let bad_task = run_cli_with_env(
+        &socket_path,
+        &["orchestrate", "run", bad_task.to_str().unwrap()],
+        &caller,
+    );
+    assert_eq!(bad_task.status.code(), Some(1));
+    let bad_task: serde_json::Value = serde_json::from_slice(&bad_task.stderr).unwrap();
+    assert_eq!(bad_task["error"]["code"], "orchestrate_invalid_plan");
+    assert!(
+        bad_task["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("missing field `task`"),
+        "{}",
+        bad_task["error"]["message"]
+    );
+    assert_eq!(
+        run_cli_json(&socket_path, &["pane", "list"])["result"]["panes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "an invalid plan creates nothing"
+    );
     let unknown = run_cli(&socket_path, &["orchestrate", "status", "r99"]);
     assert_eq!(unknown.status.code(), Some(1));
     let unknown: serde_json::Value = serde_json::from_slice(&unknown.stderr).unwrap();
@@ -196,6 +227,9 @@ fn orchestrate_run_spawns_workers_collects_replies_and_stop_closes_only_its_pane
     assert!(remaining_ids.contains(&lead_pane.as_str()));
     let after = run_cli_json(&socket_path, &["orchestrate", "status", &run_id]);
     assert_eq!(after["result"]["run"]["status"], "stopped");
+    for worker in after["result"]["run"]["workers"].as_array().unwrap() {
+        assert!(worker["agent_status"].is_null(), "{worker}");
+    }
 
     cleanup_spawned_orbix(orbix, base);
 }

@@ -81,13 +81,14 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
     })
 }
 
-/// A plan the CLI cannot read or parse fails locally with the usual error envelope.
-fn plan_error(message: impl std::fmt::Display) -> std::io::Result<i32> {
+/// A local plan failure (unreadable file, or JSON that is not a valid plan) reports the
+/// usual error envelope without contacting the server.
+fn plan_error(code: &str, message: impl std::fmt::Display) -> std::io::Result<i32> {
     eprintln!(
         "{}",
         serde_json::json!({
             "id": "cli:orchestrate:run",
-            "error": {"code": "orchestrate_plan_invalid", "message": message.to_string()}
+            "error": {"code": code, "message": message.to_string()}
         })
     );
     Ok(1)
@@ -97,20 +98,32 @@ fn run_plan(flags: OrchestrateRunParams) -> std::io::Result<i32> {
     let text = if flags.plan_path == "-" {
         let mut text = String::new();
         if let Err(err) = std::io::stdin().read_to_string(&mut text) {
-            return plan_error(format!("failed to read the plan from stdin: {err}"));
+            return plan_error(
+                "orchestrate_plan_invalid",
+                format!("failed to read the plan from stdin: {err}"),
+            );
         }
         text
     } else {
         match std::fs::read_to_string(&flags.plan_path) {
             Ok(text) => text,
             Err(err) => {
-                return plan_error(format!("failed to read plan {}: {err}", flags.plan_path))
+                return plan_error(
+                    "orchestrate_plan_invalid",
+                    format!("failed to read plan {}: {err}", flags.plan_path),
+                )
             }
         }
     };
+    // A decode failure is an invalid plan like any other, with the field named in the message.
     let mut plan: OrchestrateRunParams = match serde_json::from_str(&text) {
         Ok(plan) => plan,
-        Err(err) => return plan_error(format!("plan is not valid: {err}")),
+        Err(err) => {
+            return plan_error(
+                "orchestrate_invalid_plan",
+                format!("plan is not valid: {err}"),
+            )
+        }
     };
     if flags.no_wait {
         plan.wait = false;
