@@ -1,13 +1,14 @@
 use clap::{ArgGroup, ArgMatches, Command};
 
 use crate::api::schema::agents::{
-    AgentPromptProjection, AgentPromptWaitProjection, AgentReadProjection, AgentRenameProjection,
-    AgentSendKeysProjection, AgentSpawnProjection, AgentStartProjection, AgentWaitProjection,
+    AgentInboxProjection, AgentPromptProjection, AgentPromptWaitProjection, AgentReadProjection,
+    AgentRenameProjection, AgentSendKeysProjection, AgentSendProjection, AgentSpawnProjection,
+    AgentStartProjection, AgentWaitProjection,
 };
 use crate::api::schema::{
-    AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentSpawnParams,
-    AgentStartParams, AgentStatus, AgentTarget, AgentWaitParams, ReadFormat, ReadSource,
-    READ_FORMATS, READ_SOURCES,
+    AgentInboxParams, AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams,
+    AgentSendParams, AgentSpawnParams, AgentStartParams, AgentStatus, AgentTarget, AgentWaitParams,
+    ReadFormat, ReadSource, READ_FORMATS, READ_SOURCES,
 };
 pub(crate) use crate::cli::projection::optional_text;
 use crate::cli::projection::{
@@ -270,6 +271,8 @@ pub(crate) enum Operation {
     Rename(AgentRenameParams),
     Wait(AgentWaitParams),
     Prompt(AgentPromptParams),
+    Send(AgentSendParams),
+    Inbox(AgentInboxParams),
     Start(AgentStartParams),
     Spawn(AgentSpawnParams),
     Attach(Attach),
@@ -303,6 +306,11 @@ pub(crate) fn command() -> Command {
             .args(AgentPromptWaitProjection::arguments().into_iter().map(|arg| arg.requires("wait")))
             .override_usage("orbix agent prompt <TARGET> <TEXT> [OPTIONS]")
             .after_help("If the agent is already blocked, submission is rejected with agent_blocked before any input is sent. When an accepted submission starts from another non-working state, --wait requires an observed working or blocked state within 5000ms; otherwise it returns agent_prompt_stalled. A caller timeout that expires first returns timeout. It then matches idle, done, or blocked by default, or any exact --until state. It does not track turns: if the agent is already working, that active turn's completion may match."))
+        .subcommand(leaf("send", AgentSendProjection::arguments(), "Deliver a message to another agent")
+            .override_usage("orbix agent send <TO> <MESSAGE> [OPTIONS]")
+            .after_help("The message is stored in the recipient's inbox and submitted into its pane as `[message from <sender>] <MESSAGE>` when it is settled (idle/done). Working, blocked, unknown, and still-starting recipients queue it until they settle; --interrupt submits immediately except into blocked agents. The sender is the agent in the calling pane (ORBIX_PANE_ID), else user.\n\nnext: orbix agent inbox --wait"))
+        .subcommand(leaf("inbox", AgentInboxProjection::arguments(), "Read messages addressed to the caller's agent")
+            .after_help("Lists unread messages and marks them read; --all keeps history. --wait blocks until a message exists."))
         .subcommand(leaf("start", AgentStartProjection::arguments(), "Start a supported interactive agent in an existing pane")
             .override_usage("orbix agent start <NAME> --kind <KIND> --pane <ID> [OPTIONS] [-- [AGENT_ARG]...]")
             .after_help("The pane must be at its interactive shell prompt. Success means the expected agent was detected in the same terminal and is ready for input.\n\nnext: orbix agent prompt <TARGET> <TEXT> --wait"))
@@ -332,6 +340,8 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
         "send-keys" => Operation::SendKeys(AgentSendKeysProjection::from_matches(matches)?),
         "rename" => Operation::Rename(AgentRenameProjection::from_matches(matches)?),
         "wait" => Operation::Wait(AgentWaitProjection::from_matches(matches)?),
+        "send" => Operation::Send(AgentSendProjection::from_matches(matches)?),
+        "inbox" => Operation::Inbox(AgentInboxProjection::from_matches(matches)?),
         "prompt" => {
             let mut params = AgentPromptProjection::from_matches(matches)?;
             if params.wait.is_some() {

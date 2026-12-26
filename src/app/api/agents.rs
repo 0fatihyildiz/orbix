@@ -137,7 +137,7 @@ impl App {
     }
 
     /// Runs every check that can reject a prompt without touching the pane.
-    fn validate_agent_prompt(
+    pub(super) fn validate_agent_prompt(
         &self,
         id: String,
         params: &AgentPromptParams,
@@ -206,7 +206,7 @@ impl App {
         })
     }
 
-    fn submit_agent_prompt(
+    pub(super) fn submit_agent_prompt(
         &mut self,
         validated: ValidatedAgentPrompt,
         params: &AgentPromptParams,
@@ -426,7 +426,7 @@ impl App {
     }
 }
 
-struct ValidatedAgentPrompt {
+pub(super) struct ValidatedAgentPrompt {
     id: String,
     ws_idx: usize,
     pane_id: crate::layout::PaneId,
@@ -442,7 +442,7 @@ fn agent_not_ready(id: String, target: &str) -> String {
     )
 }
 
-fn agent_not_found(id: String, target: &str) -> String {
+pub(super) fn agent_not_found(id: String, target: &str) -> String {
     encode_error(
         id,
         "agent_not_found",

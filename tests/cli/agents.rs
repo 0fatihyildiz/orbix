@@ -634,6 +634,197 @@ fn agent_spawn_splits_starts_and_prompts_without_stealing_focus() {
     cleanup_spawned_orbix(orbix, base);
 }
 
+fn prompts_contain(path: &Path, needle: &str) -> bool {
+    fs::read_to_string(path)
+        .map(|prompts| prompts.lines().any(|line| line.contains(needle)))
+        .unwrap_or(false)
+}
+
+#[test]
+fn agent_send_injects_on_settle_and_inbox_tracks_unread() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let bin = base.join("bin");
+    let captured_prompts = base.join("pi-prompts");
+    fs::create_dir_all(&bin).unwrap();
+    let fake_pi = bin.join("pi");
+    fs::write(
+        &fake_pi,
+        format!(
+            "#!/bin/sh\nexport ORBIX_AGENT=pi\n'{0}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-pi --agent pi --state idle >/dev/null\nwhile IFS= read -r prompt; do\n  printf '%s\\n' \"$prompt\" >> '{1}'\ndone\n",
+            env!("CARGO_BIN_EXE_orbix"),
+            captured_prompts.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let lead_pane = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let report = |pane: &str, state: &str| {
+        assert!(run_cli(
+            &socket_path,
+            &[
+                "pane",
+                "report-agent",
+                pane,
+                "--source",
+                "custom:test",
+                "--agent",
+                "pi",
+                "--state",
+                state,
+            ],
+        )
+        .status
+        .success());
+    };
+    report(&lead_pane, "idle");
+    assert!(
+        run_cli(&socket_path, &["agent", "rename", &lead_pane, "lead"])
+            .status
+            .success()
+    );
+    let lead = [("ORBIX_PANE_ID", lead_pane.as_str())];
+
+    let spawned = run_cli_json_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "spawn",
+            "worker",
+            "--kind",
+            "pi",
+            "--timeout",
+            "8000",
+        ],
+        &lead,
+    );
+    let worker_pane = spawned["result"]["pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let worker = [("ORBIX_PANE_ID", worker_pane.as_str())];
+
+    // A settled recipient gets the headered body right away; the sender is the lead's agent.
+    let sent = run_cli_json_with_env(
+        &socket_path,
+        &["agent", "send", "worker", "review the diff"],
+        &lead,
+    );
+    assert_eq!(sent["result"]["type"], "agent_message_sent");
+    assert_eq!(sent["result"]["delivery"], "injected");
+    assert_eq!(sent["result"]["message"]["from"], "lead");
+    assert_eq!(sent["result"]["message"]["to"], "worker");
+    assert_eq!(sent["result"]["message"]["injected"], true);
+    assert!(wait_until(
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        || prompts_contain(&captured_prompts, "[message from lead] review the diff")
+    ));
+
+    // Working recipients queue; the settle transition delivers.
+    report(&worker_pane, "working");
+    let queued = run_cli_json_with_env(
+        &socket_path,
+        &["agent", "send", "worker", "after you finish"],
+        &lead,
+    );
+    assert_eq!(queued["result"]["delivery"], "queued");
+    assert_eq!(queued["result"]["message"]["injected"], false);
+    thread::sleep(Duration::from_millis(300));
+    assert!(!prompts_contain(&captured_prompts, "after you finish"));
+    // Blocked recipients never get injected, even with --interrupt.
+    report(&worker_pane, "blocked");
+    let blocked = run_cli_json_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "send",
+            "worker",
+            "answer the dialog",
+            "--interrupt",
+        ],
+        &lead,
+    );
+    assert_eq!(blocked["result"]["delivery"], "queued");
+    report(&worker_pane, "idle");
+    assert!(wait_until(
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        || {
+            prompts_contain(&captured_prompts, "[message from lead] after you finish")
+                && prompts_contain(&captured_prompts, "[message from lead] answer the dialog")
+        }
+    ));
+
+    // The worker's inbox lists unread messages once, then marks them read.
+    let inbox = run_cli_json_with_env(&socket_path, &["agent", "inbox", "--json"], &worker);
+    assert_eq!(inbox["result"]["type"], "agent_inbox");
+    assert_eq!(inbox["result"]["to"], "worker");
+    assert_eq!(inbox["result"]["unread"], 3);
+    let bodies: Vec<&str> = inbox["result"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["body"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        bodies,
+        ["review the diff", "after you finish", "answer the dialog"]
+    );
+    let read_again = run_cli_json_with_env(&socket_path, &["agent", "inbox"], &worker);
+    assert_eq!(read_again["result"]["unread"], 0);
+    assert_eq!(read_again["result"]["messages"], serde_json::json!([]));
+    let all = run_cli_json_with_env(&socket_path, &["agent", "inbox", "--all"], &worker);
+    assert_eq!(all["result"]["messages"].as_array().unwrap().len(), 3);
+    assert!(all["result"]["messages"][0]["read"].as_bool().unwrap());
+
+    // Agents address the human as `user`; a caller without an agent reads that inbox.
+    let to_user = run_cli_json_with_env(
+        &socket_path,
+        &["agent", "send", "user", "done with the review"],
+        &worker,
+    );
+    assert_eq!(to_user["result"]["delivery"], "inbox");
+    assert_eq!(to_user["result"]["message"]["from"], "worker");
+    let user_inbox = run_cli_json_with_env(&socket_path, &["agent", "inbox"], &[]);
+    assert_eq!(user_inbox["result"]["to"], "user");
+    assert_eq!(
+        user_inbox["result"]["messages"][0]["body"],
+        "done with the review"
+    );
+
+    let self_addressed = run_cli_with_env(
+        &socket_path,
+        &["agent", "send", "lead", "note to self"],
+        &lead,
+    );
+    assert_eq!(self_addressed.status.code(), Some(1));
+    let self_addressed: serde_json::Value = serde_json::from_slice(&self_addressed.stderr).unwrap();
+    assert_eq!(
+        self_addressed["error"]["code"],
+        "agent_message_self_addressed"
+    );
+    let empty = run_cli_with_env(&socket_path, &["agent", "send", "worker", "   "], &lead);
+    let empty: serde_json::Value = serde_json::from_slice(&empty.stderr).unwrap();
+    assert_eq!(empty["error"]["code"], "empty_agent_message");
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
 #[test]
 fn agent_kinds_lists_model_flags_in_json_and_text() {
     let base = unique_test_dir();

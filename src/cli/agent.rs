@@ -1,9 +1,10 @@
 use std::time::{Duration, Instant};
 
 use crate::api::schema::{
-    AgentPromptParams, AgentPromptWaitOptions, AgentReadParams, AgentRenameParams,
-    AgentSendKeysParams, AgentSpawnParams, AgentStartParams, AgentTarget, AgentWaitParams,
-    EmptyParams, ErrorBody, ErrorResponse, Method, PaneProcessInfoParams, PaneTarget, Request,
+    AgentInboxParams, AgentPromptParams, AgentPromptWaitOptions, AgentReadParams,
+    AgentRenameParams, AgentSendKeysParams, AgentSendParams, AgentSpawnParams, AgentStartParams,
+    AgentTarget, AgentWaitParams, EmptyParams, ErrorBody, ErrorResponse, Method,
+    PaneProcessInfoParams, PaneTarget, Request,
 };
 
 const AGENT_START_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -59,6 +60,8 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Rename(params) => agent_rename(params),
         Operation::Wait(params) => agent_wait(params),
         Operation::Prompt(params) => agent_prompt(params),
+        Operation::Send(params) => agent_send(params),
+        Operation::Inbox(params) => agent_inbox(params),
         Operation::Start(params) => agent_start(params),
         Operation::Spawn(params) => agent_spawn(params),
         Operation::Attach(params) => agent_attach(params),
@@ -687,6 +690,22 @@ fn agent_get_request(target: &str, request_id: &str) -> Request {
             target: target.to_owned(),
         }),
     }
+}
+
+fn agent_send(mut params: AgentSendParams) -> std::io::Result<i32> {
+    params.from_pane_id = crate::cli::target::caller_pane_id();
+    super::print_response(&super::send_request(&Request {
+        id: "cli:agent:send".into(),
+        method: Method::AgentSend(params),
+    })?)
+}
+
+fn agent_inbox(mut params: AgentInboxParams) -> std::io::Result<i32> {
+    params.caller_pane_id = crate::cli::target::caller_pane_id();
+    super::print_response(&super::send_request(&Request {
+        id: "cli:agent:inbox".into(),
+        method: Method::AgentInbox(params),
+    })?)
 }
 
 fn agent_rename(params: AgentRenameParams) -> std::io::Result<i32> {

@@ -21,6 +21,8 @@ fn params(args: &[&str]) -> serde_json::Value {
         Operation::Prompt(params) => Method::AgentPrompt(params),
         Operation::Start(params) => Method::AgentStart(params),
         Operation::Spawn(params) => Method::AgentSpawn(params),
+        Operation::Send(params) => Method::AgentSend(params),
+        Operation::Inbox(params) => Method::AgentInbox(params),
         _ => panic!("expected API params"),
     };
     serde_json::to_value(Request {
@@ -213,6 +215,62 @@ fn agent_projection_spawn_defaults_and_overrides() {
         parse(&["spawn", "name", "--kind", "pi", "--wait"]),
         Err(ParseError::Clap(error)) if error.exit_code() == 2
     ));
+}
+
+#[test]
+fn agent_projection_send_and_inbox_flags() {
+    assert_eq!(
+        params(&["send", "worker", "hello there"]),
+        serde_json::json!({"to":"worker", "text":"hello there", "inject":true})
+    );
+    assert_eq!(
+        params(&["send", "worker", "--wait"]),
+        serde_json::json!({"to":"worker", "text":"--wait", "inject":true}),
+        "a flag-shaped message stays text"
+    );
+    assert_eq!(
+        params(&[
+            "send",
+            "worker",
+            "hello",
+            "--wait",
+            "--interrupt",
+            "--timeout",
+            "5000"
+        ]),
+        serde_json::json!({"to":"worker", "text":"hello", "inject":true, "interrupt":true,
+            "wait":true, "timeout_ms":5000})
+    );
+    assert_eq!(
+        params(&[
+            "send",
+            "team-x",
+            "hello",
+            "--team",
+            "--no-inject",
+            "--interrupt"
+        ]),
+        serde_json::json!({"to":"team-x", "text":"hello", "team":true, "inject":false, "interrupt":true})
+    );
+    assert_eq!(params(&["inbox"]), serde_json::json!({}));
+    assert_eq!(
+        params(&["inbox", "--all", "--json"]),
+        serde_json::json!({"all":true})
+    );
+    assert_eq!(
+        params(&["inbox", "--wait", "--timeout=250"]),
+        serde_json::json!({"wait":true, "timeout_ms":250})
+    );
+    for args in [
+        vec!["send", "worker", "hello", "--no-inject", "--wait"],
+        vec!["send", "worker", "hello", "--timeout", "5"],
+        vec!["inbox", "--timeout", "5"],
+    ] {
+        assert!(
+            matches!(parse(&args), Err(ParseError::Clap(error)) if error.exit_code() == 2),
+            "{args:?}"
+        );
+    }
 }
 
 #[test]

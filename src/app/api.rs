@@ -5,6 +5,7 @@ mod agents;
 mod env;
 mod integrations;
 mod layouts;
+mod messaging;
 mod panes;
 pub(crate) mod plugins;
 pub(super) mod responses;
@@ -757,6 +758,21 @@ impl App {
                 },
             });
         }
+
+        // Queued agent messages ride the settle transition; a released agent's inbox goes with it.
+        if let Some(terminal_id) = self
+            .state
+            .workspaces
+            .get(update.ws_idx)
+            .and_then(|ws| ws.terminal_id(update.pane_id))
+            .map(|id| id.to_string())
+        {
+            if update.agent_released {
+                self.state.agent_inboxes.remove(&terminal_id);
+            } else if update.state == crate::detect::AgentState::Idle {
+                self.deliver_pending_agent_messages(update.ws_idx, update.pane_id);
+            }
+        }
     }
 
     pub(crate) fn sync_toast_deadline(
@@ -1164,6 +1180,8 @@ impl App {
                     "agent.prompt is handled asynchronously by the app runtime",
                 );
             }
+            Method::AgentSend(params) => return self.handle_agent_send(request.id, params),
+            Method::AgentInbox(params) => return self.handle_agent_inbox(request.id, params),
             Method::AgentWait(_) => {
                 return responses::encode_error(
                     request.id,

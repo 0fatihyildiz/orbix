@@ -348,7 +348,7 @@ fn subcommand_help_explains_automation_semantics_without_a_server() {
 }
 
 #[test]
-fn removed_wait_and_agent_send_commands_are_rejected() {
+fn removed_wait_command_is_rejected_and_agent_send_parses_locally() {
     let wait = Command::new(env!("CARGO_BIN_EXE_orbix"))
         .args(["wait", "output", "w1:p1", "--match", "ready"])
         .output()
@@ -361,14 +361,23 @@ fn removed_wait_and_agent_send_commands_are_rejected() {
         .unwrap();
     assert!(!String::from_utf8_lossy(&help.stdout).contains("orbix wait <subcommand>"));
 
+    // `agent send` is the agent-to-agent messaging command: it parses locally and only
+    // fails at the transport layer when no server listens on the selected socket.
+    let base = unique_test_dir();
+    fs::create_dir_all(&base).unwrap();
     let send = Command::new(env!("CARGO_BIN_EXE_orbix"))
         .args(["agent", "send", "reviewer", "hello"])
+        .env("ORBIX_SOCKET_PATH", base.join("missing.sock"))
+        .env_remove("ORBIX_CLIENT_SOCKET_PATH")
+        .env_remove("ORBIX_SESSION")
+        .env_remove("ORBIX_PANE_ID")
         .output()
         .unwrap();
-    assert_eq!(send.status.code(), Some(2));
+    cleanup_test_base(&base);
+    assert_eq!(send.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&send.stderr);
-    assert!(stderr.contains("unrecognized subcommand 'send'"));
-    assert!(!stderr.contains("orbix agent send <"));
+    assert!(stderr.contains("\"error\""), "{stderr}");
+    assert!(!stderr.contains("unrecognized subcommand"), "{stderr}");
 }
 
 #[test]

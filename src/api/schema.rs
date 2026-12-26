@@ -92,6 +92,8 @@ operations::define_operations! {
     AgentSpawn(AgentSpawnParams) => "agent.spawn", true, false;
     AgentPrompt(AgentPromptParams) => "agent.prompt", true, false;
     AgentWait(AgentWaitParams) => "agent.wait", false, false;
+    AgentSend(AgentSendParams) => "agent.send", true, false;
+    AgentInbox(AgentInboxParams) => "agent.inbox", false, false;
     PaneSplit(PaneSplitParams) => "pane.split", true, true;
     PaneSwap(PaneSwapParams) => "pane.swap", true, true;
     PaneMove(PaneMoveParams) => "pane.move", true, false;

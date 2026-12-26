@@ -180,6 +180,7 @@ mod tests {
             "agent.start",
             "agent.spawn",
             "agent.prompt",
+            "agent.send",
             "agent.send_keys",
             "pane.split",
             "pane.swap",

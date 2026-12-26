@@ -1228,6 +1228,32 @@
     },
     "request": {
       "$defs": {
+        "AgentInboxParams": {
+          "properties": {
+            "all": {
+              "type": "boolean"
+            },
+            "caller_pane_id": {
+              "description": "The pane the caller runs in; selects the caller agent's inbox, else `user`'s.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeout_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wait": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "AgentPromptParams": {
           "properties": {
             "target": {
@@ -1335,6 +1361,50 @@
           "required": [
             "target",
             "keys"
+          ],
+          "type": "object"
+        },
+        "AgentSendParams": {
+          "properties": {
+            "from_pane_id": {
+              "description": "The pane the caller runs in; identifies the sender.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inject": {
+              "default": false,
+              "type": "boolean"
+            },
+            "interrupt": {
+              "type": "boolean"
+            },
+            "team": {
+              "type": "boolean"
+            },
+            "text": {
+              "type": "string"
+            },
+            "timeout_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "to": {
+              "description": "Live agent name or pane id hosting an agent; `user` addresses the human.",
+              "type": "string"
+            },
+            "wait": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "to",
+            "text"
           ],
           "type": "object"
         },
@@ -5551,6 +5621,38 @@
         {
           "properties": {
             "method": {
+              "const": "agent.send",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentSendParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.inbox",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentInboxParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "pane.split",
               "type": "string"
             },
@@ -6655,6 +6757,26 @@
     },
     "success_response": {
       "$defs": {
+        "AgentDelivery": {
+          "description": "What happened to a message right after `agent.send` stored it.",
+          "oneOf": [
+            {
+              "const": "injected",
+              "description": "Submitted into the recipient pane now.",
+              "type": "string"
+            },
+            {
+              "const": "queued",
+              "description": "Stored; submitted automatically when the recipient next settles.",
+              "type": "string"
+            },
+            {
+              "const": "inbox",
+              "description": "Stored only (`inject: false`).",
+              "type": "string"
+            }
+          ]
+        },
         "AgentInfo": {
           "properties": {
             "agent": {
@@ -6892,6 +7014,50 @@
             "source",
             "source_kind",
             "local_override_shadowing_remote"
+          ],
+          "type": "object"
+        },
+        "AgentMessage": {
+          "description": "One agent-to-agent message as stored in the recipient's inbox.",
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "from": {
+              "description": "Sender identity: the sender's agent name, its pane id, or `user`.",
+              "type": "string"
+            },
+            "id": {
+              "description": "`m<N>`, unique while the server runs.",
+              "type": "string"
+            },
+            "injected": {
+              "description": "The body has been submitted into the recipient pane.",
+              "type": "boolean"
+            },
+            "read": {
+              "description": "The recipient listed it with `agent inbox`.",
+              "type": "boolean"
+            },
+            "to": {
+              "description": "Recipient identity: agent name, pane id, or `user`.",
+              "type": "string"
+            },
+            "ts": {
+              "description": "Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "from",
+            "to",
+            "body",
+            "ts",
+            "injected",
+            "read"
           ],
           "type": "object"
         },
@@ -9675,6 +9841,86 @@
               "required": [
                 "type",
                 "agent"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "agent": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/schemas/success_response/$defs/AgentInfo"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The recipient agent; `null` when the recipient is `user`."
+                },
+                "delivery": {
+                  "$ref": "#/schemas/success_response/$defs/AgentDelivery"
+                },
+                "message": {
+                  "$ref": "#/schemas/success_response/$defs/AgentMessage"
+                },
+                "type": {
+                  "const": "agent_message_sent",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message",
+                "delivery"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "agent": {
+                  "$ref": "#/schemas/success_response/$defs/AgentInfo"
+                },
+                "message": {
+                  "$ref": "#/schemas/success_response/$defs/AgentMessage"
+                },
+                "type": {
+                  "const": "agent_message_delivered",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message",
+                "agent"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "messages": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/AgentMessage"
+                  },
+                  "type": "array"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "agent_inbox",
+                  "type": "string"
+                },
+                "unread": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "type",
+                "to",
+                "unread",
+                "messages"
               ],
               "type": "object"
             },

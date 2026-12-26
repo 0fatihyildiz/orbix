@@ -4,6 +4,7 @@
 //! - `actions.rs` — state mutations (testable without PTYs/async)
 
 pub(crate) mod actions;
+mod agent_inbox;
 mod agent_resume;
 #[cfg(test)]
 mod agent_suspend_tests;
@@ -543,6 +544,7 @@ impl App {
             config_diagnostic,
             toast: None,
             pending_agent_notifications: std::collections::HashMap::new(),
+            agent_inboxes: Default::default(),
             outer_terminal_focus: None,
             prefix_keys,
             headless_size: config.headless_size(),

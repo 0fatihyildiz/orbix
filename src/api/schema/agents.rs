@@ -247,6 +247,86 @@ cli_params! {
     }
 }
 
+/// One agent-to-agent message as stored in the recipient's inbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentMessage {
+    /// `m<N>`, unique while the server runs.
+    pub id: String,
+    /// Sender identity: the sender's agent name, its pane id, or `user`.
+    pub from: String,
+    /// Recipient identity: agent name, pane id, or `user`.
+    pub to: String,
+    pub body: String,
+    /// Unix milliseconds.
+    pub ts: u64,
+    /// The body has been submitted into the recipient pane.
+    pub injected: bool,
+    /// The recipient listed it with `agent inbox`.
+    pub read: bool,
+}
+
+/// What happened to a message right after `agent.send` stored it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentDelivery {
+    /// Submitted into the recipient pane now.
+    Injected,
+    /// Stored; submitted automatically when the recipient next settles.
+    Queued,
+    /// Stored only (`inject: false`).
+    Inbox,
+}
+
+cli_params! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct AgentSendParams => AgentSendProjection {
+        /// Live agent name or pane id hosting an agent; `user` addresses the human.
+        pub to: String => Field::new(String::new()).input(bindings::text_position("to", "TO", 0)),
+        pub text: String => Field::new(String::new()).input(
+            bindings::text_position("text", "TEXT", 1).verbatim(),
+        ),
+        /// The pane the caller runs in; identifies the sender.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub from_pane_id: Option<String> => Field::new(None::<String>),
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub team: bool => Field::new(false).input(boolean("team", true)),
+        #[serde(default)]
+        pub inject: bool => Field::new(true).input(boolean("no-inject", false)),
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub interrupt: bool => Field::new(false).input(boolean("interrupt", true)),
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub wait: bool => Field::new(false).input(Input::flag("wait", |slot, _| {
+            *slot = true;
+            Ok(())
+        }).configure(|arg| arg.conflicts_with("no-inject").help("Wait for injection and the recipient's next settled state"))),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub timeout_ms: Option<u64> => Field::new(None).input(
+            bindings::timeout().configure(|arg| arg.requires("wait")),
+        ),
+    }
+}
+
+cli_params! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct AgentInboxParams => AgentInboxProjection {
+        /// The pane the caller runs in; selects the caller agent's inbox, else `user`'s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub all: bool => Field::new(false).input(boolean("all", true)),
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub wait: bool => Field::new(false).input(boolean("wait", true)),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub timeout_ms: Option<u64> => Field::new(None).input(
+            bindings::timeout().configure(|arg| arg.requires("wait")),
+        ),
+        /// CLI-only: accepted for symmetry; JSON is the only output format.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub json: bool => Field::new(false).input(boolean("json", true)),
+    }
+}
+
 cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct AgentPromptParams => AgentPromptProjection {
