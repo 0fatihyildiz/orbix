@@ -47,7 +47,8 @@ pub(super) fn command() -> Command {
         .subcommand(session_command())
         .subcommand(integration_command())
         .subcommand(plugin_command())
-        .subcommand(orchestrate_command());
+        .subcommand(orchestrate_command())
+        .subcommand(mcp_command());
     configure_help(command, 0)
 }
 
@@ -301,6 +302,10 @@ fn plugin_command() -> Command {
 
 fn orchestrate_command() -> Command {
     super::orchestrate::command()
+}
+
+fn mcp_command() -> Command {
+    super::mcp::command()
 }
 
 fn integration_target_arg() -> Arg {

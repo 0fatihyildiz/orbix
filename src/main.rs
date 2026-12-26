@@ -619,6 +619,7 @@ fn main() -> io::Result<()> {
         println!("       orbix server stop");
         println!("       orbix server reload-config");
         println!("       orbix api <subcommand> ...");
+        println!("       orbix mcp");
         println!("       orbix completion <shell>");
         println!("       orbix config <subcommand> ...");
         println!("       orbix channel <subcommand> ...");
@@ -700,6 +701,10 @@ fn main() -> io::Result<()> {
         println!();
         println!("Advanced commands:");
         println!("  {:<32} Run as headless server", "orbix server");
+        println!(
+            "  {:<32} Serve Orbix tools to MCP clients over stdio",
+            "orbix mcp"
+        );
         println!();
         println!("Options:");
         println!("  --session <name>    Use or create a named persistent session");
