@@ -329,6 +329,9 @@ orbix agent attach <target> [--takeover]
 orbix agent start <name> --kind KIND --pane ID [--timeout MS] [-- <agent-args...>]
 orbix agent explain <target> [--json|--verbose]
 orbix agent explain --file PATH --agent LABEL [--json|--verbose]
+orbix approvals list [--workspace ID] [--team TEAM] [--json]
+orbix approvals wait [--workspace ID] [--team TEAM] [--json] [--timeout MS]
+orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--workspace ID] [--team TEAM]
 ```
 
 エージェントターゲットは、一意なライブエージェント名、または現在そのエージェントをホストしているペイン ID です。ターミナル ID とエージェント kind のラベルだけでは指定できません。`agent start` で起動するエージェントには名前が必須で、手動で起動したエージェントは名前なしのままペイン ID で指定します。
@@ -340,6 +343,8 @@ orbix agent explain --file PATH --agent LABEL [--json|--verbose]
 `agent prompt` は現在の bracketed paste モードを尊重し、working 中でもテキストと遅延した Enter を順序付きの 1 回の送信として書き込みます。`--wait` なしの成功は書き込みの完了を示し、ターンの開始を保証しません。Windows の Codex では Enter の前にペースト境界が送られるため、送信はプロンプトのサイズに依存しません。呼び出し側のタイムアウトには送信時間も含まれます。エージェントがすでに `blocked` の場合は、入力を送信せずに `agent_blocked` を返します。`--wait` を使う場合、別の non-working 状態から受け付けたプロンプトでは、送信後の最大 5 秒間に `working` または `blocked` が観測される必要があります。観測できなければ Orbix は `agent_prompt_stalled` を返し、呼び出し側のタイムアウトが先に切れた場合は通常の `timeout` エラーを返します。これにより、無関係な `idle`、`done`、またはセッションの変化によって待機が誤って完了することを防ぎます。活動を観測した後、要求された最初の安定状態を待ちます。個々のターンは追跡しません。すでに working の場合、進行中ターンの完了が待機を満たすことがあります。`--until` は一致状態を絞り込み、`--wait` なしでは拒否されます。単独の `agent wait` は現在の状態が一致すれば即座に返ります。どちらもデフォルトは `idle`、`done`、`blocked` です。
 
 `idle` と `done` はどちらも入力可能な状態です。CLI/API はサーバーの既読状態を使い、未確認の idle を `done` とします。明示的な `pane focus` / `agent focus` は対象を既読にしますが、読み取りでは変わりません。各 TUI クライアントは表示済みの完了を独立して管理するため、Done バッジが CLI やほかのクライアントと異なる場合があります。`blocked` は承認または質問 UI を Orbix が認識した状態です。`unknown` はエージェントが存在するものの確実に分類できない状態で、作業の成功を意味しません。
+
+`approvals` は、状態が `blocked`（Orbix が承認や質問のダイアログを認識した状態）のライブエージェントを一つの場所に集め、そこから回答するためのコマンド群です。`approvals list` はブロックされた順（エージェントの `state_change_seq`。取得できない場合は `agent list` の順）に、名前（名前がない場合はペイン ID）、ペイン ID、kind、モデル、チーム、ワークスペース、cwd と、`agent read --source detection` から取得したダイアログの末尾 12 行まで（行末の空白は除く）を表示します。`--workspace ID` と `--team TEAM` で絞り込めます。テキスト出力はキューが空のとき `no blocked agents` と表示し、`--json` は `{"id": "cli:approvals:list", "result": {"type": "approvals", "count": N, "approvals": [{"pane_id", "name", "kind", "model", "team", "workspace_id", "cwd", "excerpt"}]}}` を返します。名前・モデル・チーム・cwd がない場合は `null` で、どちらの場合も終了コードは 0 です。`approvals wait` は承認待ちが 1 件できるまで待機し、同じ一覧を表示します。`agent.list` のポーリングは最大で 1 秒に 1 回（間隔は最大 5 秒まで広がります）で、`--timeout MS` を過ぎると `timeout` で失敗し、stdout には何も出力しません。`approvals answer <target> --keys y,enter` は送信の直前に対象がまだ `blocked` であることを再確認してから、`agent send-keys` と同じ語彙のキーを送ります。`--text TEXT` はテキストを 1 キーずつ入力して `enter` を押します（`agent prompt` はブロック中のエージェントを `agent_blocked` で拒否するため、ここでは使えません）。検出は「ブロックされている」ことしかわからず、どのキーが承認なのかはわからないため、既定の回答はありません。`--keys` も `--text` もない `answer` は usage エラー（終了コード 2）です。`agent_not_found`、`agent_target_ambiguous`、`agent_not_blocked` は終了コード 1 です。`answer --all` は `--workspace`/`--team` に一致するブロック中の全エージェントに同じ入力を送り、`agent broadcast` と同様に `{"type": "approvals_answered", "count": <成功数>, "results": [{"to", "ok", "error"?}]}` を返します。対象が失敗しても終了コードは 0 で、`--keys` か `--text` の明示が必須です。保存済み SSH マシンではグローバルの `--machine` プレフィックスを通じて同じコマンドを実行できます。
 
 `agent send-keys` は `enter`、`up`、`esc`、`ctrl+c` などの論理キーを送ります。Orbix は 1 バイトも書き込む前に全キーを検証します。`agent read` は解決されたターミナルストリームを読み、`agent rename` は検出済みエージェントに名前を付けます。
 
