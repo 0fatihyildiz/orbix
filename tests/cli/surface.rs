@@ -595,6 +595,37 @@ fn api_schema_output_writes_bundled_schema_to_file() {
 }
 
 #[test]
+fn root_help_advertises_the_mcp_server_and_mcp_renders_its_help() {
+    let root = Command::new(env!("CARGO_BIN_EXE_orbix"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(root.status.success());
+    assert!(String::from_utf8_lossy(&root.stdout).contains("orbix mcp"));
+
+    let help = Command::new(env!("CARGO_BIN_EXE_orbix"))
+        .args(["mcp", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(stdout.contains("Usage: orbix mcp"), "{stdout}");
+    assert!(stdout.contains("one message per line"), "{stdout}");
+
+    // Like every other command, `mcp` rejects unknown arguments with its usage.
+    let rejected = Command::new(env!("CARGO_BIN_EXE_orbix"))
+        .args(["mcp", "--version"])
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("usage: orbix mcp"),
+        "stderr: {}",
+        String::from_utf8_lossy(&rejected.stderr)
+    );
+}
+
+#[test]
 fn explicit_client_command_respects_nested_guard() {
     let base = unique_test_dir();
     fs::create_dir_all(&base).unwrap();
