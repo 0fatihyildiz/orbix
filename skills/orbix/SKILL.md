@@ -206,6 +206,14 @@ A plan file has `workers` (unique `name`, `kind`, non-empty `task`; optional `mo
 - Use `orchestrate stop` to clean up a run; it closes only the panes that run created, a worktree worker's root pane included (`errors` reports `confirmation_required` when the server refuses). Close nothing else.
 - Inboxes, teams, models, and runs live in server memory and are forgotten on restart.
 
+Blocked agents wait in the approvals queue: `orbix approvals list --json` returns every `blocked` agent with its name, pane id, kind, model, team, workspace, cwd, and an `excerpt` of its dialog, and `orbix approvals wait --timeout <ms>` blocks until one exists (`timeout` otherwise).
+
+`orbix approvals answer <target> --keys <keys>` sends keys in the `agent send-keys` vocabulary after re-checking that the target is still `blocked`; `--text <text>` types the text and presses `enter`. Detection reports only that an agent is blocked, never which key approves: read the excerpt and ask the user before answering a blocked agent unless they asked for batch.
+
+`approvals answer --all` sends the same input to every blocked agent (narrowed by `--workspace`/`--team`) and needs an explicit `--keys` or `--text`; it exits 0 with `count` and per-target `results` even when a target fails.
+
+MCP clients can drive Orbix through `orbix mcp`, a stdio server that exposes the CLI commands as tools (one JSON-RPC message per line; nothing else on stdout).
+
 ## Run an ordinary command in another pane
 
 Create a sibling pane with the same geometry rule, preserve the caller's working directory, and keep user focus unchanged:
