@@ -1,0 +1,311 @@
+---
+title: 智能体编排
+description: 让一个智能体带领其他智能体：指定模型启动工作进程、发送消息、向团队广播，并运行计划文件。
+---
+
+一个主导智能体（lead）可以运行其他智能体作为工作进程（worker），而无需手动拼凑窗格分割和提示。Orbix 提供全部构件：一步启动、每个智能体一个收件箱、用于路由的团队，以及声明式运行所用的计划文件。
+
+- **主导（lead）**：在 Orbix 窗格中运行 `orbix agent ...` 命令的智能体。它的身份是所在窗格中的智能体名（例如 `lead`），没有名字时则是它的窗格 ID。
+- **工作进程（worker）**：主导用 `orbix agent spawn` 启动的智能体。每个都有唯一的名字、一个种类，以及可选的模型。
+- **团队**：智能体上的内存标签，用于一次性寻址多个智能体。
+- **收件箱**：每个智能体终端一个，`user` 有一个全局收件箱。用 `orbix agent inbox` 读取。
+
+消息不会显示在 TUI 中；请用 `orbix agent inbox` 读取。收件箱、团队、模型和运行记录保存在服务器内存中，服务器重启后会丢失。
+
+下面的命令都在标准输出打印一个 JSON 封套。服务器错误在标准错误打印 `{"id": "...", "error": {"code": "...", "message": "..."}}` 并以 1 退出；错误的标志以 2 退出。
+
+## 快速开始
+
+启动两个种类和模型都不同的工作进程。分割发生在调用方窗格旁边，焦点保持不变：
+
+```bash
+orbix agent spawn worker-a --kind codex --model gpt-5.1 --team backend --prompt "Implement X in src/x.rs. Reply to lead with a summary." --wait
+orbix agent spawn worker-b --kind claude --model sonnet --team backend --prompt "Review src/y.rs. Reply to lead with findings." --wait
+```
+
+向一个工作进程发送消息。它处于停驻状态时立即注入，否则排队直到它停驻：
+
+```bash
+orbix agent send worker-a "Review src/api.rs and reply with findings."
+```
+
+在收件箱中等待回复，然后向团队广播：
+
+```bash
+orbix agent inbox --wait --timeout 120000
+orbix agent broadcast "Wrap up and reply with a summary." --team backend
+```
+
+保存一个计划并运行它。Orbix 启动两个工作进程，投递每个任务，等待它们停驻，并打印一份报告：
+
+```bash
+orbix orchestrate run plan.json
+orbix orchestrate status r1
+orbix orchestrate stop r1
+```
+
+智能体名和团队名需匹配 `[a-z][a-z0-9_-]{0,31}`。消息目标是存活智能体的名字，或托管智能体的窗格 ID。
+
+## 种类与模型目录
+
+`orbix agent kinds` 列出每种受支持的交互式种类及其模型标志（`--json` 输出 JSON 封套）。目录与 `--kind` 补全相同：
+
+| 种类 | 可执行文件 | 模型标志 | 默认模型环境变量 |
+| --- | --- | --- | --- |
+| pi | pi | `--model` | — |
+| claude | claude | `--model` | `ANTHROPIC_MODEL` |
+| codex | codex | `--model` | — |
+| gemini | gemini | `--model` | `GEMINI_MODEL` |
+| cursor | cursor-agent（Windows 上为 `.cmd`） | `--model` | — |
+| devin | devin | `--model` | `DEVIN_MODEL` |
+| agy | agy | `--model` | — |
+| cline | cline | `--model` | — |
+| omp | omp | `--model` | — |
+| mastracode | mastracode | — | — |
+| opencode | opencode | `--model` | `OPENCODE_MODEL` |
+| copilot | copilot | `--model` | — |
+| kimi | kimi | `--model` | — |
+| kiro | kiro-cli | `--model` | — |
+| droid | droid | `--model` | — |
+| amp | amp | `--model` | — |
+| grok | grok | `--model` | — |
+| hermes | hermes | `--model` | — |
+| kilo | kilo | `--model` | — |
+| qodercli | qodercli | `--model` | — |
+| qwen | qwen | `--model` | — |
+| letta | letta | `--model` | — |
+| maki | maki | `--model` | — |
+| muse | muse | `--model` | — |
+
+`--model <MODEL>` 把该种类的模型标志和值追加到智能体命令上，紧跟可执行文件之后、任何 `-- <agent-args>` 之前。任何非空字符串都会被接受；Orbix 不校验模型名。`orbix agent start reviewer --kind codex --model gpt-5.1 --pane w1:p2 -- --full-auto` 会运行 `codex --model gpt-5.1 --full-auto`。没有模型标志的种类（`mastracode`）会以 `agent_model_unsupported` 失败；空的 `--model ""` 是用法错误。
+
+默认模型环境变量一列仅供参考：它是智能体自身 CLI 读取默认模型的变量。Orbix 从不设置或读取它，因此不带 `--model` 的启动会使用该 CLI 自行选择的模型。
+
+## 启动工作进程
+
+```bash
+orbix agent spawn <NAME> --kind <KIND> [--model <MODEL>] [--pane <ID>] [--cwd <DIR>] [--direction right|down] [--tab <ID>] [--focus] [--team <T>] [--prompt <TEXT>] [--wait] [--timeout <MS>] [-- <AGENT_ARG>...]
+```
+
+一条命令完成 `pane split` → `agent start` →（`agent tag`）→（`agent prompt`）。默认值保持用户的布局和焦点不变：
+
+- 在调用方窗格（`ORBIX_PANE_ID`）旁边分割；没有调用方窗格时在聚焦窗格旁分割。`--pane` 改为在该窗格旁分割；`--tab` 分割该标签页的聚焦窗格。
+- 新窗格在分割目标窗格的当前工作目录中启动。`--cwd` 可覆盖。
+- `--direction` 默认为 `right`。除非传入 `--focus`，新窗格绝不取得焦点（接受 `--no-focus`，它就是默认值）。
+- `--timeout` 限定智能体启动就绪时间（`>3000` 且 `<=300000` 毫秒，默认 `30000`）。
+- 使用 `--prompt --wait` 时，提示等待遵循 `agent prompt --wait`：5 秒内无活动则 `agent_prompt_stalled`，或 `timeout`，或停驻于 `idle`、`done`、`blocked`。
+
+```json
+{"id":"cli:agent:spawn","result":{"type":"agent_spawned",
+  "pane":{"pane_id":"w1:p2","terminal_id":"...","workspace_id":"w1","tab_id":"w1:t1","focused":false,"cwd":"/repo","...":"PaneInfo"},
+  "agent":{"name":"worker","agent":"codex","model":"gpt-5.1","team":"backend","agent_status":"idle",
+           "interactive_ready":true,"launch_pending":false,"pane_id":"w1:p2","...":"AgentInfo"},
+  "argv":["codex","--model","gpt-5.1"]}}
+```
+
+如果分割后启动失败，spawn 创建的窗格会被关闭，布局中的其他部分不变。如果智能体在启动期间被阻塞，命令返回 `agent_not_ready`，但智能体保留名字，窗格也保留。
+
+## 发送、等待和读取消息
+
+```bash
+orbix agent send <TO> "<MESSAGE>" [--team] [--no-inject] [--interrupt] [--wait] [--timeout <MS>]
+orbix agent inbox [--all] [--wait] [--timeout <MS>] [--json]
+orbix agent broadcast "<MESSAGE>" [--team <T>] [--no-inject] [--interrupt]
+```
+
+- `from` 是调用方窗格中的智能体：有名字时是它的名字，未命名的智能体是调用方的窗格 ID，调用方窗格没有智能体时是 `user`。
+- `to` 是存活智能体的名字，或托管智能体的窗格 ID。`user` 也是合法目标，用于智能体发给人类的消息。使用 `--team` 时，`to` 是团队名。
+- 收件箱在内存中，上限 200 条消息；最旧的会被丢弃。智能体释放窗格或窗格关闭时，收件箱被丢弃。
+- 发给自己会以 `agent_message_self_addressed` 失败。
+
+消息的形状：
+
+```json
+{"id":"m1","from":"lead","to":"worker","body":"Review src/api.rs and reply with findings.",
+ "ts":1761849600123,"injected":false,"read":false}
+```
+
+`id` 是服务器范围的计数器生成的 `m<N>`。`ts` 是 unix 毫秒。`injected` 表示正文已提交到接收方的窗格。`read` 表示接收方已用 `orbix agent inbox` 列出它。
+
+回复只是一条回传的消息。告诉工作进程用发送者的名字作答：
+
+```bash
+orbix agent send lead "Findings: ..."
+```
+
+不带 `--wait` 时，`agent send` 返回投递状态和接收方当前的 `AgentInfo`：
+
+```json
+{"id":"cli:agent:send","result":{"type":"agent_message_sent","delivery":"injected",
+  "message":{"id":"m1","from":"lead","to":"worker","body":"...","ts":1761849600123,"injected":true,"read":false},
+  "agent":{"name":"worker","agent_status":"idle","...":"AgentInfo"}}}
+```
+
+`delivery` 为 `injected`（现已提交）、`queued`（等待接收方停驻）或 `inbox`（`--no-inject`）。使用 `--wait` 时，命令等待注入以及接收方下一个停驻状态，受 `--timeout` 限制，并返回：
+
+```json
+{"id":"cli:agent:send","result":{"type":"agent_message_delivered",
+  "message":{"id":"m1","...":"AgentMessage","injected":true},
+  "agent":{"name":"worker","agent_status":"done","...":"AgentInfo"}}}
+```
+
+`--wait` 先等待接收方停驻，这会触发注入。然后要求在注入后 5000 毫秒内观察到 `working` 或 `blocked` 活动，否则返回 `agent_prompt_stalled`。接着等待下一个停驻的 `idle`、`done` 或 `blocked`。使用 `--interrupt` 时注入是立即的。`timeout` 并不意味着消息未投递；不要盲目重发。
+
+`agent inbox` 列出调用方身份的收件箱，最新的在最后。默认只返回未读消息并把它们标为 `read`。`--all` 返回所有消息且不改变已读状态。`--wait` 阻塞直到至少存在一条消息，受 `--timeout` 限制。JSON 是唯一的输出格式；`--json` 被接受只是为了对称：
+
+```json
+{"id":"cli:agent:inbox","result":{"type":"agent_inbox","to":"lead","unread":1,"messages":[
+  {"id":"m1","from":"worker","to":"lead","body":"Findings: ...","ts":1761849601999,"injected":true,"read":false}
+]}}
+```
+
+`agent broadcast` 发送给除发送者外的每个存活智能体，或使用 `--team` 时发送给团队 `T` 的每个存活成员。每个接收方按 `agent list` 的顺序获得自己的结果，某个接收方失败不会阻止其他接收方。`count` 是 `ok` 结果的数量：
+
+```json
+{"id":"cli:agent:broadcast","result":{"type":"agent_broadcast","team":null,"count":2,"results":[
+  {"to":"worker-a","ok":true,"delivery":"injected","agent_status":"idle",
+   "message":{"id":"m1","from":"lead","to":"worker-a","body":"...","ts":1761849600123,"injected":true,"read":false"}},
+  {"to":"worker-b","ok":true,"delivery":"queued","agent_status":"working",
+   "message":{"id":"m2","from":"lead","to":"worker-b","body":"...","ts":1761849600123,"injected":false,"read":false"}}
+]}}
+```
+
+失败的接收方带 `ok: false`，并以 `error: {code, message}` 对象代替。
+
+## 消息头
+
+已投递的消息以 `[message from <sender>] ` 加正文的形式到达接收方的输入行，通过提示路径作为一次有序提交（感知括号粘贴，先文本后回车）。多行正文在消息头之后保留换行。Orbix 不添加其他任何内容；如何回复由接收方决定。
+
+```text
+[message from lead] Review src/api.rs and reply with findings.
+```
+
+## 投递规则
+
+`agent send` 运行时发生什么取决于接收方的状态：
+
+| `agent send` 运行时接收方的状态 | 默认 | `--interrupt` |
+| --- | --- | --- |
+| `idle` / `done`（已停驻） | 立即注入 → `injected: true` | 立即注入 |
+| `working` | 排队（`injected: false`） | 立即注入 |
+| `blocked`（审批/提问对话框） | 排队——绝不自动注入 | 排队——`--interrupt` 同样被忽略 |
+| `unknown`（存在智能体，状态未分类） | 排队 | 立即注入 |
+| 启动待定（智能体仍在启动） | 排队 | 排队 |
+| `--no-inject` | 只进收件箱，绝不自动投递 | 只进收件箱 |
+
+排队的消息会在接收方下一次停驻（`idle` 或 `done`）时自动投递，最旧的优先，每条各自作为一次提交。排队消息在此之前一直留在收件箱中。如果接收方智能体在投递前退出或被替换，收件箱会被丢弃。`blocked` 绝不自动注入：必须由人清除对话框。
+
+## 团队
+
+```bash
+orbix agent tag <TARGET> --team <T>
+orbix agent tag <TARGET> --clear
+```
+
+团队是用于路由的内存标签：`agent send --team`、`agent broadcast --team` 和 `agent inbox`。它不会在服务器重启后保留。启动时的 `--team` 会在智能体启动后给它打标签。响应是该智能体的 `agent_info`。智能体的启动仍处于待定时不能打团队标签（`agent_launch_pending`），未知团队以 `team_not_found` 失败。
+
+`agent list` 和 `agent get` 只在智能体带标签时显示 `team`，只在以 `--model` 启动时显示 `model`。智能体退出、释放或被替换时，两者会随其名字一起清除。
+
+## 运行计划
+
+```bash
+orbix orchestrate run <plan.json|-> [--no-wait] [--timeout <MS>]
+orbix orchestrate status <RUN-ID>
+orbix orchestrate stop <RUN-ID>
+```
+
+`-` 从标准输入读取计划。计划为每个工作进程指定名字、种类和模型，以及要发送的任务：
+
+```json
+{
+  "team": "backend",
+  "layout": "auto",
+  "wait": true,
+  "timeout": 600000,
+  "workers": [
+    {"name": "worker-a", "kind": "codex", "model": "gpt-5.1", "cwd": "/repo",
+     "task": "Implement X in src/x.rs. Reply with a summary."},
+    {"name": "worker-b", "kind": "claude", "worktree": {"branch": "orch/worker-b", "base": "main"},
+     "task": "Review the diff on branch orch/worker-b and reply with findings.",
+     "args": ["--permission-mode", "plan"]}
+  ]
+}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `workers` | 必填，至少一个。每个都有唯一的 `name`、必填的 `kind` 和必填的非空 `task`。 |
+| `model` | 可选模型，作为该种类的模型标志传入。 |
+| `cwd` | 工作进程的可选工作目录。 |
+| `args` | 可选的智能体原生参数，在 `--` 之后传入。 |
+| `worktree` | 可选。字符串即分支名，或传入对象 `{branch?, path?, base?, label?}` 给 `worktree.create`。工作进程在新 worktree 工作区的根窗格启动，而不是分割窗格。 |
+| `team` | 打在每个工作进程上的标签。默认无。 |
+| `layout` | `auto`（默认）、`right` 或 `down`。 |
+| `wait` | 默认 `true`。打印前等待每个工作进程停驻。 |
+| `timeout` | 允许用于就绪和停驻的毫秒数。默认无。 |
+
+CLI 标志覆盖计划：`--no-wait` 强制 `wait: false`，`--timeout` 覆盖 `timeout`。
+
+使用 `layout: auto` 时，第一个工作进程把调用方窗格向右分割，之后每个工作进程分割前一个工作进程的窗格向下，于是主导在左侧，工作进程在右侧堆叠。`right` 和 `down` 把调用方窗格沿该方向反复分割。带 `worktree` 的工作进程不做分割。
+
+Orbix 创建 worktree，启动所有工作进程，用 `agent send` 发送每个 `task`（工作进程仍在启动时排队），等待每个工作进程停驻（`idle`、`done`、`blocked` 或退出），收集每条回复，并打印一份以工作进程名字为键的报告：
+
+```json
+{"id":"cli:orchestrate:run","result":{"type":"orchestrate_report","run_id":"r1","status":"done",
+  "workers":{
+    "worker-a":{"name":"worker-a","pane_id":"w1:p2","state":"done","reply":"Implemented X ...","reply_source":"inbox","error":null},
+    "worker-b":{"name":"worker-b","pane_id":"w1:p3","state":"blocked","reply":"...","reply_source":"read","error":null}
+  }}}
+```
+
+工作进程的 `reply` 是任务投递后它发给调用方的最新一条收件箱消息（`reply_source: "inbox"`）。否则是 `agent read --source recent-unwrapped` 的最后 40 行（`reply_source: "read"`），两者都没有时为 `null`。
+
+使用 `--no-wait` 时，运行立即打印，服务器在后台投递任务：
+
+```json
+{"id":"cli:orchestrate:run","result":{"type":"orchestrate_run","run":{
+  "run_id":"r1","team":"backend","status":"running","created_at":1761849600000,
+  "workers":[{"name":"worker-a","kind":"codex","model":"gpt-5.1","pane_id":"w1:p2","terminal_id":"...",
+              "workspace_id":"w1","cwd":"/repo","task":"...","agent_status":"idle",
+              "task_delivery":"injected","reply":null,"reply_source":null,"error":null}],
+  "report":null}}}
+```
+
+运行的 `status` 起初为 `running`，所有工作进程停驻后为 `done`，超时先到时为 `timed_out`（报告是不完整的，工作进程继续运行），`orchestrate stop` 之后为 `stopped`。单个工作进程的 `error`（例如窗格在停驻前关闭时的 `agent_not_found`）绝不中止其他工作进程。无法启动的工作进程会中止整个运行：已创建的工作进程窗格被关闭，命令以 `orchestrate_spawn_failed` 失败。
+
+`orchestrate status` 打印同一个运行，带有每个工作进程的实时 `agent_status`，以及完成后的报告。运行记录只存在于内存中。`orchestrate stop` 只关闭该运行创建的窗格，其他所有窗格不受影响：
+
+```json
+{"id":"cli:orchestrate:stop","result":{"type":"orchestrate_stopped","run_id":"r1","status":"stopped",
+  "closed":["w1:p2","w1:p3"],"errors":{}}}
+```
+
+`errors` 把无法关闭的窗格 ID 映射到错误码。用户已经关闭的工作进程窗格会被跳过。停止一个已结束的运行只会报告其状态。
+
+## 错误码
+
+以下全部以 1 退出：
+
+| 错误码 | 含义 |
+| --- | --- |
+| `agent_model_unsupported` | 该种类没有模型标志（`mastracode`）。 |
+| `invalid_agent_team` | 团队名不匹配 `[a-z][a-z0-9_-]{0,31}`。 |
+| `agent_message_self_addressed` | `to` 解析为发送者自己。 |
+| `empty_agent_message` | 消息正文为空或仅空白。 |
+| `team_not_found` | `--team` 目标没有存活成员。 |
+| `agent_not_running` | 等待期间接收方窗格已关闭。 |
+| `orchestrate_invalid_plan` | 计划在结构上无效（没有工作进程、名字重复等）。 |
+| `orchestrate_plan_invalid` | 计划文件或标准输入无法读取，或不是有效 JSON。 |
+| `orchestrate_spawn_failed` | 工作进程无法启动；运行已中止。 |
+| `orchestrate_run_not_found` | 未知的运行 ID。 |
+
+`agent send` 还可能以 `agent_not_found`、`agent_target_ambiguous`、`timeout` 和 `agent_prompt_stalled` 失败。`agent spawn` 返回 `agent start` 的错误（`invalid_agent_name`、`unsupported_agent_kind`、`agent_name_taken`、`agent_pane_busy`、`agent_pane_unavailable`、`agent_start_failed`、`agent_not_ready` 等），外加 `invalid_agent_argument`、`invalid_agent_timeout`、`pane_not_found` 和 `pane_split_failed`。
+
+## 安全
+
+- 绝不抢焦点。不带 `--focus` 启动；除非你要求，新窗格绝不取得焦点。
+- 只关闭你创建的东西。`orchestrate stop` 只关闭运行自己的窗格；不要关闭其他窗格。
+- `blocked` 绝不自动注入，即使带 `--interrupt`。必须由人清除对话框；把消息排队并询问。
+- `timeout` 不代表未投递。消息仍处于排队或已投递状态，重发前先读取智能体的收件箱和屏幕。
+- `unknown` 状态的智能体只在 `--interrupt` 时才接收消息。
+- 收件箱、团队、模型和运行记录在服务器内存中；服务器重启后会丢失。
