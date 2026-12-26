@@ -22,6 +22,10 @@ Orbix 的安全边界是你的操作系统用户账户。以该用户身份运�
 
 不要让多个用户共用一个 Orbix 服务器。与 `tmux` 或 `ssh` 一样，每个用户运行自己的服务器。继承你套接字路径的任何东西，例如插件、mod 或 agent，在这方面就是你本人。
 
+## `orbix mcp` 是 stdio 上的 CLI
+
+`orbix mcp` 把 Orbix CLI 作为工具公开给启动它的 MCP 客户端：stdin 和 stdout 上每行一条 JSON-RPC 消息，没有网络监听。它以你的用户身份对着同一个套接字运行，因此凡能在你的账户下启动它的人都能运行每一条 CLI 命令，包括 `agent send-keys` 和 `approvals answer`。只向信任的客户端注册它：客户端配置等同于按键权限。工具调用一次只运行一个，关闭 stdin 会取消正在运行的调用。
+
 ## 提示词是不可信输入
 
 agent 会读取仓库、笔记、网页和其他 agent 发来的消息。其中任何一处都可能夹带文字，被 agent 误认为来自你的指令。Orbix 不检查提示词内容。
@@ -29,6 +33,19 @@ agent 会读取仓库、笔记、网页和其他 agent 发来的消息。其中�
 - `agent.prompt` 和 `agent prompt --wait` 会拒绝向处于 `blocked` 的 agent 发送，并返回 `agent_blocked`，因为文字会落到审批对话框上。`agent.send_keys` 不检查 agent 状态。
 - agent 状态是观察结果，不是授权。误读的 `idle` 并不表示 agent 在等你。发送更多输入前先查看窗格。
 - 保持 agent 自身的权限模式收紧。Orbix 原样传递，不会额外添加任何东西。
+
+## 智能体之间的消息是不可信输入
+
+`agent send` 和 `agent broadcast` 把消息存入接收者的收件箱，并通过提示路径以 `[message from <sender>] <body>` 的形式提交。头部只是标明发送者，不是身份验证，而发送者本身也可能是一个正在遵循它在别处读到的文字的智能体。
+
+- 只有当接收者是 `idle` 或 `done` 且不在启动中时才会注入。`working` 或 `unknown` 的接收者会把消息排队到它落定；`--interrupt` 会立即提交到 `working` 或 `unknown` 的智能体。
+- `blocked` 的智能体永远不会被注入，无论是否带 `--interrupt`，因为这些文字可能成为审批对话框的回答。消息在收件箱里等待人工处理。
+- 收件箱存在于服务器内存中，每个智能体最多 200 条，在智能体从窗格释放时丢弃。服务器重启后什么都不保留。
+- 由 `agent spawn` 或 `orchestrate run` 启动的工作进程和其他智能体一样：它的回复是它产生的输出，不是经过核实的结果。
+
+## `approvals answer` 会向审批对话框输入
+
+`approvals answer <target> --keys <keys>` 在重新确认目标仍处于 `blocked` 后发送按键，`--text <text>` 输入文本并按下 `enter`。检测只能说明智能体被阻塞，永远不知道哪个按键表示同意，因此没有默认回答。只在明确要求时运行它，先阅读 `approvals list` 打印的 `excerpt`，并把 `--all` 当作向匹配过滤器的每一个阻塞中智能体输入同样的回答。
 
 ## 仓库信任是显式的
 
@@ -41,6 +58,15 @@ Git 拒绝在属于其他用户的仓库中操作。`orbix worktree` 命令遵�
 ## Orbix 不沙箱化 agent
 
 审批、沙箱和自动批准设置属于各个 agent，原样传递。Orbix 不在窗格外添加沙箱。如果需要隔离，请在 VM 或容器中运行 agent，或者用宿主机可见的沙箱工具包装它，并设置 `ORBIX_AGENT` 以保持检测有效。参见 [VM 与沙箱包装器](/zh-cn/docs/agents/#虚拟机与沙箱包装器)。
+
+## 夜间模式无人值守地运行智能体
+
+`orbix night run` 在各自的任务文件夹中无头启动每一个已安装的编码智能体，没有人在看。请把一个夜晚当作对同一段文字的一次无人值守的 `agent prompt`。
+
+- 挖掘出的笔记、会话和 issue 在成为点子或提示之前会先脱敏：密钥、令牌、密码和邮箱地址变成 `[redacted]`。匹配基于模式，不能捕获所有内容；你用 `orbix night pin` 固定的文字是你自己的，不会脱敏。
+- Claude Code、Antigravity CLI 和 Copilot CLI 通过各自的标志收到拒绝列表（`git push`、`gh`、`npm publish`、`cargo publish`，再加上 `night.deny`）；Codex 在它的 `workspace-write` 沙箱中运行；Gemini CLI、Qwen、Cursor、Grok、OpenCode、Droid 和 Amp 得不到拒绝列表（Gemini CLI 以 `--approval-mode yolo` 运行，Qwen 以 `--yolo` 运行），会按读到的内容行动。
+- 对你某个仓库的修复在本地分支（`orbix/night/<date>-<task>`）的 git worktree 中进行；Orbix 从不推送它。检查点提交和 worktree 会跳过你的 git 钩子，所以合并前先在该分支上运行你的检查。
+- `orbix night serve` 只监听 `127.0.0.1`，不存储任何东西。
 
 ## 哪些数据会离开本机
 

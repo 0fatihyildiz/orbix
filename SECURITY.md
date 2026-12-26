@@ -53,6 +53,10 @@ The local socket API can send input to every pane, including panes running an ag
 
 Never run one Orbix server for multiple users. Each user should run their own server, as with `tmux` or `ssh`.
 
+### `orbix mcp` is the CLI over stdio
+
+`orbix mcp` exposes the Orbix CLI as tools to whichever MCP client starts it: one JSON-RPC message per line on stdin and stdout, with no network listener. It runs as your user against the same socket, so anyone who can start it under your account can run every CLI command, including `agent send-keys` and `approvals answer`. Register it only with clients you trust: the client configuration is keystroke access. Tool calls run one at a time, and closing stdin cancels the running call.
+
 ### Prompts and agent input are untrusted text
 
 Agents read repositories, notes, web pages, and messages from other agents. Any of those can carry instructions that an agent mistakes for its operator's. Orbix does not inspect prompt text.
@@ -60,6 +64,19 @@ Agents read repositories, notes, web pages, and messages from other agents. Any 
 - `agent.prompt` and `agent.prompt --wait` refuse to send to an agent whose state is `blocked`, returning `agent_blocked`, because a prompt then would land on an approval dialog. Other input paths such as `agent.send_keys` do not check agent state.
 - Agent state is an observation, not an authorization. A misread `idle` does not mean the agent is waiting for you; inspect the pane before you send more.
 - Treat text an agent produces, and text that reaches an agent through another agent, as content, not commands.
+
+### Agent-to-agent messages are untrusted input
+
+`agent send` and `agent broadcast` store the message in the recipient's inbox and submit it through the prompt path as `[message from <sender>] <body>`. The header names the sender; it is not authentication, and the sender is an agent that may itself be following text it read somewhere else.
+
+- Injection happens only when the recipient is `idle` or `done` and not still launching. A `working` or `unknown` recipient queues the message until it settles; `--interrupt` submits into a `working` or `unknown` agent right away.
+- A `blocked` agent is never injected, with or without `--interrupt`, because the text could answer an approval dialog. The message waits in the inbox for the human.
+- Inboxes live in server memory, bounded at 200 messages per agent, and are dropped when the agent is released from its pane. Nothing survives a server restart.
+- A worker started by `agent spawn` or `orchestrate run` is an agent like any other: its reply is output it produced, not a verified result.
+
+### `approvals answer` types into approval dialogs
+
+`approvals answer <target> --keys <keys>` sends keys to a `blocked` agent after re-checking that it is still blocked, and `--text <text>` types the text and presses `enter`. Detection reports that an agent is blocked, never which key approves, so there is no default answer. Run it only on an explicit request, after reading the `excerpt` that `approvals list` prints, and treat `--all` as typing the same answer into every blocked agent that matches the filter.
 
 ### Repository trust is explicit
 
@@ -72,6 +89,15 @@ A plugin's build and runtime commands run as your user, inherit your environment
 ### Orbix does not sandbox agents
 
 Permission and approval flags (`--dangerously-skip-credentials`, sandbox profiles, auto-approve settings) belong to each agent and are passed through unchanged. Orbix adds no sandbox around a pane. If you need isolation, run the agent inside a VM or container, or use a host-visible sandbox wrapper; `ORBIX_AGENT` can label that wrapper so detection still works. See [VMs and sandbox wrappers](https://github.com/anubhavg-icpl/orbix/blob/master/docs/next/website/src/content/docs/agents.mdx).
+
+### Night mode runs agents unattended
+
+`orbix night run` starts every installed coding agent headless in its own task folder, with no one watching. Treat a night as an unattended `agent prompt` on the same text.
+
+- Mined notes, sessions, and issues are redacted before the text becomes an idea or a prompt: keys, tokens, passwords, and email addresses become `[redacted]`. The match is pattern-based and does not catch everything, and text you pin with `orbix night pin` is yours and is not redacted.
+- Claude Code, Antigravity CLI, and Copilot CLI receive a deny list (`git push`, `gh`, `npm publish`, `cargo publish`, plus `night.deny`) through their own flags; Codex runs in its `workspace-write` sandbox; Gemini CLI, Qwen, Cursor, Grok, OpenCode, Droid, and Amp get no deny list (Gemini CLI runs with `--approval-mode yolo`, Qwen with `--yolo`) and act on what they read.
+- A fix to one of your repositories is made in a git worktree on a local branch (`orbix/night/<date>-<task>`); Orbix never pushes it. Checkpoint commits and the worktree skip your git hooks, so run your checks on the branch before merging it.
+- `orbix night serve` listens on `127.0.0.1` only and stores nothing.
 
 ### Network and data leaving the machine
 
