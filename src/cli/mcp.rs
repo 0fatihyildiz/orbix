@@ -2,6 +2,7 @@
 
 mod protocol;
 mod serve;
+mod tools;
 
 use clap::Command;
 

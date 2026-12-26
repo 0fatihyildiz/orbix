@@ -3,6 +3,8 @@
 
 use serde_json::{json, Map, Value};
 
+use super::tools;
+
 pub(crate) const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", LATEST_PROTOCOL_VERSION];
 
@@ -63,6 +65,7 @@ impl Session {
                 Action::Respond(error(id, SERVER_NOT_INITIALIZED, "Server not initialized"))
             }
             "ping" => Action::Respond(response(id, json!({}))),
+            "tools/list" => Action::Respond(response(id, tools::list())),
             _ => Action::Respond(error(
                 id,
                 METHOD_NOT_FOUND,
@@ -243,6 +246,15 @@ mod tests {
                 init_result(LATEST_PROTOCOL_VERSION)
             ]
         );
+    }
+
+    #[test]
+    fn tools_list_is_the_tool_table() {
+        let out = script(&initialized(&[request(1, "tools/list", Value::Null)]));
+        let response: Value = serde_json::from_str(&out[1]).unwrap();
+        assert_eq!(response["id"], 1);
+        assert_eq!(response["result"], tools::list());
+        assert!(response["result"]["tools"].as_array().unwrap().len() >= 20);
     }
 
     #[test]
