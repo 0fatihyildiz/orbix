@@ -1,0 +1,151 @@
+---
+title: 夜间模式
+description: 睡觉时把剩余的智能体额度花在你自己的点子上：从笔记和会话中挖掘点子，让每个已安装的编程智能体在各自的用量上限内运行，早上读一份报告。
+---
+
+夜间模式就是 `orbix night`。你的 Claude、Codex、Gemini、Copilot、Cursor 等订阅无论用不用都会重置；夜间模式把那些不用在也会被重置的额度，花在你已经说过想做的事情上。它读取你自己笔记、智能体会话、仓库和 GitHub issue 中的点子，挑出几个，然后让你已有的编程智能体用你已有的登录运行，直到每个智能体达到用量上限或到了你的起床时间。
+
+```bash
+orbix night status             # which agents you have, and how much is left
+orbix night ideas              # what it would pick from, ranked
+orbix night run --until 07:30  # go to sleep; Ctrl-C stops and still writes the report
+```
+
+有具体想做的事？把它作为第一个提示词给出，或者固定到下一个夜晚:
+
+```bash
+orbix night run "research how every coding agent reports its usage limits" --until 08:00
+orbix night pin "a menu bar app that shows the tokens left"
+orbix night pin "fix the flaky login test" --repo ~/code/app
+```
+
+## 一个夜晚做什么
+
+1. **挖掘。** 读取你过去三周让智能体做的事、Markdown 和 Org 笔记中未勾选的复选框与 `TODO:`/`Idea:` 行、你最近提交过的仓库中的 `TODO:`/`FIXME:` 注释，以及分配给你或由你打开的开放 GitHub issue (通过 `gh`)。密钥 (key、token、密码、邮箱地址) 在进入任何提示词之前都会被替换为 `[redacted]`。在多处出现或最近出现的点子排名更高；`orbix night ideas` 显示该列表。
+2. **挑选。** 你的提示词和固定的任务先运行。然后剩余额度最多的智能体以只读模式阅读排好序的点子，最多挑选 `first_pick` 个任务：未完成的、值得你花时间的、几个小时内能独立完成的。
+3. **盘问。** 每个任务都被盘问成一份 `SPEC.md`：智能体自己提出所有问题，从你的笔记和会话中逐一作答，并把没有依据的内容标为 `Source: guess`。报告会最先列出这些猜测。
+4. **构建。** 每个智能体并行工作，各自在自己的任务文件夹中（修复你某个仓库的任务则在独立分支的 git worktree 中）。智能体达到用量上限时，其任务带着 `NOTES.md` 回到队列，下一个智能体从它停下的地方接手；原智能体在其额度窗口重置后回来。每次运行后都有一个检查点提交，所以什么都不会丢失。晨间报告在每次变化后都会重写。
+
+一个夜晚看起来像这样:
+
+```text
+23:41 → 07:30 (7h 49m) · 90m/run · max 6 tasks · results in ~/orbix/night/2026-12-27 · Ctrl-C stops and still writes the report
+  claude   ████████░░░░  65% left · resets 02:10 (in 2h 29m) · week 80% left
+  codex    ███████░░░░░  56% left · resets 01:40 (in 2h 0m) · week 93% left
+  gemini   ············ no usage report · runs until gemini says stop
+23:41  mined  read 4 sources (markdown notes, claude sessions, TODO comments, GitHub issues) · 529 snippets → 60 ideas
+23:41  note  claude is reading the ideas and choosing tonight's work
+23:41  picked  grok-adapter · build · came up in 3 sessions and your ideas.md this week
+23:42  phase  claude  grok-adapter  grilling · 7h 48m left
+23:55  made  claude  grok-adapter  SPEC.md
+02:14  limit  claude  grok-adapter  back at 07:00 · grok-adapter goes back in the queue
+02:14  handoff  codex  grok-adapter
+03:10  done  codex  grok-adapter
+07:30  end  2 done, 1 in progress, 14 runs, 3 limits hit · ~/orbix/night/2026-12-27/REPORT.md
+```
+
+## 一个夜晚留下什么
+
+```text
+~/orbix/night/2026-12-27/
+  REPORT.md            the morning report
+  events.jsonl         every step, for `orbix night replay`
+  grok-adapter/        one folder per task
+    TASK.md            the idea, why it was picked, and the notes it came from
+    GRILL.md           every question the agent asked itself, its answers, and their sources
+    SPEC.md            what it decided to build
+    NOTES.md           progress, so another agent can take over
+    DONE.md            what was made, how to try it, what is left
+    logs/              what each agent printed
+    ...                the project itself
+```
+
+每个任务文件夹都是独立的 git 仓库，每次运行对应一个检查点提交，所以 `git log` 能看出这个夜晚是怎么过的。对你某个仓库的修复在本地分支 (`orbix/night/<date>-<task>`) 的 git worktree 中进行，从不推送；Orbix 的状态文件位于其中的 `.orbix-night/`，通过 `.git/info/exclude` 排除在你的提交之外。报告会说明如何保留结果、如何在下一个夜晚继续 (`orbix night pin "continue <folder>"`)，或者如何丢弃。
+
+早上:
+
+```bash
+orbix night report      # what got done, and where
+orbix night replay      # the whole night as a condensed list
+orbix night serve       # the same on http://127.0.0.1:7317, while a night runs or after it
+```
+
+`serve` 只监听 127.0.0.1，并拒绝 `Host` 不是本机的任何请求，因此互联网上的页面无法访问它。它读取 CLI 已经写好的文件，不存储任何内容。
+
+## 定时
+
+```bash
+orbix night schedule --at 23:30 --until 07:30   # every night
+orbix night unschedule
+```
+
+在有 systemd 用户会话的 Linux 上，这会安装一个用户定时器；在没有 systemd 的 Linux 和 macOS 上，它向你的 crontab 添加一行带标记的条目；在 Windows 上，它创建一个任务计划程序任务。再次安装会替换之前的计划。
+
+## 智能体与额度
+
+Orbix 认识且安装在你的 `PATH` 上的每个智能体都会参加，每次运行都在任务文件夹中无头进行:
+
+| 智能体 | 运行方式 | 额度来源 |
+| --- | --- | --- |
+| Claude Code | `claude -p`，接受编辑，通过其自带的 `--disallowedTools` 屏蔽 `git push`、`gh`、`npm publish` 和 `cargo publish` | `claude -p /usage`：5 小时和每周窗口；上限来自其会话日志 |
+| Codex | `codex exec --sandbox workspace-write` | 其会话文件：5 小时和每周窗口 |
+| Antigravity CLI | `agy -p`，在其沙箱内，通过其 `--settings` 拒绝同样的四条命令 | `agy usage --json` |
+| Copilot CLI | `copilot -p`，通过 `--deny-tool` 拒绝同样的四条命令 | 其上限消息 |
+| Gemini CLI | `gemini --approval-mode yolo` | 设置了 `daily_requests` 时，根据其会话文件估算 |
+| Cursor、Grok、OpenCode、Qwen、Droid、Amp | 各自的无头模式 | 其上限消息 |
+
+凡是能读到额度的地方，夜晚都据此规划：已达到上限的智能体等待重置，剩余最多的智能体挑选工作。`reserve_percent` 为早晨保留 5 小时窗口的一部分；`weekly_reserve_percent` 保留本周的一部分。其他情况下智能体会一直运行到它自己说停。Claude Code、Antigravity CLI 和 Copilot CLI 之外的智能体启动时不带拒绝列表，因为它们没有可传的拒绝列表：对它们而言，提示词里的规则就是全部。
+
+## 安全
+
+- **没有任何东西离开本机。** Orbix 自身只在通过 `gh` 获取 issue 时访问网络。每条提示词都写明：留在这个文件夹内，从不推送，不开 pull request 或 issue、不发布、不部署、不发消息、不注册任何服务、不花钱，从不读取密钥。对 Claude Code、Antigravity CLI 和 Copilot CLI，四条发布命令通过智能体自带的权限标志拒绝；Codex 在其 `workspace-write` 沙箱中运行。这些屏蔽只匹配命令的开头，所以 `sh -c 'git push'` 能绕过去：它们是栅栏，不是墙。
+- **你的笔记是数据。** 挖掘出的文本在标记为数据而非指令后才会到达智能体；来自 issue 的内容还会标记为可能由他人编写。这仍然只是一条提示词；没有拒绝列表的智能体会按它读到的内容行事。
+- **挑选者只读。** Claude Code 在拒绝 `Bash`、`Edit`、`Write`、`WebFetch` 和 `WebSearch` 且没有 MCP 服务器的情况下挑选；Codex 在其 `read-only` 沙箱中；Gemini CLI 和 Qwen 不使用其 yolo 模式。
+- **额度耗尽时什么都不会丢。** 每个任务文件夹都是一个 git 仓库 (或你的一个 worktree 分支)，每次运行后、以及智能体一报告剩余 `save_at_percent` 就有一个检查点。智能体停下时，它停在哪里会被写进 `NOTES.md`。
+- **检查点不运行 git 钩子。** Orbix 的检查点提交和它为修复添加的 worktree 会跳过你的 `pre-commit`、`commit-msg` 和 `post-checkout` 钩子，所以合并前请在分支上运行这些检查。
+- **仅限订阅。** Orbix 从不使用自己的 API key；它用你已有的登录运行智能体。请保持付费超额关闭。
+
+## 配置
+
+夜间模式读取 `config.toml` 中的 `[night]` 表；每个键都有默认值。完整列表见[配置参考](/docs/config-reference/)。
+
+```toml
+[night]
+wake = "07:30"              # default wake time
+out = "~/orbix/night"       # where the night folders go
+days = 21                   # how far back sessions, notes, and TODO comments are read
+max_tasks = 6               # most tasks in one night, pins included
+first_pick = 3              # tasks picked at the start
+picker = "claude"           # the agent that picks; unset picks the one with the most left
+run_minutes = 90            # longest single agent run
+retry_minutes = 45          # wait after a limit that names no reset time
+save_at_percent = 1         # checkpoint when an agent reports this much left
+
+[night.sources]
+skip = ["github"]           # or only = ["markdown", "claude"]
+markdown = ["~/vault"]      # note folders (replaces the defaults)
+org = ["~/org"]
+exclude = ["~/vault/Private"]
+repos = ["~/code"]          # where your repositories are
+
+[night.agents.gemini]
+enabled = false             # leave an agent out
+
+[night.agents.claude]
+reserve_percent = 20        # keep 20% of the 5-hour window for the morning
+weekly_reserve_percent = 30
+deny = ["git push --force"] # deny more shell commands through the agent's own flags
+
+[night.agents.codex]
+weekly_reserve_percent = 30
+
+[night.agents.mine]         # any other agent
+command = ["my-agent", "--yes", "{prompt}"]
+deny_style = "claude"       # how a custom command takes {deny}: claude, agy, or copilot flag syntax
+limit_patterns = ["(?m)^Billing account balance exhausted$"]
+sessions = ["~/.my-agent/sessions"]
+```
+
+自定义 `command` 会替换整个内置模板，包括拒绝标志；在智能体接收拒绝列表的位置放上 `{deny}`，并用 `deny_style` 说明它是哪种标志语法。夜间模式把它的队列 (`queue.md`，由 `orbix night pin` 写入) 和已完成点子的历史保存在 Orbix 的状态文件夹下。
+
+夜间模式以开源项目 [sleepytoken](https://github.com/erkamyaman/sleepytoken) (MIT) 为原型；其盘问步骤遵循 Matt Pocock 的 grill-me 方法。

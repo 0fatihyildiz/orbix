@@ -84,6 +84,31 @@ JSON API を非対話 SSH で転送します。API の内容を SSH のシェル
 
 呼び出し元のローカルペイン ID は継承しません。リモート ID を明示してください。`--current` でローカルペインを指定することはできません。リモート worktree パスには絶対パス、`~`、または `~/` で始まるパスを指定します（サーバー側で展開）。プラグインの link パスは絶対パスが必要です。対象は 1 台ずつで、一覧の統合や別の TUI の接続を使った転送は含みません。
 
+## ナイトモード
+
+ナイトモードは、寝ている間に余ったエージェントの予算を自分のアイデアに使います。ノート、エージェントのセッション、リポジトリからアイデアを掘り起こし、インストール済みのコーディングエージェントをそれぞれの利用上限内でヘッドレスに動かします。何も push も公開もされず、すべての結果は朝のレポートとともにタスクフォルダに置かれます。夜の進み方と設定方法は[ナイトモード](/ja/docs/night/)を参照してください。
+
+```bash
+orbix night status                                # installed agents and how much budget each has left
+orbix night status --json
+orbix night ideas                                 # the ranked ideas it would pick from
+orbix night ideas --json --limit 10
+orbix night pin "a menu bar app that shows the tokens left"
+orbix night pin "fix the flaky login test" --repo ~/code/app   # a fix in that repository, on a branch of its own
+orbix night queue                                 # what the next night runs first
+orbix night run --until 07:30                     # the night; Ctrl-C stops it and still writes the report
+orbix night run "research how agents report usage limits" --until 08:00
+orbix night run --run-duration 6h --max-tasks 4 --out ~/nights
+orbix night run --agent claude --agent codex --json
+orbix night report                                # the latest morning report, or `orbix night report 2026-12-27`
+orbix night replay                                # a night as a condensed list of its events
+orbix night serve --port 7317                     # the same on http://127.0.0.1 only
+orbix night schedule --at 23:30 --until 07:30     # every night, through systemd, cron, or Task Scheduler
+orbix night unschedule
+```
+
+`--until` には起床時刻 (`HH:MM`) または長さ (`6h`、`90m`、`1h30m`) を指定します。`--run-duration` は同じ長さの形式で、`--until` と併用できません。`--agent` は複数のエージェントに対して繰り返します。`status`、`ideas`、`queue`、`report`、`replay`、`run` は `--json` で JSON を出力します。`run --json` は夜の概要を stdout に、進行状況を stderr に出力します。ナイトモードは `config.toml` の `[night]` テーブルを読み取り、CLI 専用です: ソケット API メソッドは追加しません。
+
 ## シェル補完
 
 ```bash

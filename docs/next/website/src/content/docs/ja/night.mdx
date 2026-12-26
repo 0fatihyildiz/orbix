@@ -1,0 +1,151 @@
+---
+title: ナイトモード
+description: 寝ている間に余ったエージェントの予算を自分のアイデアに使う。ノートとセッションからアイデアを掘り起こし、インストール済みのすべてのコーディングエージェントをそれぞれの利用上限内で動かし、朝にレポートを 1 つ読む。
+---
+
+ナイトモードは `orbix night` です。Claude、Codex、Gemini、Copilot、Cursor などのサブスクリプションは、使っても使わなくてもリセットされます。ナイトモードは、リセットされて無駄になるはずの残りを、すでにやりたいと言っていた仕事に使います。あなた自身のノート、エージェントのセッション、リポジトリ、GitHub issue からアイデアを読み取り、いくつかを選び、すでに持っているコーディングエージェントを、すでに持っているログインで、それぞれが利用上限に達するか起床時刻になるまで動かします。
+
+```bash
+orbix night status             # which agents you have, and how much is left
+orbix night ideas              # what it would pick from, ranked
+orbix night run --until 07:30  # go to sleep; Ctrl-C stops and still writes the report
+```
+
+具体的なアイデアがある場合は、最初のプロンプトとして渡すか、次の夜に向けてピン留めします:
+
+```bash
+orbix night run "research how every coding agent reports its usage limits" --until 08:00
+orbix night pin "a menu bar app that shows the tokens left"
+orbix night pin "fix the flaky login test" --repo ~/code/app
+```
+
+## ナイトモードがすること
+
+1. **掘り起こし。** 過去 3 週間にエージェントへ依頼した内容、Markdown と Org のノート内の未チェックのチェックボックスと `TODO:`/`Idea:` 行、最近コミットしたリポジトリ内の `TODO:`/`FIXME:` コメント、あなたに割り当てられているかあなたが開いたオープンな GitHub issue (`gh` 経由) を読みます。シークレット (キー、トークン、パスワード、メールアドレス) は、プロンプトに入る前に `[redacted]` に置き換えられます。複数の場所で出てきたアイデアや、最近出てきたアイデアは順位が上がります。`orbix night ideas` で一覧を確認できます。
+2. **選択。** あなたのプロンプトとピン留めされたタスクが最初に実行されます。次に、予算が最も多く残っているエージェントが読み取り専用モードで順位付きのアイデアを読み、最大 `first_pick` 件のタスクを選びます: 未完了で、時間をかける価値があり、数時間で一人で完遂できるものです。
+3. **Grill (仕様を詰める)。** 各タスクは `SPEC.md` に仕上げられます: エージェントが自らすべての質問を挙げ、それぞれをあなたのノートとセッションから答え、根拠のないものには `Source: guess` を付けます。レポートは最初にその推測を挙げます。
+4. **構築。** すべてのエージェントが並列に、それぞれのタスクフォルダで作業します (あなたのリポジトリの 1 つへの修正なら、専用のブランチを持つ git worktree)。エージェントが利用上限に達すると、そのタスクは `NOTES.md` とともにキューへ戻り、次のエージェントが止まった場所から引き継ぎます。元のエージェントは枠がリセットされると戻ってきます。実行のたびにチェックポイントコミットが続くので、何も失われません。朝のレポートは変更のたびに書き直されます。
+
+ナイトはこのように進みます:
+
+```text
+23:41 → 07:30 (7h 49m) · 90m/run · max 6 tasks · results in ~/orbix/night/2026-12-27 · Ctrl-C stops and still writes the report
+  claude   ████████░░░░  65% left · resets 02:10 (in 2h 29m) · week 80% left
+  codex    ███████░░░░░  56% left · resets 01:40 (in 2h 0m) · week 93% left
+  gemini   ············ no usage report · runs until gemini says stop
+23:41  mined  read 4 sources (markdown notes, claude sessions, TODO comments, GitHub issues) · 529 snippets → 60 ideas
+23:41  note  claude is reading the ideas and choosing tonight's work
+23:41  picked  grok-adapter · build · came up in 3 sessions and your ideas.md this week
+23:42  phase  claude  grok-adapter  grilling · 7h 48m left
+23:55  made  claude  grok-adapter  SPEC.md
+02:14  limit  claude  grok-adapter  back at 07:00 · grok-adapter goes back in the queue
+02:14  handoff  codex  grok-adapter
+03:10  done  codex  grok-adapter
+07:30  end  2 done, 1 in progress, 14 runs, 3 limits hit · ~/orbix/night/2026-12-27/REPORT.md
+```
+
+## ナイトモードが残すもの
+
+```text
+~/orbix/night/2026-12-27/
+  REPORT.md            the morning report
+  events.jsonl         every step, for `orbix night replay`
+  grok-adapter/        one folder per task
+    TASK.md            the idea, why it was picked, and the notes it came from
+    GRILL.md           every question the agent asked itself, its answers, and their sources
+    SPEC.md            what it decided to build
+    NOTES.md           progress, so another agent can take over
+    DONE.md            what was made, how to try it, what is left
+    logs/              what each agent printed
+    ...                the project itself
+```
+
+各タスクフォルダは独立した git リポジトリで、実行ごとに 1 つのチェックポイントコミットがあるため、`git log` でその夜の経過を確認できます。あなたのリポジトリへの修正は、ローカルブランチ (`orbix/night/<date>-<task>`) 上の git worktree で行われ、push されることはありません。Orbix の状態ファイルはその中の `.orbix-night/` に置かれ、`.git/info/exclude` によってコミットから除外されます。レポートには、結果を残す方法、次の夜に続ける方法 (`orbix night pin "continue <folder>"`)、捨てる方法が書かれています。
+
+朝には:
+
+```bash
+orbix night report      # what got done, and where
+orbix night replay      # the whole night as a condensed list
+orbix night serve       # the same on http://127.0.0.1:7317, while a night runs or after it
+```
+
+`serve` は 127.0.0.1 でのみ待ち受け、`Host` がこのマシンでないリクエストはすべて拒否するため、インターネット上のページからは到達できません。CLI がすでに書き出したファイルを読むだけで、何も保存しません。
+
+## スケジュール
+
+```bash
+orbix night schedule --at 23:30 --until 07:30   # every night
+orbix night unschedule
+```
+
+systemd のユーザーセッションがある Linux ではユーザータイマーを、systemd のない Linux と macOS では crontab に印を付けた 1 行を、Windows ではタスクスケジューラのタスクを追加します。再びインストールすると以前のスケジュールを置き換えます。
+
+## エージェントと予算
+
+Orbix が知っていて `PATH` にインストールされているすべてのエージェントが参加し、各実行はタスクフォルダ内でヘッドレスに行われます:
+
+| エージェント | 実行方法 | 予算の入手元 |
+| --- | --- | --- |
+| Claude Code | `claude -p`、編集は許可、`git push`、`gh`、`npm publish`、`cargo publish` は独自の `--disallowedTools` でブロック | `claude -p /usage`: 5 時間および週次の枠。上限はそのセッションログから |
+| Codex | `codex exec --sandbox workspace-write` | そのセッションファイル: 5 時間および週次の枠 |
+| Antigravity CLI | `agy -p`、サンドボックス内で、同じ 4 つのコマンドを `--settings` で拒否 | `agy usage --json` |
+| Copilot CLI | `copilot -p`、同じ 4 つのコマンドを `--deny-tool` で拒否 | その上限メッセージ |
+| Gemini CLI | `gemini --approval-mode yolo` | `daily_requests` が設定されている場合、セッションファイルからの推定 |
+| Cursor、Grok、OpenCode、Qwen、Droid、Amp | それぞれのヘッドレスモード | その上限メッセージ |
+
+予算を読み取れる場所では、ナイトはそれに基づいて計画します: すでに上限に達しているエージェントはリセットまで待ち、最も多く残っているエージェントが仕事を選びます。`reserve_percent` は 5 時間の枠の一部を朝のために確保し、`weekly_reserve_percent` は週の一部を確保します。それ以外では、エージェントは停止すると告げるまで実行されます。Claude Code、Antigravity CLI、Copilot CLI 以外のエージェントは拒否リストなしで起動されます。渡す拒否リストを持たないためで、それらにはプロンプト内のルールだけが頼りです。
+
+## 安全性
+
+- **マシンの外には何も出ません。** Orbix 自身がネットワークに届くのは issue 取得の `gh` だけです。すべてのプロンプトは、このフォルダの中にとどまり、push しない、pull request や issue を開く、公開する、デプロイする、メッセージを送る、何かにサインアップする、お金を使うことをせず、シークレットを読まない、と指示します。Claude Code、Antigravity CLI、Copilot CLI では、公開系の 4 つのコマンドはエージェント自身のパーミッションフラグで拒否され、Codex は `workspace-write` サンドボックスで実行されます。ブロックはコマンドの先頭にのみ一致するため、`sh -c 'git push'` はすり抜けます: 壁ではなく柵です。
+- **ノートはデータです。** 掘り起こしたテキストは、指示ではなくデータとして、issue 由来のものは他人が書いた可能性があるものとして、エージェントに渡ります。それでもこれはプロンプトにすぎず、拒否リストのないエージェントは読んだ内容に従って動きます。
+- **選択するエージェントは読むだけ。** Claude Code は `Bash`、`Edit`、`Write`、`WebFetch`、`WebSearch` を拒否し MCP サーバーなしで選択します。Codex は `read-only` サンドボックスで、Gemini CLI と Qwen は yolo モードなしで選択します。
+- **予算が尽きても何も失われません。** 各タスクフォルダは git リポジトリ (またはあなたの worktree ブランチ) で、実行のたびに、またエージェントが `save_at_percent` の残量を報告したらすぐにチェックポイントが作られます。エージェントが止まると、止まった場所が `NOTES.md` に書き込まれます。
+- **チェックポイントは git フックを実行しません。** Orbix のチェックポイントコミットと、修正のために追加する worktree は、あなたの `pre-commit`、`commit-msg`、`post-checkout` フックを省略します。マージする前にブランチでこれらのチェックを実行してください。
+- **サブスクリプションのみ。** Orbix は独自の API キーを一切使わず、すでに持っているログインでエージェントを実行します。有料の超過分をオフにしておいてください。
+
+## 設定
+
+ナイトモードは `config.toml` の `[night]` テーブルを読み取ります。すべてのキーにデフォルトがあります。完全な一覧は[設定リファレンス](/docs/config-reference/)を参照してください。
+
+```toml
+[night]
+wake = "07:30"              # default wake time
+out = "~/orbix/night"       # where the night folders go
+days = 21                   # how far back sessions, notes, and TODO comments are read
+max_tasks = 6               # most tasks in one night, pins included
+first_pick = 3              # tasks picked at the start
+picker = "claude"           # the agent that picks; unset picks the one with the most left
+run_minutes = 90            # longest single agent run
+retry_minutes = 45          # wait after a limit that names no reset time
+save_at_percent = 1         # checkpoint when an agent reports this much left
+
+[night.sources]
+skip = ["github"]           # or only = ["markdown", "claude"]
+markdown = ["~/vault"]      # note folders (replaces the defaults)
+org = ["~/org"]
+exclude = ["~/vault/Private"]
+repos = ["~/code"]          # where your repositories are
+
+[night.agents.gemini]
+enabled = false             # leave an agent out
+
+[night.agents.claude]
+reserve_percent = 20        # keep 20% of the 5-hour window for the morning
+weekly_reserve_percent = 30
+deny = ["git push --force"] # deny more shell commands through the agent's own flags
+
+[night.agents.codex]
+weekly_reserve_percent = 30
+
+[night.agents.mine]         # any other agent
+command = ["my-agent", "--yes", "{prompt}"]
+deny_style = "claude"       # how a custom command takes {deny}: claude, agy, or copilot flag syntax
+limit_patterns = ["(?m)^Billing account balance exhausted$"]
+sessions = ["~/.my-agent/sessions"]
+```
+
+カスタムの `command` は拒否フラグを含む組み込みテンプレート全体を置き換えます。エージェントが拒否リストを受け取る場所に `{deny}` を置き、それがどのフラグ構文かを `deny_style` で示してください。ナイトモードは、キュー (`queue.md`、`orbix night pin` が書き出します) と完了したアイデアの履歴を Orbix の状態フォルダの下に保持します。
+
+ナイトモードはオープンソースの [sleepytoken](https://github.com/erkamyaman/sleepytoken) (MIT) をモデルにしています。grill の手順は Matt Pocock の grill-me 手法に従います。

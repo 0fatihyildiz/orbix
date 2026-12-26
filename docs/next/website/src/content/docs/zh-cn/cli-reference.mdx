@@ -84,6 +84,31 @@ orbix --machine "Build machine" worktree create --cwd /srv/project --branch revi
 
 远程命令不会继承调用方的本地窗格 ID，请显式指定远程 ID。`--current` 不能引用本地窗格。远程 worktree 路径必须为绝对路径、`~` 或以 `~/` 开头（由服务器展开）；插件 link 路径必须为绝对路径。每次只操作一台机器，不包含合并列表或通过其他 TUI 连接转发的功能。
 
+## 夜间模式
+
+夜间模式在睡觉时把剩余的智能体额度花在你自己的点子上。它从你的笔记、智能体会话和仓库中挖掘点子，然后让已安装的编程智能体无头地处理它们，每个都在各自的用量上限内。不推送也不发布任何东西；每个结果都落在任务文件夹中，并附一份晨间报告。一个夜晚如何运行以及如何配置，见[夜间模式](/zh-cn/docs/night/)。
+
+```bash
+orbix night status                                # installed agents and how much budget each has left
+orbix night status --json
+orbix night ideas                                 # the ranked ideas it would pick from
+orbix night ideas --json --limit 10
+orbix night pin "a menu bar app that shows the tokens left"
+orbix night pin "fix the flaky login test" --repo ~/code/app   # a fix in that repository, on a branch of its own
+orbix night queue                                 # what the next night runs first
+orbix night run --until 07:30                     # the night; Ctrl-C stops it and still writes the report
+orbix night run "research how agents report usage limits" --until 08:00
+orbix night run --run-duration 6h --max-tasks 4 --out ~/nights
+orbix night run --agent claude --agent codex --json
+orbix night report                                # the latest morning report, or `orbix night report 2026-12-27`
+orbix night replay                                # a night as a condensed list of its events
+orbix night serve --port 7317                     # the same on http://127.0.0.1 only
+orbix night schedule --at 23:30 --until 07:30     # every night, through systemd, cron, or Task Scheduler
+orbix night unschedule
+```
+
+`--until` 接受起床时间 (`HH:MM`) 或时长 (`6h`、`90m`、`1h30m`)；`--run-duration` 使用相同的时长形式，且不能与 `--until` 同时使用。`--agent` 对多个智能体重复给出。`status`、`ideas`、`queue`、`report`、`replay` 和 `run` 加 `--json` 时输出 JSON；`run --json` 把夜晚的摘要输出到 stdout，把进度输出到 stderr。夜间模式读取 `config.toml` 中的 `[night]` 表，且仅限 CLI：它不添加任何 socket API 方法。
+
 ## Shell 补全
 
 ```bash
