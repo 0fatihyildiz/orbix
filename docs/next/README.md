@@ -33,6 +33,7 @@
 - **agent-native** — agents drive orbix through the cli and socket api: they can spawn panes, prompt each other, and wait until another agent is genuinely blocked.
 - **runs what you already run** — claude code, codex, cursor, opencode, grok and the rest. orbix doesn't wrap or replace them; it owns their terminals. building an agent? see [add orbix support](docs/next/website/src/content/docs/add-orbix-support.mdx).
 - **orchestrate agents** — one agent leads the rest: spawn workers with a model, message them, broadcast to a team, or run a plan file. see [agent orchestration](docs/next/website/src/content/docs/orchestration.mdx).
+- **mcp and approvals** — any mcp client can drive orbix through `orbix mcp`, and every blocked agent waits in one queue: `orbix approvals list`, then `answer` with the keys or text it needs. see [cli reference](docs/next/website/src/content/docs/cli-reference.mdx).
 - **keyboard and mouse, both first-class** — tmux-style prefix keys *and* click, drag, split. pick per moment, not per tool.
 - **plugins** — extend panes and workflows.
 - **one rust binary, no electron** — runs in whatever terminal you already use.
