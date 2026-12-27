@@ -14,8 +14,14 @@ use crate::api::schema::{
     PaneTarget, ReadFormat, ReadIntent, ReadSource, Request, SplitDirection, TabCreateParams,
     TabInfo, TabListParams, TabRenameParams, TabTarget, WorkspaceCreateParams, WorkspaceInfo,
 };
+use crate::workspace::{decode_public_number, public_workspace_number};
 
-/// `%N` pane ids encode the Orbix pane id: `w{ws}:p{pane}` is `%{ws * PANE_ID_STRIDE + pane}`.
+/// `%N` pane ids encode the Orbix pane id: `w{ws}:p{pane}` is `%{ws * PANE_ID_STRIDE + pane}`,
+/// with `ws` and `pane` the public numbers those ids carry (the bijective alphabet of
+/// `encode_public_number`: `1`-`9`, then `A`, `B`, …). The numbers never change while the
+/// workspace and pane exist, so a `%N` keeps naming the same pane when workspaces are
+/// reordered or others are closed. Panes of one workspace must number less than the stride
+/// for two panes never to share an id.
 const PANE_ID_STRIDE: u64 = 100_000;
 const LIST_PANES_FORMAT: &str =
     "#{pane_index}: #{pane_title} (#{pane_width}x#{pane_height}) [#{pane_current_command}]";
@@ -308,11 +314,26 @@ impl Target {
         let Some(raw) = raw.filter(|raw| !raw.is_empty()) else {
             return Target::Implicit;
         };
-        if raw.starts_with('%') || orbix_pane_id(raw) {
+        if raw.starts_with('%') {
             return Target::Pane {
                 session: None,
                 window: None,
                 pane: raw.to_owned(),
+            };
+        }
+        if let Some((workspace, tail)) = orbix_id(raw) {
+            // `w1:pA` names one pane wherever it is; `w1:tA` one tab of one workspace.
+            return if tail.starts_with('p') {
+                Target::Pane {
+                    session: None,
+                    window: None,
+                    pane: raw.to_owned(),
+                }
+            } else {
+                Target::Window {
+                    session: Some(workspace.to_owned()),
+                    window: tail.to_owned(),
+                }
             };
         }
         let mut parts = raw.split(':');
@@ -365,17 +386,21 @@ impl Target {
     }
 }
 
-/// `w1`, `w1:t1`, or `w1:p1`: an Orbix workspace, tab, or pane id rather than a tmux name.
-fn orbix_pane_id(raw: &str) -> bool {
-    let Some((workspace, rest)) = raw.split_once(':') else {
-        return false;
-    };
-    let digits = |text: &str| !text.is_empty() && text.chars().all(|ch| ch.is_ascii_digit());
-    workspace.starts_with('w')
-        && digits(&workspace[1..])
-        && rest.len() > 1
-        && matches!(rest.as_bytes()[0], b'p' | b't')
-        && digits(&rest[1..])
+/// An Orbix tab or pane id, `w{ws}:t{tab}` or `w{ws}:p{pane}`, as its workspace part and
+/// its `t`/`p` part; `None` unless both numbers are written in the bijective alphabet of
+/// `encode_public_number` (`1`-`9`, then `A`, `B`, …), so the 10th pane of `w1` is `w1:pA`.
+fn orbix_id(raw: &str) -> Option<(&str, &str)> {
+    let (workspace, tail) = raw.split_once(':')?;
+    if !matches!(tail.as_bytes().first(), Some(b'p' | b't')) {
+        return None;
+    }
+    public_workspace_number(workspace)?;
+    // `decode_public_number("")` reads 0, so an empty number must not pass.
+    if tail[1..].is_empty() {
+        return None;
+    }
+    decode_public_number(&tail[1..])?;
+    Some((workspace, tail))
 }
 
 /// The session as the shim sees it: every workspace with its tabs and panes, read once per command.
@@ -431,14 +456,6 @@ impl Session {
             .find(|workspace| workspace.workspace_id == workspace_id)
     }
 
-    /// The workspace's 1-based position, the `wN` of its id.
-    fn workspace_number(&self, workspace_id: &str) -> u64 {
-        self.workspaces
-            .iter()
-            .position(|workspace| workspace.workspace_id == workspace_id)
-            .map_or(0, |index| index as u64 + 1)
-    }
-
     fn workspace_named(&self, name: &str) -> Result<&WorkspaceInfo> {
         self.workspaces
             .iter()
@@ -469,21 +486,55 @@ impl Session {
         self.panes.iter().filter(move |pane| pane.tab_id == tab_id)
     }
 
-    /// The `%N` id a pane is listed under.
-    fn tmux_pane_id(&self, pane: &PaneInfo) -> String {
-        format!(
+    /// The `%N` id a pane is listed under; `Err` when a number of the pane's id
+    /// has outgrown the stride, which would give two panes one id.
+    fn tmux_pane_id(&self, pane: &PaneInfo) -> Result<String> {
+        let number = |what: &str, value: Option<usize>| {
+            value.ok_or_else(|| {
+                TmuxError::Unexpected(format!("the pane id {} names no {what}", pane.pane_id))
+            })
+        };
+        let workspace = number("workspace", public_workspace_number(&pane.workspace_id))?;
+        let pane = number("pane", pane_number(pane))?;
+        if pane as u64 >= PANE_ID_STRIDE {
+            return Err(TmuxError::Unexpected(format!(
+                "pane number {pane} reaches the %N stride {PANE_ID_STRIDE}; its id would collide"
+            )));
+        }
+        Ok(format!(
             "%{}",
-            self.workspace_number(&pane.workspace_id) * PANE_ID_STRIDE
-                + pane_number(pane).unwrap_or(0) as u64
-        )
+            workspace as u64 * PANE_ID_STRIDE + pane as u64
+        ))
     }
 }
 
-/// The pane number of an Orbix pane id `wN:pM`.
+/// The public pane number of an Orbix pane id `wN:pM`: `M` as `decode_public_number`
+/// reads it, so the 10th pane of a workspace is 10 and its id says `pA`.
 fn pane_number(pane: &PaneInfo) -> Option<usize> {
     pane.pane_id
         .rsplit_once(":p")
-        .and_then(|(_, n)| n.parse().ok())
+        .and_then(|(_, n)| decode_public_number(n))
+}
+
+/// The tab a tmux window target names: by label, by its number in decimal, by the
+/// `t{number}` of its id, or by that number as its id writes it (`A` for 10).
+fn tab_matches(tab: &TabInfo, workspace_id: &str, window: &str) -> bool {
+    tab.label == window
+        || tab.number.to_string() == window
+        || tab.tab_id == format!("{workspace_id}:{window}")
+        || decode_public_number(window) == Some(tab.number)
+}
+
+/// The pane a tmux pane target names: by label, by its public number in decimal (what
+/// `#{pane_index}` prints), or by that number as its id writes it (`A` for 10). A
+/// decimal number wins when both spellings fit different panes, as in tmux.
+fn pane_matches(pane: &PaneInfo, wanted: &str) -> bool {
+    let Some(number) = pane_number(pane) else {
+        return pane.label.as_deref() == Some(wanted);
+    };
+    number.to_string() == wanted
+        || pane.label.as_deref() == Some(wanted)
+        || decode_public_number(wanted) == Some(number)
 }
 
 fn send(request: &Request) -> Result<Value> {
@@ -557,7 +608,7 @@ fn resolve_one<'a>(session: &'a Session, target: &Target) -> Result<Resolved<'a>
         } => Some(
             session
                 .tabs_of(&workspace.workspace_id)
-                .find(|tab| tab.label == *window || tab.number.to_string() == *window)
+                .find(|tab| tab_matches(tab, &workspace.workspace_id, window))
                 .ok_or_else(|| TmuxError::CantFind("window", window.clone()))?,
         ),
         Target::Session(_) => session.active_tab(workspace),
@@ -569,10 +620,7 @@ fn resolve_one<'a>(session: &'a Session, target: &Target) -> Result<Resolved<'a>
             Some(
                 session
                     .panes_of_tab(&tab.tab_id)
-                    .find(|candidate| {
-                        pane_number(candidate).is_some_and(|number| number.to_string() == *pane)
-                            || candidate.label.as_deref() == Some(pane.as_str())
-                    })
+                    .find(|candidate| pane_matches(candidate, pane))
                     .ok_or_else(|| TmuxError::CantFind("pane", pane.clone()))?,
             )
         }
@@ -630,11 +678,13 @@ fn orbix_pane<'a>(session: &'a Session, pane: &str) -> Option<&'a PaneInfo> {
         .or_else(|| {
             let number = pane.strip_prefix('%')?.parse::<u64>().ok()?;
             let workspace_number = usize::try_from(number / PANE_ID_STRIDE).ok()?;
-            let wanted = number % PANE_ID_STRIDE;
-            let workspace = session.workspaces.get(workspace_number.checked_sub(1)?)?;
+            let wanted = usize::try_from(number % PANE_ID_STRIDE).ok()?;
+            let workspace = session.workspaces.iter().find(|workspace| {
+                public_workspace_number(&workspace.workspace_id) == Some(workspace_number)
+            })?;
             session.panes.iter().find(|candidate| {
                 candidate.workspace_id == workspace.workspace_id
-                    && pane_number(candidate).is_some_and(|n| n as u64 == wanted)
+                    && pane_number(candidate) == Some(wanted)
             })
         })
 }
@@ -721,8 +771,15 @@ fn pane_rows(session: &Session, resolved: &[Resolved<'_>]) -> Result<Vec<Row>> {
             .and_then(|process| process["name"].as_str())
             .unwrap_or("sh");
         let mut values = Row::new();
-        values.insert("pane_id", session.tmux_pane_id(pane));
-        values.insert("pane_index", pane_number(pane).unwrap_or(0).to_string());
+        values.insert("pane_id", session.tmux_pane_id(pane)?);
+        values.insert(
+            "pane_index",
+            pane_number(pane)
+                .ok_or_else(|| {
+                    TmuxError::Unexpected(format!("the pane id {} names no pane", pane.pane_id))
+                })?
+                .to_string(),
+        );
         values.insert("pane_title", pane_title(pane));
         values.insert("pane_width", rect["width"].to_string());
         values.insert("pane_height", rect["height"].to_string());
@@ -897,7 +954,7 @@ fn split_window(args: &[String], session: &Session, out: &mut String) -> Result<
         TmuxError::Unexpected(format!("pane.split answered without a pane: {error}"))
     })?;
     run_command_words(&new_pane.pane_id, &args.words)?;
-    out.push_str(&session.tmux_pane_id(&new_pane));
+    out.push_str(&session.tmux_pane_id(&new_pane)?);
     out.push('\n');
     Ok(())
 }
@@ -1211,8 +1268,28 @@ mod tests {
                 pane: "w1:p2".into()
             }
         );
+        // Orbix ids carry the bijective alphabet: the 10th pane of w1 is `w1:pA`.
+        assert_eq!(
+            Target::parse(Some("w1:pA")),
+            Target::Pane {
+                session: None,
+                window: None,
+                pane: "w1:pA".into()
+            }
+        );
+        assert_eq!(
+            Target::parse(Some("w1:tA")),
+            Target::Window {
+                session: Some("w1".into()),
+                window: "tA".into()
+            }
+        );
         // A tmux session named like an Orbix id still resolves by label first.
-        assert!(orbix_pane_id("w1:t1") && !orbix_pane_id("w1") && !orbix_pane_id("worker"));
+        assert_eq!(orbix_id("w1:t1"), Some(("w1", "t1")));
+        assert_eq!(orbix_id("wB:pZ"), Some(("wB", "pZ")));
+        for not_an_id in ["w1", "worker", "w1:x1", "w1:p", "w 1:p1"] {
+            assert_eq!(orbix_id(not_an_id), None, "{not_an_id}");
+        }
     }
 
     #[test]
@@ -1238,6 +1315,134 @@ mod tests {
         for literal in ["ls", "-la", "C-", "hello world", "Enter "] {
             assert_eq!(orbix_key(literal), None, "{literal}");
         }
+    }
+
+    fn info<T: serde::de::DeserializeOwned>(fields: serde_json::Value) -> T {
+        serde_json::from_value(fields).expect("a well-formed info")
+    }
+
+    /// A session with twelve panes in `w1` (`w1:p1`…`w1:p9`, `pA`, `pB`, `pC`) and one in
+    /// `w2`; `reordered` puts `w2` first.
+    fn session_with_twelve_panes(reordered: bool) -> Session {
+        let mut workspaces: Vec<WorkspaceInfo> = vec![
+            info(serde_json::json!({
+                "workspace_id": "w1", "number": 1, "label": "wide", "focused": true,
+                "pane_count": 12, "tab_count": 1, "active_tab_id": "w1:t1", "agent_status": "unknown",
+            })),
+            info(serde_json::json!({
+                "workspace_id": "w2", "number": 2, "label": "other", "focused": false,
+                "pane_count": 1, "tab_count": 1, "active_tab_id": "w2:t1", "agent_status": "unknown",
+            })),
+        ];
+        if reordered {
+            workspaces.swap(0, 1);
+            for (index, workspace) in workspaces.iter_mut().enumerate() {
+                workspace.number = index + 1;
+            }
+        }
+        let tabs = vec![
+            info(serde_json::json!({
+                "tab_id": "w1:t1", "workspace_id": "w1", "number": 1, "label": "main",
+                "focused": true, "pane_count": 12, "agent_status": "unknown",
+            })),
+            info(serde_json::json!({
+                "tab_id": "w2:t1", "workspace_id": "w2", "number": 1, "label": "main",
+                "focused": true, "pane_count": 1, "agent_status": "unknown",
+            })),
+        ];
+        let pane = |workspace_id: &str, suffix: &str| {
+            info(serde_json::json!({
+                "pane_id": format!("{workspace_id}:p{suffix}"), "terminal_id": format!("{workspace_id}-{suffix}"),
+                "workspace_id": workspace_id, "tab_id": format!("{workspace_id}:t1"), "focused": false,
+                "agent_status": "unknown", "revision": 0,
+            }))
+        };
+        let mut panes: Vec<PaneInfo> = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C"]
+            .iter()
+            .map(|suffix| pane("w1", suffix))
+            .collect();
+        panes.push(pane("w2", "1"));
+        Session {
+            workspaces,
+            tabs,
+            panes,
+        }
+    }
+
+    #[test]
+    fn pane_ids_carry_public_numbers_and_survive_workspace_reordering() {
+        let session = session_with_twelve_panes(false);
+        let ids: Vec<String> = session
+            .panes
+            .iter()
+            .map(|pane| session.tmux_pane_id(pane).unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "%100001", "%100002", "%100003", "%100004", "%100005", "%100006", "%100007",
+                "%100008", "%100009", "%100010", "%100011", "%100012", "%200001"
+            ]
+            .map(String::from),
+            "every pane has its own %N, spelled with its public number"
+        );
+        // The public number is what `#{pane_index}` prints, so `A` is pane 10.
+        assert_eq!(pane_number(&session.panes[9]), Some(10));
+        assert_eq!(pane_number(&session.panes[11]), Some(12));
+        // Targeting the 10th pane by every spelling.
+        for target in [
+            "%100010",
+            "w1:pA",
+            "wide:.A",
+            "wide:main.A",
+            "wide:main.10",
+            "wide:.10",
+        ] {
+            let resolved = resolve_one(&session, &Target::parse(Some(target)))
+                .unwrap_or_else(|error| panic!("{target}: {error:?}"));
+            assert_eq!(resolved.pane.unwrap().pane_id, "w1:pA", "{target}");
+            assert_eq!(resolved.tab.unwrap().tab_id, "w1:t1", "{target}");
+        }
+        // Decimal wins over the alphabet when both fit: `11` is pane 11, not pane 33.
+        assert_eq!(
+            resolve_one(&session, &Target::parse(Some("wide:main.11")))
+                .unwrap()
+                .pane
+                .unwrap()
+                .pane_id,
+            "w1:pB"
+        );
+        assert_eq!(
+            orbix_pane(&session, "%200001").unwrap().pane_id,
+            "w2:p1",
+            "%N finds the workspace by its public number"
+        );
+
+        // `w2` moves to the front: nothing about `w1`'s panes changes.
+        let reordered = session_with_twelve_panes(true);
+        assert_eq!(reordered.workspaces[0].workspace_id, "w2");
+        let reordered_ids: Vec<String> = reordered
+            .panes
+            .iter()
+            .map(|pane| reordered.tmux_pane_id(pane).unwrap())
+            .collect();
+        assert_eq!(reordered_ids, ids);
+        for target in ["%100010", "%100001", "w1:pA"] {
+            assert_eq!(
+                orbix_pane(&reordered, target).unwrap().pane_id,
+                orbix_pane(&session, target).unwrap().pane_id,
+                "{target}"
+            );
+        }
+
+        // A pane numbered past the stride would share an id with the next workspace.
+        let far = crate::workspace::encode_public_number(PANE_ID_STRIDE as usize);
+        let mut crowded = session_with_twelve_panes(false);
+        crowded.panes[11].pane_id = format!("w1:p{far}");
+        assert!(matches!(
+            crowded.tmux_pane_id(&crowded.panes[11]),
+            Err(TmuxError::Unexpected(_))
+        ));
     }
 
     #[test]

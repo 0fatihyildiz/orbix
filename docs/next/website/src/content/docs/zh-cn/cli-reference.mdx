@@ -230,7 +230,7 @@ orbix --session work tmux list-sessions
 
 键名有 `Enter`、`Escape`、`Space`、`Tab`、`BSpace`、`Up`、`Down`、`Left`、`Right`、`DC`、`Home`、`End`、`PPage`、`NPage`、`IC`、`C-a`…`C-z`、`M-a`…`M-z` 和 `F1`…`F12`；其他任何单词都是字面文本。
 
-目标遵循 tmux：`-t session`、`session:window`、`session:window.pane`、`%N` 窗格 ID，或 Orbix ID（`w1`、`w1:t1`、`w1:p1`）。session 是 workspace 的标签或 ID，window 是 tab 的标签或其 Orbix 编号，pane 是其 Orbix 窗格编号；`%N` 把 Orbix 窗格 ID `w{ws}:p{pane}` 编码为 `ws * 100000 + pane`，因此在 session 的生命周期内始终有效。没有 `-t` 时，命令作用于聚焦 workspace 的活动 tab。指向空无的目标会在 stderr 打印 `can't find session: TARGET`、`can't find window: TARGET` 或 `can't find pane: TARGET` 并以退出码 1 结束。
+目标遵循 tmux：`-t session`、`session:window`、`session:window.pane`、`%N` 窗格 ID，或 Orbix ID（`w1`、`w1:t1`、`w1:p1`）。session 是 workspace 的标签或 ID，window 是 tab 的标签或其 Orbix 编号，pane 是其 Orbix 窗格编号——既可以写成 `#{pane_index}` 打印的形式（`10`），也可以写成其 ID 中的拼写（`A`，如 `w1:pA`；Orbix 在 9 之后依次用 `A`、`B`、…）。`%N` 把 Orbix 窗格 ID `w{ws}:p{pane}` 编码为 `ws * 100000 + pane`，两者都是该 ID 中的公开编号；只要 workspace 和窗格存在，这些编号就不会变，因此重新排列或关闭其他 workspace 后，`%N` 仍指向同一个窗格。没有 `-t` 时，命令作用于聚焦 workspace 的活动 tab。指向空无的目标会在 stderr 打印 `can't find session: TARGET`、`can't find window: TARGET` 或 `can't find pane: TARGET` 并以退出码 1 结束。
 
 格式接受 `#{pane_id}`、`#{pane_index}`、`#{pane_title}`、`#{pane_width}`、`#{pane_height}`、`#{pane_active}`、`#{pane_current_command}`、`#{pane_current_path}`、`#{session_name}`、`#{window_index}`、`#{window_name}`、`#{window_panes}` 和 `#{window_active}`。其他任何内容——其他命令、其他选项、其他格式名、不带 `-d` 的 `new-session`、`-x`/`-y`（窗格尺寸由 `server.headless_cols` 和 `server.headless_rows` 决定）、`-S`/`-f`，或 `-L` 套接字名（请改用 `orbix --session NAME tmux …`）——都会在 stderr 打印 `orbix tmux shim: unsupported <arguments>` 并以退出码 1 结束；不会被静默忽略。`tmux -V` 打印 `tmux (orbix shim <version>)`。
 

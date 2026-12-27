@@ -337,6 +337,224 @@ fn tmux_shim_drives_native_panes() {
     cleanup_spawned_orbix(orbix, base);
 }
 
+/// Orbix numbers panes in its bijective alphabet, so the 10th pane of a workspace is `A`
+/// (`w1:pA`); the shim lists and targets it like any other, and `%N` carries the public
+/// numbers of the pane's id, so it survives workspaces being reordered.
+#[test]
+fn tmux_shim_addresses_panes_past_nine_and_keeps_pane_ids_across_reorders() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    // A wide server keeps twelve side-by-side panes readable.
+    let orbix = spawn_orbix_with_config(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        None,
+        "onboarding = false\n[server]\nheadless_cols = 400\nheadless_rows = 80\n",
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+
+    assert_eq!(
+        tmux_ok(
+            &socket_path,
+            &[
+                "new-session",
+                "-d",
+                "-s",
+                "wide",
+                "-c",
+                base.to_str().unwrap()
+            ]
+        ),
+        "wide\n"
+    );
+    let mut ids = vec![tmux_ok(
+        &socket_path,
+        &["list-panes", "-t", "wide", "-F", "#{pane_id}"],
+    )];
+    // Each split halves the widest pane, by its `%N`, so all twelve stay readable.
+    for _ in 1..12 {
+        let widest = tmux_ok(
+            &socket_path,
+            &["list-panes", "-t", "wide", "-F", "#{pane_width} #{pane_id}"],
+        )
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .max_by_key(|(width, _)| width.parse::<u32>().unwrap())
+        .map(|(_, id)| id.to_owned())
+        .unwrap();
+        ids.push(tmux_ok(
+            &socket_path,
+            &["split-window", "-t", &widest, "-h", "-d"],
+        ));
+    }
+    let ids: Vec<String> = ids.iter().map(|id| id.trim().to_string()).collect();
+    let mut distinct = ids.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 12, "every pane has its own %N: {ids:?}");
+    assert!(ids.iter().any(|id| id == "%100010"), "{ids:?}");
+
+    let indices = tmux_ok(
+        &socket_path,
+        &["list-panes", "-t", "wide", "-F", "#{pane_index}"],
+    );
+    let mut indices: Vec<u32> = indices
+        .lines()
+        .map(|line| line.parse().expect("pane_index is a number"))
+        .collect();
+    indices.sort();
+    assert_eq!(
+        indices,
+        (1..=12).collect::<Vec<_>>(),
+        "1-9, then 10, 11, 12"
+    );
+    let orbix_panes = run_cli_json(&socket_path, &["pane", "list"])["result"]["panes"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        orbix_panes.iter().any(|pane| pane["pane_id"] == "w1:pA"),
+        "{orbix_panes:?}"
+    );
+
+    // Every spelling of the 10th pane reaches it.
+    for target in ["%100010", "w1:pA", "wide:.A", "wide:.10"] {
+        assert_eq!(
+            tmux_ok(
+                &socket_path,
+                &[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    target,
+                    "-F",
+                    "#{session_name}:#{pane_index}"
+                ]
+            ),
+            "wide:10\n",
+            "{target}"
+        );
+    }
+    tmux_ok(
+        &socket_path,
+        &["send-keys", "-t", "w1:pA", "echo TENTH_MARKER", "Enter"],
+    );
+    assert!(wait_until(
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        || {
+            tmux_ok(&socket_path, &["capture-pane", "-p", "-t", "%100010"]).contains("TENTH_MARKER")
+        }
+    ));
+    assert!(
+        !tmux_ok(&socket_path, &["capture-pane", "-p", "-t", "%100001"]).contains("TENTH_MARKER")
+    );
+
+    // A second session moves in front: the ids of `wide` name the same panes as before.
+    assert_eq!(
+        tmux_ok(
+            &socket_path,
+            &[
+                "new-session",
+                "-d",
+                "-s",
+                "other",
+                "-c",
+                base.to_str().unwrap()
+            ]
+        ),
+        "other\n"
+    );
+    let other = tmux_ok(
+        &socket_path,
+        &["list-panes", "-t", "other", "-F", "#{pane_id}"],
+    )
+    .trim()
+    .to_string();
+    assert_eq!(other, "%200001");
+    send_request(
+        &socket_path,
+        r#"{"id":"test","method":"workspace.move","params":{"workspace_id":"w2","insert_index":0}}"#,
+    );
+    let workspaces = run_cli_json(&socket_path, &["workspace", "list"])["result"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(workspaces[0]["label"], "other", "{workspaces:?}");
+    assert_eq!(workspaces[1]["label"], "wide", "{workspaces:?}");
+    let after: Vec<String> = tmux_ok(
+        &socket_path,
+        &["list-panes", "-t", "wide", "-F", "#{pane_id}"],
+    )
+    .lines()
+    .map(str::to_owned)
+    .collect();
+    let mut after = after;
+    after.sort();
+    assert_eq!(after, distinct, "%N ids moved with the workspace order");
+    assert_eq!(
+        tmux_ok(
+            &socket_path,
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                "%100010",
+                "-F",
+                "#{session_name}"
+            ]
+        ),
+        "wide\n"
+    );
+    assert_eq!(
+        tmux_ok(
+            &socket_path,
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                &other,
+                "-F",
+                "#{session_name}"
+            ]
+        ),
+        "other\n"
+    );
+    assert_eq!(
+        tmux_ok(&socket_path, &["list-panes", "-a", "-F", "#{pane_id}"])
+            .lines()
+            .count(),
+        13
+    );
+    // An Orbix tab id is a window target too: `wide` gets a second tab, `w1:t2`.
+    assert_eq!(
+        tmux_ok(
+            &socket_path,
+            &["new-window", "-t", "wide", "-n", "build", "-d"]
+        ),
+        "wide:2\n"
+    );
+    assert_eq!(
+        tmux_ok(
+            &socket_path,
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                "w1:t2",
+                "-F",
+                "#{window_name}"
+            ]
+        ),
+        "build\n"
+    );
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
 /// `orbix shim` manages the one symlink it owns, and a `tmux` on PATH that is this binary
 /// runs the shim from argv[0].
 #[test]
