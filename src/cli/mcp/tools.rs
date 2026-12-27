@@ -326,7 +326,7 @@ pub(crate) static TOOLS: &[Tool] = &[
     },
     delivers(long_running(Tool {
         name: "orbix_agent_send",
-        description: "Send a message from the caller (the agent in ORBIX_PANE_ID, else user) to an agent name, an agent's pane id, or user. wait blocks until the message is injected and the recipient next settles; it cannot combine with team or no_inject.",
+        description: "Send a message from the caller (the agent in ORBIX_PANE_ID; a pane that is not an agent speaks as an unnamed agent named by its pane id) to an agent name, an agent's pane id, or user. wait blocks until the message is injected and the recipient next settles; it cannot combine with team or no_inject.",
         command: &["agent", "send"],
         inputs: &[
             &required("to", "Recipient: agent name, pane id hosting an agent, or user.", Kind::Str),
@@ -346,7 +346,7 @@ pub(crate) static TOOLS: &[Tool] = &[
     })),
     long_running(Tool {
         name: "orbix_agent_inbox",
-        description: "Read the inbox of the caller identity (the agent in ORBIX_PANE_ID, else user), newest last. Default: unread messages, marked read. all: every message, read state unchanged. wait: block until a message exists.",
+        description: "Read the inbox of the caller identity (the agent in ORBIX_PANE_ID; a pane that is not an agent reads its own inbox, never the human's), newest last. Default: unread messages, marked read. all: every message, read state unchanged. wait: block until a message exists.",
         command: &["agent", "inbox"],
         inputs: &[
             &option("all", "Return read and unread messages without changing read state.", Kind::Bool),
