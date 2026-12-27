@@ -1717,6 +1717,17 @@ pub(crate) fn available_pane_shell(child_pid: u32) -> Option<String> {
     available_pane_shell_from_snapshot(child_pid, &snapshot)
 }
 
+/// Windows has no process groups: the typed command is a direct child of the
+/// pane shell that the console reports as the pane's foreground process.
+pub(crate) fn is_typed_command(shell_pid: u32, pid: u32) -> bool {
+    let snapshot = ProcessSnapshot::new(snapshot_processes());
+    snapshot
+        .entry(pid)
+        .is_some_and(|entry| entry.parent_pid == shell_pid)
+        && foreground_job(shell_pid)
+            .is_some_and(|job| job.processes.iter().any(|process| process.pid == pid))
+}
+
 fn available_pane_shell_from_snapshot(
     child_pid: u32,
     snapshot: &ProcessSnapshot,

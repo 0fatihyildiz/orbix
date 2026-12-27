@@ -353,6 +353,44 @@ pub(crate) fn available_pane_shell(child_pid: u32) -> Option<String> {
     super::available_pane_shell_from_job(child_pid, foreground_job(child_pid)?)
 }
 
+/// `/proc/<pid>/stat`: the process's state, parent, process group, and session.
+struct ProcessIdentity {
+    state: char,
+    parent: u32,
+    pgrp: u32,
+    session: u32,
+}
+
+fn process_identity(pid: u32) -> Option<ProcessIdentity> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = stat.get(stat.rfind(')')? + 2..)?;
+    let mut fields = rest.split_whitespace();
+    let state = fields.next()?.chars().next()?;
+    let parent = fields.next()?.parse().ok()?;
+    let pgrp = fields.next()?.parse().ok()?;
+    let session = fields.next()?.parse().ok()?;
+    Some(ProcessIdentity {
+        state,
+        parent,
+        pgrp,
+        session,
+    })
+}
+
+pub(crate) fn is_typed_command(shell_pid: u32, pid: u32) -> bool {
+    let Some(process) = process_identity(pid).filter(|p| !matches!(p.state, 'Z' | 'X')) else {
+        return false;
+    };
+    let Some(shell) = process_identity(shell_pid) else {
+        return false;
+    };
+    let foreground = foreground_process_group_id(shell_pid)
+        .or_else(|| foreground_job(shell_pid).map(|job| job.process_group_id));
+    process.parent == shell_pid
+        && process.session == shell.session
+        && foreground == Some(process.pgrp)
+}
+
 pub fn foreground_job(child_pid: u32) -> Option<ForegroundJob> {
     let process_group_id = foreground_process_group_id(child_pid).or_else(|| {
         (process_detection_mode() == ProcessDetectionMode::ChildGroups)

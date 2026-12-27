@@ -524,7 +524,7 @@ Orbix はローカルソケット上の改行区切り JSON を使います。Un
 {"id":"req_1","result":{"type":"pong"}}
 ```
 
-`params` の横には 2 つの省略可能なエンベロープフィールドが乗ります: リクエストの出身ペインを示す `caller_pane_id`（CLI は `ORBIX_PANE_ID` を送ります）と、API トークンの `auth`（CLI は `ORBIX_TOKEN` を送ります）。古いサーバーはどちらも無視します。
+`params` の横には 3 つの省略可能なエンベロープフィールドが乗ります: リクエストの出身ペインを示す `caller_pane_id`（CLI は `ORBIX_PANE_ID` を送ります）、送信元プロセスの pid である `caller_pid`（CLI は `caller_pane_id` と併せて自らの pid を送ります。エージェントをホストしないペインは、そのプロセスがペインのプロンプトで入力されたコマンドである場合に限り `user` として話します）、API トークンの `auth`（CLI は `ORBIX_TOKEN` を送ります）。古いサーバーはいずれも無視します。
 
 ```json
 {"id":"req_2","method":"pane.split","params":{"direction":"right"},"caller_pane_id":"w1-1"}

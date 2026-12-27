@@ -207,6 +207,11 @@ pub(crate) fn available_pane_shell(_child_pid: u32) -> Option<String> {
 }
 
 /// Unsupported platform stub.
+pub(crate) fn is_typed_command(_shell_pid: u32, _pid: u32) -> bool {
+    false
+}
+
+/// Unsupported platform stub.
 pub fn foreground_job(_child_pid: u32) -> Option<ForegroundJob> {
     None
 }

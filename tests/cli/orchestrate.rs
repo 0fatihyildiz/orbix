@@ -121,17 +121,37 @@ fn orchestrate_run_spawns_workers_collects_replies_and_stop_closes_only_its_pane
             {"name":"worker-b","kind":"pi","task":"list the risks"}]}"#,
     )
     .unwrap();
-    let report = run_cli_json_with_env(
+    // The human runs it from the lead pane's prompt: the run speaks and reads as
+    // the human, so the workers' replies to `user` are collected from the inbox.
+    let report_path = base.join("report.json");
+    let run = run_cli(
         &socket_path,
         &[
-            "orchestrate",
+            "pane",
             "run",
-            plan.to_str().unwrap(),
-            "--timeout",
-            "60000",
+            &lead_pane,
+            &format!(
+                "{} orchestrate run {} --timeout 60000 > {}",
+                env!("CARGO_BIN_EXE_orbix"),
+                plan.display(),
+                report_path.display()
+            ),
         ],
-        &caller,
     );
+    assert!(run.status.success());
+    let report = wait_until(Duration::from_secs(60), Duration::from_millis(100), || {
+        fs::read_to_string(&report_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .is_some_and(|value| value["result"]["type"] == "orchestrate_report")
+    });
+    assert!(
+        report,
+        "{}",
+        fs::read_to_string(&report_path).unwrap_or_default()
+    );
+    let report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&report_path).unwrap()).unwrap();
     assert_eq!(report["result"]["type"], "orchestrate_report");
     assert_eq!(report["result"]["status"], "done");
     let workers = report["result"]["workers"].as_object().unwrap();
@@ -188,30 +208,48 @@ fn orchestrate_run_spawns_workers_collects_replies_and_stop_closes_only_its_pane
                                            {"name":"holder-b","kind":"pi","task":"hold as well"}]}"#,
     )
     .unwrap();
-    let started = run_cli_json_with_env(
+    let started_path = base.join("started.json");
+    let run = run_cli(
         &socket_path,
         &[
-            "orchestrate",
+            "pane",
             "run",
-            hold_plan.to_str().unwrap(),
-            "--no-wait",
+            &lead_pane,
+            &format!(
+                "{} orchestrate run {} --no-wait > {}",
+                env!("CARGO_BIN_EXE_orbix"),
+                hold_plan.display(),
+                started_path.display()
+            ),
         ],
-        &caller,
     );
+    assert!(run.status.success());
+    assert!(wait_until(
+        Duration::from_secs(20),
+        Duration::from_millis(100),
+        || {
+            fs::read_to_string(&started_path)
+                .map(|text| text.contains("orchestrate_run"))
+                .unwrap_or(false)
+        }
+    ));
+    let started: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&started_path).unwrap()).unwrap();
     assert_eq!(started["result"]["type"], "orchestrate_run");
     let run_id = started["result"]["run"]["run_id"]
         .as_str()
         .unwrap()
         .to_string();
     assert_eq!(started["result"]["run"]["status"], "running");
-    assert!(wait_until(
-        Duration::from_secs(20),
-        Duration::from_millis(100),
-        || {
+    assert!(
+        wait_until(Duration::from_secs(20), Duration::from_millis(100), || {
             prompts_contain(&prompts, "[message from user] hold the fort")
                 && prompts_contain(&prompts, "[message from user] hold as well")
-        }
-    ));
+        }),
+        "prompts: {:?}; lead screen: {}",
+        fs::read_to_string(&prompts).unwrap_or_default(),
+        String::from_utf8_lossy(&run_cli(&socket_path, &["pane", "read", &lead_pane]).stdout)
+    );
     let stopped = run_cli_json(&socket_path, &["orchestrate", "stop", &run_id]);
     assert_eq!(stopped["result"]["type"], "orchestrate_stopped");
     assert_eq!(stopped["result"]["status"], "stopped");

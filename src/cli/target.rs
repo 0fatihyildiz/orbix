@@ -241,6 +241,7 @@ pub(crate) fn request_context_from_env() -> io::Result<crate::security::caller::
         return Err(token_in_pane_context());
     }
     Ok(crate::security::caller::RequestContext {
+        caller_pid: caller_pane_id.as_ref().map(|_| std::process::id()),
         caller_pane_id,
         auth,
     })

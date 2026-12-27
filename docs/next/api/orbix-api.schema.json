@@ -1432,6 +1432,15 @@
       "$defs": {
         "AgentBroadcastParams": {
           "properties": {
+            "caller_pid": {
+              "description": "Set by the api layer from the request envelope for a pane caller: the\npid of the process that sent the request. A pane that hosts no agent\nspeaks as the human only when that process is a command typed at the\npane's prompt; anything else the pane runs is an unnamed agent.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "from_pane_id": {
               "description": "The pane the caller runs in; its agent is excluded from the recipients.",
               "type": [
@@ -1493,6 +1502,15 @@
                 "null"
               ]
             },
+            "caller_pid": {
+              "description": "Set by the api layer from the request envelope: the pid of the process\nthat sent the request, which decides whether a pane without an agent\nspeaks as the human (a command typed at its prompt) or as an unnamed agent.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "timeout_ms": {
               "format": "uint64",
               "minimum": 0,
@@ -1518,6 +1536,15 @@
               "description": "The pane the caller runs in.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "caller_pid": {
+              "description": "Set by the api layer from the request envelope: the pid of the sending\nprocess, as for `agent.send`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             }
@@ -1656,6 +1683,15 @@
         },
         "AgentSendParams": {
           "properties": {
+            "caller_pid": {
+              "description": "Set by the api layer from the request envelope for a pane caller: the\npid of the process that sent the request. A pane that hosts no agent\nspeaks as the human only when that process is a command typed at the\npane's prompt; anything else the pane runs is an unnamed agent.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "from_pane_id": {
               "description": "The pane the caller runs in; identifies the sender.",
               "type": [
@@ -3083,6 +3119,15 @@
               "description": "The pane the caller runs in; workers spawn beside it.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "caller_pid": {
+              "description": "Set by the api layer from the request envelope: the pid of the sending\nprocess, which decides whether a pane without an agent speaks as the\nhuman; the run's tasks and reply reads speak and read as that caller.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },

@@ -212,6 +212,7 @@ fn stored_message(
         request_id,
         "inbox",
         Method::AgentInbox(AgentInboxParams {
+            caller_pid: None,
             caller_pane_id: Some(recipient.pane_id.clone()),
             all: true,
             wait: false,

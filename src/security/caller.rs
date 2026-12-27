@@ -16,12 +16,18 @@ use crate::security::Security;
 
 const ENVELOPE_PANE_KEY: &str = "\"caller_pane_id\"";
 const ENVELOPE_AUTH_KEY: &str = "\"auth\"";
+const ENVELOPE_PID_KEY: &str = "\"caller_pid\"";
 
 /// Envelope fields every request may carry besides `id`, `method`, and `params`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RequestContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caller_pane_id: Option<String>,
+    /// The pid of the process that sent the request, stated by a client inside a
+    /// pane: the app believes it only for a process that stands in the pane's
+    /// foreground process group as a direct child of the pane's shell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caller_pid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth: Option<String>,
 }
@@ -31,7 +37,10 @@ impl RequestContext {
     /// decoded as a `Request`, which ignores them, so they are parsed separately
     /// and only when the line mentions one of the keys.
     pub fn from_line(line: &str) -> Self {
-        if !line.contains(ENVELOPE_PANE_KEY) && !line.contains(ENVELOPE_AUTH_KEY) {
+        if !line.contains(ENVELOPE_PANE_KEY)
+            && !line.contains(ENVELOPE_PID_KEY)
+            && !line.contains(ENVELOPE_AUTH_KEY)
+        {
             return Self::default();
         }
         serde_json::from_str::<Envelope>(line)
@@ -45,6 +54,8 @@ struct Envelope {
     #[serde(default)]
     caller_pane_id: Option<String>,
     #[serde(default)]
+    caller_pid: Option<u32>,
+    #[serde(default)]
     auth: Option<String>,
 }
 
@@ -52,6 +63,7 @@ impl From<Envelope> for RequestContext {
     fn from(envelope: Envelope) -> Self {
         Self {
             caller_pane_id: envelope.caller_pane_id,
+            caller_pid: envelope.caller_pid,
             auth: envelope.auth,
         }
     }
@@ -167,7 +179,7 @@ pub(crate) fn stamp_sender_kind(method: &mut Method, caller: Option<&Caller>) {
 /// Writes the resolved pane into every caller parameter the method has, so the
 /// app inherits grants from the pane the api layer checked, whichever way the
 /// client spelled it. A token names no pane and writes nothing.
-pub(crate) fn stamp(method: &mut Method, caller: Option<&Caller>) {
+pub(crate) fn stamp(method: &mut Method, caller: Option<&Caller>, caller_pid: Option<u32>) {
     let Some(Caller::Pane { pane_id, .. }) = caller else {
         return;
     };
@@ -179,12 +191,27 @@ pub(crate) fn stamp(method: &mut Method, caller: Option<&Caller>) {
         Method::WorktreeCreate(params) => params.caller_pane_id = caller,
         Method::WorktreeOpen(params) => params.caller_pane_id = caller,
         Method::AgentSpawn(params) => params.caller_pane_id = caller,
-        Method::AgentInbox(params) => params.caller_pane_id = caller,
-        Method::AgentMailTake(params) => params.caller_pane_id = caller,
-        Method::OrchestrateRun(params) => params.caller_pane_id = caller,
+        Method::AgentInbox(params) => {
+            params.caller_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
+        Method::AgentMailTake(params) => {
+            params.caller_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
+        Method::OrchestrateRun(params) => {
+            params.caller_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
         Method::PaneCurrent(params) => params.caller_pane_id = caller,
-        Method::AgentSend(params) => params.from_pane_id = caller,
-        Method::AgentBroadcast(params) => params.from_pane_id = caller,
+        Method::AgentSend(params) => {
+            params.from_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
+        Method::AgentBroadcast(params) => {
+            params.from_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
         _ => {}
     }
 }
@@ -330,6 +357,7 @@ mod tests {
     fn context(caller_pane_id: Option<&str>) -> RequestContext {
         RequestContext {
             caller_pane_id: caller_pane_id.map(str::to_owned),
+            caller_pid: None,
             auth: None,
         }
     }
@@ -355,6 +383,7 @@ mod tests {
             ),
             RequestContext {
                 caller_pane_id: Some("w1-2".into()),
+                caller_pid: None,
                 auth: Some("orbix_t1_x".into())
             }
         );
@@ -401,7 +430,7 @@ mod tests {
             pane_id: "w7-1".into(),
             grants: Grants::all(),
         };
-        stamp(&mut request.method, Some(&pane));
+        stamp(&mut request.method, Some(&pane), None);
         {
             let Method::PaneCurrent(params) = &request.method else {
                 panic!()
@@ -412,6 +441,7 @@ mod tests {
         stamp(
             &mut request.method,
             Some(&token(&[Grant::Read], None, None)),
+            None,
         );
         let Method::PaneCurrent(params) = &request.method else {
             panic!()
@@ -419,7 +449,7 @@ mod tests {
         assert_eq!(params.caller_pane_id.as_deref(), Some("w7-1"));
 
         let mut send = sample_request("agent.send");
-        stamp(&mut send.method, Some(&pane));
+        stamp(&mut send.method, Some(&pane), None);
         let Method::AgentSend(params) = &send.method else {
             panic!()
         };
@@ -427,7 +457,7 @@ mod tests {
 
         let mut untouched = sample_request("agent.rename");
         let before = format!("{untouched:?}");
-        stamp(&mut untouched.method, None);
+        stamp(&mut untouched.method, None, None);
         assert_eq!(format!("{untouched:?}"), before);
     }
 

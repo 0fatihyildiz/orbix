@@ -184,26 +184,28 @@ fn register(params: &OrchestrateRunParams) -> String {
 
 pub(crate) fn run_orchestration(
     request_id: String,
-    params: OrchestrateRunParams,
+    mut params: OrchestrateRunParams,
     api_tx: &ApiRequestSender,
 ) -> String {
     if let Err(error) = validate_plan(&params) {
         return encode_error_body(&request_id, error);
     }
+    let speaker = settle_speaker(&mut params, &request_id, api_tx);
     let run_id = register(&params);
     if params.wait {
-        return execute(&request_id, &run_id, &params, api_tx);
+        return execute(&request_id, &run_id, &params, &speaker, api_tx);
     }
     // The run continues on its own thread; the caller gets the live record right away.
     let thread = (
         request_id.clone(),
         run_id.clone(),
         params.clone(),
+        speaker,
         api_tx.clone(),
     );
     if let Err(err) = crate::thread_spawn::spawn_named("orbix-orchestrate", move || {
-        let (request_id, run_id, params, api_tx) = thread;
-        let _ = execute(&request_id, &run_id, &params, &api_tx);
+        let (request_id, run_id, params, speaker, api_tx) = thread;
+        let _ = execute(&request_id, &run_id, &params, &speaker, &api_tx);
     }) {
         with_run(&run_id, |run| run.status = OrchestrateStatus::Failed);
         return encode_error(
@@ -215,6 +217,39 @@ pub(crate) fn run_orchestration(
     match snapshot(&run_id, api_tx) {
         Some(run) => encode_success(request_id, ResponseResult::OrchestrateRun { run }),
         None => run_not_found(&request_id, &run_id),
+    }
+}
+
+/// Who the run's tasks speak as and whose inbox its replies are read from: the
+/// caller the app resolves now, while the caller's process is alive and the
+/// server can still check its pid. A `--no-wait` run outlives that process, and
+/// a later check would find it gone and make the run an unnamed agent. The
+/// human is `None` (a request without a caller pane); anyone else keeps the pane.
+fn settle_speaker(
+    params: &mut OrchestrateRunParams,
+    request_id: &str,
+    api_tx: &ApiRequestSender,
+) -> Option<String> {
+    if params.caller_pid.is_none() {
+        return params.caller_pane_id.clone();
+    }
+    let who = dispatch(
+        request_id,
+        "caller",
+        Method::AgentInbox(AgentInboxParams {
+            caller_pid: params.caller_pid,
+            caller_pane_id: params.caller_pane_id.clone(),
+            all: true,
+            wait: false,
+            timeout_ms: None,
+            json: false,
+        }),
+        api_tx,
+    );
+    params.caller_pid = None;
+    match who {
+        Ok(ResponseResult::AgentInbox { to, .. }) if to == "user" => None,
+        _ => params.caller_pane_id.clone(),
     }
 }
 
@@ -235,6 +270,7 @@ fn execute(
     request_id: &str,
     run_id: &str,
     params: &OrchestrateRunParams,
+    speaker: &Option<String>,
     api_tx: &ApiRequestSender,
 ) -> String {
     let started = Instant::now();
@@ -290,9 +326,10 @@ fn execute(
                     request_id,
                     "task",
                     Method::AgentSend(AgentSendParams {
+                        caller_pid: None,
                         to: worker.name.clone(),
                         text: worker.task.clone(),
-                        from_pane_id: params.caller_pane_id.clone(),
+                        from_pane_id: speaker.clone(),
                         team: false,
                         inject: true,
                         interrupt: false,
@@ -372,7 +409,7 @@ fn execute(
             request_id,
             &worker.name,
             task_ts.get(&worker.name).copied().unwrap_or(0),
-            params.caller_pane_id.as_deref(),
+            speaker.as_deref(),
             api_tx,
         );
         with_run(run_id, |run| {
@@ -710,6 +747,7 @@ fn task_injected(
             request_id,
             "inbox",
             Method::AgentInbox(AgentInboxParams {
+                caller_pid: None,
                 caller_pane_id: Some(pane_id.to_owned()),
                 all: true,
                 wait: false,
@@ -733,6 +771,7 @@ fn collect_reply(
         request_id,
         "replies",
         Method::AgentInbox(AgentInboxParams {
+            caller_pid: None,
             caller_pane_id: caller_pane_id.map(str::to_owned),
             all: true,
             wait: false,
@@ -914,6 +953,7 @@ mod tests {
             timeout: None,
             workers,
             caller_pane_id: None,
+            caller_pid: None,
         }
     }
 

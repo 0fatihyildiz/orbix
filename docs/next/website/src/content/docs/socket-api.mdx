@@ -673,7 +673,7 @@ A successful response includes the same `id`:
 {"id":"req_1","result":{"type":"pong"}}
 ```
 
-Two optional envelope fields travel beside `params`: `caller_pane_id`, the pane a request comes from (the CLI sends `ORBIX_PANE_ID`), and `auth`, an API token (the CLI sends `ORBIX_TOKEN`). Older servers ignore both.
+Three optional envelope fields travel beside `params`: `caller_pane_id`, the pane a request comes from (the CLI sends `ORBIX_PANE_ID`); `caller_pid`, the pid of the sending process (the CLI sends its own pid beside `caller_pane_id`; a pane that hosts no agent speaks as `user` only when that process is a command typed at the pane's prompt); and `auth`, an API token (the CLI sends `ORBIX_TOKEN`). Older servers ignore all three.
 
 ```json
 {"id":"req_2","method":"pane.split","params":{"direction":"right"},"caller_pane_id":"w1-1"}

@@ -974,6 +974,17 @@ pub(super) fn process_name_and_parent(pid: u32) -> Option<(String, u32)> {
     Some((comm_from_bsdinfo(&info)?, info.pbi_ppid))
 }
 
+pub(crate) fn is_typed_command(shell_pid: u32, pid: u32) -> bool {
+    let Some(process) = process_bsdinfo(pid) else {
+        return false;
+    };
+    let foreground = foreground_process_group_id(shell_pid)
+        .or_else(|| foreground_job(shell_pid).map(|job| job.process_group_id));
+    process.pbi_status != libc::SZOMB
+        && process.pbi_ppid == shell_pid
+        && foreground == Some(process.pbi_pgid)
+}
+
 fn process_bsdinfo(pid: u32) -> Option<libc::proc_bsdinfo> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;

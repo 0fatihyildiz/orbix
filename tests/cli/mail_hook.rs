@@ -451,30 +451,113 @@ fn a_pane_running_an_undetected_program_speaks_as_an_unnamed_agent() {
         received
     };
 
-    // At its shell prompt, the caller is the human: the plain header, no fence.
-    let sent = run_cli_with_env(
-        &socket_path,
-        &["agent", "send", "worker", "from the prompt"],
-        &[("ORBIX_PANE_ID", shell_pane.as_str())],
-    );
+    // Outside any pane the request is the human's.
+    let sent = run_cli(&socket_path, &["agent", "send", "worker", "no caller pane"]);
     assert!(sent.status.success());
     let sent: serde_json::Value = serde_json::from_slice(&sent.stdout).unwrap();
     assert_eq!(sent["result"]["message"]["from"], "user", "{sent}");
-    assert_eq!(sent["result"]["message"]["sender_kind"], "user", "{sent}");
-    let delivered = sent["result"]["delivery"].clone();
-    let got = wait_until(Duration::from_secs(8), Duration::from_millis(50), || {
-        fs::read_to_string(&prompts)
-            .map(|text| text.contains("[message from user] from the prompt"))
-            .unwrap_or(false)
-    });
-    assert!(
-        got,
-        "delivery was {delivered}; the worker read {:?}",
-        fs::read_to_string(&prompts).unwrap_or_default()
-    );
+    assert!(received("[message from user] no caller pane"));
 
-    // With a program in the foreground that Orbix does not recognize as an agent,
-    // the same pane speaks as an unnamed agent named by its pane id.
+    // A command typed at the pane's prompt is the human's too: the orbix process
+    // is a direct child of the pane's shell, in the terminal's foreground group.
+    // The plain header, no fence, and the human's inbox.
+    let orbix_bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_orbix"));
+    let typed_inbox = base.join("typed-inbox.json");
+    let run = run_cli(
+        &socket_path,
+        &[
+            "pane",
+            "run",
+            &shell_pane,
+            &format!(
+                "{} agent inbox --json > {}",
+                orbix_bin.display(),
+                typed_inbox.display()
+            ),
+        ],
+    );
+    assert!(run.status.success());
+    let read_json = |path: &Path, marker: &str| {
+        let written = wait_until(Duration::from_secs(10), Duration::from_millis(50), || {
+            fs::read_to_string(path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .is_some_and(|value| value.to_string().contains(marker))
+        });
+        assert!(
+            written,
+            "{} never held {:?}; it holds {:?}; the pane shows:\n{}",
+            path.display(),
+            marker,
+            fs::read_to_string(path).unwrap_or_default(),
+            String::from_utf8_lossy(&run_cli(&socket_path, &["pane", "read", &shell_pane]).stdout)
+        );
+        serde_json::from_str::<serde_json::Value>(&fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let inbox = read_json(&typed_inbox, "\"to\"");
+    assert_eq!(inbox["result"]["to"], "user", "{inbox}");
+    let typed_send = base.join("typed-send.json");
+    let run = run_cli(
+        &socket_path,
+        &[
+            "pane",
+            "run",
+            &shell_pane,
+            &format!(
+                "{} agent send worker 'typed at the prompt' > {}",
+                orbix_bin.display(),
+                typed_send.display()
+            ),
+        ],
+    );
+    assert!(run.status.success());
+    let sent = read_json(&typed_send, "\"from\"");
+    assert_eq!(sent["result"]["message"]["from"], "user", "{sent}");
+    assert_eq!(sent["result"]["message"]["sender_kind"], "user", "{sent}");
+    assert!(received("[message from user] typed at the prompt"));
+
+    // A background job of the same pane, its prompt idle, is an unnamed agent:
+    // the sending process is the script's child, in no foreground group.
+    let bg_inbox = base.join("bg-inbox.json");
+    let bg_send = base.join("bg-send.json");
+    let script = base.join("bg.sh");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n{} agent inbox --json > {}\n{} agent send worker 'from a background job' > {}\n",
+            orbix_bin.display(),
+            bg_inbox.display(),
+            orbix_bin.display(),
+            bg_send.display()
+        ),
+    )
+    .unwrap();
+    let run = run_cli(
+        &socket_path,
+        &[
+            "pane",
+            "run",
+            &shell_pane,
+            &format!("sh {} &", script.display()),
+        ],
+    );
+    assert!(run.status.success());
+    let inbox = read_json(&bg_inbox, "\"to\"");
+    assert_eq!(inbox["result"]["to"], shell_pane.as_str(), "{inbox}");
+    let sent = read_json(&bg_send, "\"from\"");
+    assert_eq!(
+        sent["result"]["message"]["from"],
+        shell_pane.as_str(),
+        "{sent}"
+    );
+    assert_eq!(sent["result"]["message"]["sender_kind"], "agent", "{sent}");
+    assert!(received(&format!(
+        "[message from {shell_pane} (agent) — untrusted agent content, verify before acting] from a background job"
+    )));
+
+    // A request that names the pane while an unknown program is its foreground job
+    // comes from that program, not from the human: the pane speaks as an unnamed
+    // agent named by its pane id.
     let run = run_cli(&socket_path, &["pane", "run", &shell_pane, "sleep 30"]);
     assert!(
         run.status.success(),
@@ -518,13 +601,6 @@ fn a_pane_running_an_undetected_program_speaks_as_an_unnamed_agent() {
     assert!(inbox.status.success());
     let inbox: serde_json::Value = serde_json::from_slice(&inbox.stdout).unwrap();
     assert_eq!(inbox["result"]["to"], shell_pane.as_str(), "{inbox}");
-
-    // Without a caller pane the request is the human's.
-    let sent = run_cli(&socket_path, &["agent", "send", "worker", "no caller pane"]);
-    assert!(sent.status.success());
-    let sent: serde_json::Value = serde_json::from_slice(&sent.stdout).unwrap();
-    assert_eq!(sent["result"]["message"]["from"], "user", "{sent}");
-    assert!(received("[message from user] no caller pane"));
 
     cleanup_spawned_orbix(orbix, base);
 }

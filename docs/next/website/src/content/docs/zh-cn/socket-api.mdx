@@ -520,7 +520,7 @@ Orbix 在本地 socket 上使用换行分隔的 JSON。在 Unix 上,那个 socke
 {"id":"req_1","result":{"type":"pong"}}
 ```
 
-`params` 旁边可以附带两个可选的信封字段：`caller_pane_id` 表示请求来自哪个窗格（CLI 发送 `ORBIX_PANE_ID`），`auth` 是 API 令牌（CLI 发送 `ORBIX_TOKEN`）。旧服务器会忽略两者。
+`params` 旁边可以附带三个可选的信封字段：`caller_pane_id` 表示请求来自哪个窗格（CLI 发送 `ORBIX_PANE_ID`）；`caller_pid` 是发送进程的 pid（CLI 在 `caller_pane_id` 之外发送自己的 pid；不承载智能体的窗格只有在该进程是于窗格提示符下输入的命令时才以 `user` 身份发言）；`auth` 是 API 令牌（CLI 发送 `ORBIX_TOKEN`）。旧服务器会忽略这三者。
 
 ```json
 {"id":"req_2","method":"pane.split","params":{"direction":"right"},"caller_pane_id":"w1-1"}

@@ -623,6 +623,12 @@ mod fallback;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub use fallback::*;
 
+/// Whether `pid` is a command the human typed at the prompt of the pane shell
+/// `shell_pid`: a live direct child of that shell, in its session, and in the
+/// terminal's foreground process group. A script's or an agent's child, or a
+/// job started in the background, is not: only the request process itself can
+/// be the typed command, and a request stating a pid is believed only when the
+/// process it names is alive and stands in that foreground group.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn available_pane_shell_from_job(child_pid: u32, job: ForegroundJob) -> Option<String> {
     if job.process_group_id != child_pid

@@ -441,7 +441,7 @@ fn handle_connection_with_stop(
     if let Some(caller) = &caller {
         // The app inherits grants from the pane that was checked here, and a
         // team-scoped token's request is narrowed to its team.
-        caller::stamp(&mut request.method, Some(caller));
+        caller::stamp(&mut request.method, Some(caller), context.caller_pid);
         caller::stamp_sender_kind(&mut request.method, Some(caller));
         caller::stamp_scope(&mut request.method, caller);
     }

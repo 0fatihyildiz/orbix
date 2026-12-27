@@ -115,7 +115,7 @@ orbix agent inbox [--all] [--wait] [--timeout <MS>] [--json]
 orbix agent broadcast "<MESSAGE>" [--team <T>] [--no-inject] [--interrupt]
 ```
 
-- `from` is the caller: its name for a named agent, the pane id for an unnamed agent, an unnamed agent named by its pane id for a pane running any other program, and `user` only when the request has no caller pane or the caller pane sits at its shell prompt.
+- `from` is the caller: its name for a named agent, the pane id for an unnamed agent, an unnamed agent named by its pane id for a pane running any other program, and `user` only when the request has no caller pane or was sent by a command typed at the caller pane's prompt (a direct child of its shell in the terminal's foreground process group); a script, a background job, or any other program the pane runs is an unnamed agent named by its pane id.
 - `to` is a live agent name or a pane id hosting an agent. `user` is valid too, for messages from agents to the human; those messages are stored only (`delivery: "inbox"`, never injected) and the response's `agent` is `null`. With `--team`, `to` is a team name.
 - An inbox is in memory and bounded to 200 messages; the oldest is dropped. It is dropped when the agent releases the pane or the pane closes.
 - Sending to yourself fails with `agent_message_self_addressed`.

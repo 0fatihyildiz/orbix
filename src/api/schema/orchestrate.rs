@@ -102,6 +102,11 @@ cli_params! {
         /// The pane the caller runs in; workers spawn beside it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        /// Set by the api layer from the request envelope: the pid of the sending
+        /// process, which decides whether a pane without an agent speaks as the
+        /// human; the run's tasks and reply reads speak and read as that caller.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pid: Option<u32> => Field::new(None::<u32>),
     }
 }
 

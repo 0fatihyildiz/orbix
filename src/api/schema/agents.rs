@@ -346,6 +346,10 @@ pub struct AgentMailTakeParams {
     /// The pane the caller runs in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller_pane_id: Option<String>,
+    /// Set by the api layer from the request envelope: the pid of the sending
+    /// process, as for `agent.send`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_pid: Option<u32>,
     /// `true` once the hook emitted the messages it was handed: they are deleted.
     /// Without it the messages are handed out and kept until acknowledged.
     #[serde(default, skip_serializing_if = "super::is_false")]
@@ -409,6 +413,12 @@ cli_params! {
         /// A request that states it is refused.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub sender_kind: Option<String> => Field::new(None::<String>),
+        /// Set by the api layer from the request envelope for a pane caller: the
+        /// pid of the process that sent the request. A pane that hosts no agent
+        /// speaks as the human only when that process is a command typed at the
+        /// pane's prompt; anything else the pane runs is an unnamed agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pid: Option<u32> => Field::new(None::<u32>),
         #[serde(default, skip_serializing_if = "super::is_false")]
         pub interrupt: bool => Field::new(false).input(boolean("interrupt", true)),
     }
@@ -484,6 +494,12 @@ cli_params! {
         /// A request that states it is refused.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub sender_kind: Option<String> => Field::new(None::<String>),
+        /// Set by the api layer from the request envelope for a pane caller: the
+        /// pid of the process that sent the request. A pane that hosts no agent
+        /// speaks as the human only when that process is a command typed at the
+        /// pane's prompt; anything else the pane runs is an unnamed agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pid: Option<u32> => Field::new(None::<u32>),
     }
 }
 
@@ -493,6 +509,11 @@ cli_params! {
         /// The pane the caller runs in; selects the caller agent's inbox, else `user`'s.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        /// Set by the api layer from the request envelope: the pid of the process
+        /// that sent the request, which decides whether a pane without an agent
+        /// speaks as the human (a command typed at its prompt) or as an unnamed agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pid: Option<u32> => Field::new(None::<u32>),
         #[serde(default, skip_serializing_if = "super::is_false")]
         pub all: bool => Field::new(false).input(boolean("all", true)),
         #[serde(default, skip_serializing_if = "super::is_false")]

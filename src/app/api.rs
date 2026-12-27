@@ -1028,9 +1028,10 @@ impl App {
 
     pub(crate) fn handle_api_request_after_internal_events_drained(
         &mut self,
-        request: crate::api::schema::Request,
+        mut request: crate::api::schema::Request,
     ) -> String {
         self.sync_pending_terminal_titles();
+        self.verify_caller_pid(&mut request);
         use crate::api::schema::{
             ErrorBody, ErrorResponse, Method, ResponseResult, SuccessResponse,
         };

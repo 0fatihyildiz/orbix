@@ -46,6 +46,8 @@ struct WireRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     caller_pane_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    caller_pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     auth: Option<&'a str>,
 }
 
@@ -218,6 +220,7 @@ fn write_request(
             id: &request.id,
             method: &request.method,
             caller_pane_id: context.caller_pane_id.as_deref(),
+            caller_pid: context.caller_pid,
             auth: context.auth.as_deref(),
         })?
     };

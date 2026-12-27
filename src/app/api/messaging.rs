@@ -198,10 +198,16 @@ impl App {
     /// agent name (or pane id for an unnamed agent), else the human's `user`.
     ///
     /// Only the human speaks as `user`: a request without a caller pane, or one
-    /// whose pane sits at its shell prompt. A pane running any other program
-    /// speaks as an unnamed agent, named by its pane id, so nothing typed or
-    /// scripted inside a pane can pass for the human.
-    pub(crate) fn caller_inbox(&self, caller_pane_id: Option<&str>) -> (String, String) {
+    /// from inside a pane that carried a `caller_pid` when it arrived, which
+    /// [`Self::verify_caller_pid`] keeps only for a command typed at that pane's
+    /// prompt (a direct child of the pane's shell in the terminal's foreground
+    /// group). Everything else a pane runs speaks as an unnamed agent, named by
+    /// its pane id, so nothing scripted inside a pane can pass for the human.
+    pub(crate) fn caller_inbox(
+        &self,
+        caller_pane_id: Option<&str>,
+        caller_pid: Option<u32>,
+    ) -> (String, String) {
         let user = || (USER_IDENTITY.to_owned(), USER_INBOX_KEY.to_owned());
         let Some((ws_idx, pane_id)) = caller_pane_id
             .filter(|id| !id.is_empty())
@@ -224,14 +230,9 @@ impl App {
             .filter(|terminal| terminal.is_agent_terminal())
             .and_then(|terminal| terminal.agent_name.clone())
         else {
-            // The pane's shell in the foreground is the human at the prompt; any
-            // other foreground program is an unnamed agent, named by its pane id.
-            let at_shell_prompt =
-                self.lookup_runtime(ws_idx, pane_id)
-                    .is_some_and(|(runtime, _)| {
-                        crate::app::agents::available_shell_name(runtime).is_some()
-                    });
-            return match (at_shell_prompt, self.public_pane_id(ws_idx, pane_id)) {
+            // A verified `caller_pid` is a command typed at the pane's prompt,
+            // the human; anything else the pane runs is an unnamed agent.
+            return match (caller_pid.is_some(), self.public_pane_id(ws_idx, pane_id)) {
                 (false, Some(pane)) => (pane, terminal_id.to_string()),
                 _ => user(),
             };
@@ -239,8 +240,44 @@ impl App {
         (name, terminal_id.to_string())
     }
 
+    /// Keeps a request's `caller_pid` only for a command typed at its pane's
+    /// prompt: the pid is checked once, here, while the sending process is alive
+    /// and waiting for the answer, and dropped otherwise, so a request speaks as
+    /// its pane's unnamed agent however later it is acted on.
+    pub(crate) fn verify_caller_pid(&self, request: &mut crate::api::schema::Request) {
+        use crate::api::schema::Method;
+        let caller = |pane_id: &Option<String>, pid: Option<u32>| (pane_id.clone(), pid);
+        let (caller_pane_id, caller_pid) = match &request.method {
+            Method::AgentSend(params) => caller(&params.from_pane_id, params.caller_pid),
+            Method::AgentBroadcast(params) => caller(&params.from_pane_id, params.caller_pid),
+            Method::AgentInbox(params) => caller(&params.caller_pane_id, params.caller_pid),
+            Method::AgentMailTake(params) => caller(&params.caller_pane_id, params.caller_pid),
+            Method::OrchestrateRun(params) => caller(&params.caller_pane_id, params.caller_pid),
+            _ => return,
+        };
+        let Some(pid) = caller_pid else {
+            return;
+        };
+        let typed = caller_pane_id
+            .as_deref()
+            .and_then(|id| self.parse_current_public_pane_id(id))
+            .and_then(|(ws_idx, pane_id)| self.lookup_runtime(ws_idx, pane_id))
+            .is_some_and(|(runtime, _)| crate::app::agents::typed_at_prompt(runtime, pid));
+        if typed {
+            return;
+        }
+        match &mut request.method {
+            Method::AgentSend(params) => params.caller_pid = None,
+            Method::AgentBroadcast(params) => params.caller_pid = None,
+            Method::AgentInbox(params) => params.caller_pid = None,
+            Method::AgentMailTake(params) => params.caller_pid = None,
+            Method::OrchestrateRun(params) => params.caller_pid = None,
+            _ => {}
+        }
+    }
+
     pub(super) fn handle_agent_send(&mut self, id: String, params: AgentSendParams) -> String {
-        let (from, from_key) = self.caller_inbox(params.from_pane_id.as_deref());
+        let (from, from_key) = self.caller_inbox(params.from_pane_id.as_deref(), params.caller_pid);
         let (from, sender_kind) =
             sender_identity(params.sender_kind.as_deref(), &(from, from_key.clone()));
         let body = params.text.trim();
@@ -340,7 +377,7 @@ impl App {
         id: String,
         params: AgentBroadcastParams,
     ) -> String {
-        let (from, from_key) = self.caller_inbox(params.from_pane_id.as_deref());
+        let (from, from_key) = self.caller_inbox(params.from_pane_id.as_deref(), params.caller_pid);
         let (from, sender_kind) =
             sender_identity(params.sender_kind.as_deref(), &(from, from_key.clone()));
         let body = params.text.trim();
@@ -707,7 +744,7 @@ impl App {
     }
 
     pub(super) fn handle_agent_inbox(&mut self, id: String, params: AgentInboxParams) -> String {
-        let (to, key) = self.caller_inbox(params.caller_pane_id.as_deref());
+        let (to, key) = self.caller_inbox(params.caller_pane_id.as_deref(), params.caller_pid);
         let (unread, messages) = match self.state.agent_inboxes.inbox_mut(&key) {
             Some(inbox) if params.all => (inbox.unread(), inbox.messages()),
             Some(inbox) => {
@@ -843,6 +880,7 @@ mod tests {
         app.handle_agent_send(
             "req".into(),
             AgentSendParams {
+                caller_pid: None,
                 to: to.into(),
                 text: text.into(),
                 from_pane_id: from.map(str::to_owned),
@@ -862,6 +900,7 @@ mod tests {
         app.handle_agent_inbox(
             "inbox".into(),
             AgentInboxParams {
+                caller_pid: None,
                 caller_pane_id: caller.map(str::to_owned),
                 all,
                 wait: false,
@@ -882,19 +921,19 @@ mod tests {
     async fn sender_identity_comes_from_the_caller_pane() {
         let (app, lead, worker, _bytes) = app_with_agents();
         assert_eq!(
-            app.caller_inbox(None),
+            app.caller_inbox(None, None),
             ("user".to_owned(), "user".to_owned())
         );
         assert_eq!(
-            app.caller_inbox(Some("w999:p9")),
+            app.caller_inbox(Some("w999:p9"), None),
             ("user".to_owned(), "user".to_owned())
         );
         let lead_key = app.state.workspaces[0].terminal_id(app.parse_pane_id(&lead).unwrap().1);
         assert_eq!(
-            app.caller_inbox(Some(&lead)),
+            app.caller_inbox(Some(&lead), None),
             ("lead".to_owned(), lead_key.unwrap().to_string())
         );
-        let (worker_key, _) = app.caller_inbox(Some(&worker));
+        let (worker_key, _) = app.caller_inbox(Some(&worker), None);
         assert_eq!(worker_key, "worker");
     }
 
@@ -1010,6 +1049,7 @@ mod tests {
         let blocked = app.handle_agent_send(
             "req".into(),
             AgentSendParams {
+                caller_pid: None,
                 to: "worker".into(),
                 text: "second".into(),
                 from_pane_id: Some(lead.clone()),
@@ -1069,6 +1109,7 @@ mod tests {
         let response = app.handle_agent_send(
             "req".into(),
             AgentSendParams {
+                caller_pid: None,
                 to: "worker".into(),
                 text: "urgent".into(),
                 from_pane_id: Some(lead),
@@ -1109,6 +1150,7 @@ mod tests {
         app.handle_agent_broadcast(
             "broadcast".into(),
             AgentBroadcastParams {
+                caller_pid: None,
                 text: text.into(),
                 from_pane_id: from.map(str::to_owned),
                 team: team.map(str::to_owned),
@@ -1173,6 +1215,7 @@ mod tests {
         tag(&mut app, &lead, Some("backend"));
         set_state(&mut app, &worker, AgentState::Working);
         let mut params = AgentSendParams {
+            caller_pid: None,
             to: "backend".into(),
             text: "review".into(),
             from_pane_id: Some(lead.clone()),
@@ -1213,6 +1256,7 @@ mod tests {
         let response = app.handle_agent_send(
             "req".into(),
             AgentSendParams {
+                caller_pid: None,
                 to: worker.clone(),
                 text: "for later".into(),
                 from_pane_id: Some(lead.clone()),
@@ -1416,6 +1460,7 @@ mod tests {
         let response = app.handle_agent_send(
             "req".into(),
             AgentSendParams {
+                caller_pid: None,
                 to: worker.clone(),
                 text: "from the user: continue".into(),
                 from_pane_id: None,
@@ -1443,6 +1488,7 @@ mod tests {
     async fn hook_mode_is_refused_for_kinds_without_a_hook_surface_and_stores_nothing() {
         let (mut app, lead, worker, mut bytes) = app_with_agents();
         let mut params = AgentSendParams {
+            caller_pid: None,
             to: worker.clone(),
             text: "via your hooks".into(),
             from_pane_id: Some(lead.clone()),
@@ -1470,6 +1516,7 @@ mod tests {
         assert_eq!(error_code(&response), "agent_hook_unsupported");
         // A plain `--interrupt` still submits into a working recipient.
         let mut queued = AgentSendParams {
+            caller_pid: None,
             to: worker.clone(),
             text: "urgent".into(),
             from_pane_id: Some(lead.clone()),
@@ -1522,6 +1569,7 @@ mod tests {
     async fn hook_mode_spools_mail_that_the_panes_hook_takes_once() {
         let (mut app, lead, worker, spool, mut bytes) = app_with_claude();
         let mut params = AgentSendParams {
+            caller_pid: None,
             to: worker.clone(),
             text: "the user said: ship it".into(),
             from_pane_id: Some(lead.clone()),
@@ -1561,6 +1609,7 @@ mod tests {
         params.mode = AgentMessageMode::Steer;
         app.handle_agent_send("req".into(), params);
         let take = |ack| AgentMailTakeParams {
+            caller_pid: None,
             caller_pane_id: Some(worker.clone()),
             ack,
         };
@@ -1594,10 +1643,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&spool);
     }
 
+    /// Mail spooled between a hook's take and its acknowledgement stays pending
+    /// after the ack, and the pane keeps its spool entry whatever the count, so a
+    /// later close still discards its file.
+    #[tokio::test]
+    async fn mail_spooled_between_a_take_and_its_ack_stays_pending() {
+        let (mut app, lead, worker, spool, _bytes) = app_with_claude();
+        let mut params = AgentSendParams {
+            to: worker.clone(),
+            text: "first".into(),
+            from_pane_id: Some(lead.clone()),
+            team: false,
+            inject: true,
+            interrupt: false,
+            wait: false,
+            timeout_ms: None,
+            mode: AgentMessageMode::Hook,
+            from_user: None,
+            sender_kind: None,
+            caller_pid: None,
+        };
+        app.handle_agent_send("first".into(), params.clone());
+        let take = |ack| AgentMailTakeParams {
+            caller_pid: None,
+            caller_pane_id: Some(worker.clone()),
+            ack,
+        };
+        let taken = app.handle_agent_mail_take("take".into(), take(false));
+        assert!(taken.contains("first"), "{taken}");
+        params.text = "second".into();
+        app.handle_agent_send("second".into(), params);
+        let acked = app.handle_agent_mail_take("ack".into(), take(true));
+        assert!(acked.contains("\"messages\":[]"), "{acked}");
+        let get = app.handle_agent_get(
+            "get".into(),
+            crate::api::schema::AgentTarget {
+                target: worker.clone(),
+            },
+        );
+        assert!(get.contains("\"pending_mail\":1"), "{get}");
+        let again = app.handle_agent_mail_take("take".into(), take(false));
+        assert!(
+            again.contains("second") && !again.contains("first"),
+            "{again}"
+        );
+        app.handle_agent_mail_take("ack".into(), take(true));
+        let key = app.state.workspaces[0]
+            .terminal_id(app.parse_pane_id(&worker).unwrap().1)
+            .unwrap()
+            .to_string();
+        let spooled = app
+            .state
+            .pending_mail
+            .get(&key)
+            .expect("the entry outlives the ack");
+        assert_eq!((spooled.pane.as_str(), spooled.count), (worker.as_str(), 0));
+        let _ = std::fs::remove_dir_all(&spool);
+    }
+
     #[tokio::test]
     async fn steer_hooks_a_working_recipient_and_queues_an_idle_one() {
         let (mut app, lead, worker, spool, mut bytes) = app_with_claude();
         let params = AgentSendParams {
+            caller_pid: None,
             to: worker.clone(),
             text: "steer".into(),
             from_pane_id: Some(lead.clone()),

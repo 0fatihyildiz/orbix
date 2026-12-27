@@ -576,6 +576,18 @@ impl App {
     }
 }
 
+/// Whether the process `caller_pid` is a command the human typed at the prompt of
+/// the pane's shell, which makes a pane that hosts no agent speak as the human.
+/// Read from the live processes only: a pane without a live shell, a caller that
+/// is not a direct child of that shell, or one that is not in the terminal's
+/// foreground process group (a background job, a script's or an agent's child)
+/// does not qualify, in unit tests as anywhere else.
+pub(super) fn typed_at_prompt(runtime: &crate::terminal::TerminalRuntime, caller_pid: u32) -> bool {
+    runtime
+        .child_pid()
+        .is_some_and(|shell_pid| crate::platform::is_typed_command(shell_pid, caller_pid))
+}
+
 pub(super) fn available_shell_name(runtime: &crate::terminal::TerminalRuntime) -> Option<String> {
     #[cfg(test)]
     if runtime.child_pid().is_none() {
