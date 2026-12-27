@@ -238,7 +238,12 @@ impl App {
             return false;
         }
 
-        let Some(resume_command) = shell_command_from_argv(&plan.argv) else {
+        let Some(resume_command) = self
+            .state
+            .terminals
+            .get(&terminal_id)
+            .and_then(|terminal| self.agent_resume_command(&plan, terminal))
+        else {
             tracing::warn!(
                 pane = pane_id.raw(),
                 terminal = %terminal_id,
@@ -316,6 +321,41 @@ impl App {
         }
         true
     }
+
+    /// The line typed into the restored pane's fresh shell. It goes through the same
+    /// environment allow-list as `agent start`, in the identity slot the agent was saved
+    /// with, so a resumed agent never sees more of the environment than it was started with.
+    fn agent_resume_command(
+        &self,
+        plan: &crate::agent_resume::AgentResumePlan,
+        terminal: &crate::terminal::TerminalState,
+    ) -> Option<String> {
+        let kind = crate::detect::parse_agent_label(&plan.agent)?;
+        let envs = crate::detect::agent_config_dir_envs(kind).unwrap_or(&[]);
+        let assignments = match terminal.agent_slot.as_deref() {
+            Some(slot) => {
+                let prepared = crate::agent_env::prepare_slot(
+                    crate::detect::agent_label(kind),
+                    slot,
+                    &self.state.slots_directory,
+                )
+                .ok()?;
+                envs.iter()
+                    .map(|name| ((*name).to_string(), prepared.dir.display().to_string()))
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        let env = self
+            .state
+            .agent_env_policy
+            .launch_env(envs, assignments, &[]);
+        crate::platform::interactive_shell_command(
+            &plan.argv,
+            &crate::pane::pane_shell(&self.state.default_shell),
+            Some(&env),
+        )
+    }
 }
 
 fn derived_pending_agent_resume_pane_infos(
@@ -351,33 +391,6 @@ fn stable_terminal_inner_rect(pane_inner: Rect) -> Rect {
         pane_inner.width.saturating_sub(1),
         pane_inner.height,
     )
-}
-
-fn shell_command_from_argv(argv: &[String]) -> Option<String> {
-    let mut parts = argv.iter();
-    let first = shell_quote(parts.next()?);
-    let mut command = first;
-    for part in parts {
-        command.push(' ');
-        command.push_str(&shell_quote(part));
-    }
-    Some(command)
-}
-
-fn shell_quote(value: &str) -> String {
-    if value.is_empty() {
-        return "''".to_string();
-    }
-    if value.bytes().all(|byte| {
-        byte.is_ascii_alphanumeric()
-            || matches!(
-                byte,
-                b'_' | b'-' | b'.' | b'/' | b':' | b'@' | b'%' | b'+' | b'='
-            )
-    }) {
-        return value.to_string();
-    }
-    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 #[cfg(test)]
@@ -953,18 +966,100 @@ mod tests {
         }
     }
 
-    #[test]
-    fn shell_command_from_argv_quotes_resume_arguments() {
-        let argv = vec![
-            "claude".to_string(),
-            "--resume".to_string(),
-            "session with ' quote".to_string(),
-        ];
+    #[cfg(unix)]
+    fn app_with_restored_slot(
+        shell: &str,
+        slot: Option<&str>,
+    ) -> (App, crate::terminal::TerminalId) {
+        let mut app = test_app();
+        app.state.default_shell = shell.to_string();
+        app.state.slots_directory =
+            std::env::temp_dir().join(format!("orbix-resume-slots-{}", std::process::id()));
+        app.state.workspaces = vec![crate::workspace::Workspace::test_new("resume")];
+        app.state.ensure_test_terminals();
+        let root = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = app.state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        let terminal = app.state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.restore_managed_agent("worker".into(), crate::detect::Agent::Claude);
+        terminal.restore_agent_slot(slot.map(str::to_string));
+        (app, terminal_id)
+    }
 
-        assert_eq!(
-            shell_command_from_argv(&argv).as_deref(),
-            Some("claude --resume 'session with '\\'' quote'")
+    fn resume_plan() -> crate::agent_resume::AgentResumePlan {
+        crate::agent_resume::AgentResumePlan {
+            agent: "claude".into(),
+            argv: vec!["claude".into(), "--resume".into(), "session 1".into()],
+            dedupe_key: "claude".into(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resumed_agents_launch_through_the_allow_list_in_their_saved_slot() {
+        let (app, terminal_id) = app_with_restored_slot("/bin/bash", Some("work"));
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
+        let slot_dir = crate::worktree::canonical_or_original(
+            &app.state.slots_directory.join("claude").join("work"),
         );
-        assert_eq!(shell_command_from_argv(&[]), None);
+        assert!(
+            command.starts_with("sh -c 'IFS=$(printf \"\\nX\"); "),
+            "{command}"
+        );
+        assert!(
+            command.ends_with(&format!(
+                "\"CLAUDE_CONFIG_DIR={}\" \"claude\" \"--resume\" \"session 1\"'",
+                slot_dir.display()
+            )),
+            "{command}"
+        );
+        assert!(command.contains("${HOME+\"HOME=$HOME\"}"), "{command}");
+
+        let (app, terminal_id) = app_with_restored_slot("/bin/bash", None);
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
+        assert!(
+            command.contains("${CLAUDE_CONFIG_DIR+\"CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR\"}")
+                && !command.contains("/claude/work"),
+            "without a saved slot only the shell's own home variable applies: {command}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resumed_agents_in_powershell_panes_get_the_powershell_launch_line() {
+        let (app, terminal_id) = app_with_restored_slot("pwsh", Some("work"));
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
+        assert!(command.starts_with("$orbix_keep = @("), "{command}");
+        assert!(command.contains("$env:CLAUDE_CONFIG_DIR = "), "{command}");
+        assert!(
+            command.ends_with(
+                "try { claude '--resume' 'session 1' } finally { $orbix_removed.GetEnumerator() | ForEach-Object { [Environment]::SetEnvironmentVariable($_.Name, $_.Value) }; }"
+            ),
+            "{command}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resumed_agents_inherit_the_full_environment_when_stripping_is_off() {
+        let (mut app, terminal_id) = app_with_restored_slot("/bin/zsh", Some("work"));
+        app.state.agent_env_policy =
+            crate::agent_env::EnvPolicy::new(false, &[], &std::collections::BTreeMap::new());
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
+        let slot_dir = crate::worktree::canonical_or_original(
+            &app.state.slots_directory.join("claude").join("work"),
+        );
+        assert_eq!(
+            command,
+            format!(
+                "env CLAUDE_CONFIG_DIR={} claude --resume 'session 1'",
+                slot_dir.display()
+            )
+        );
     }
 }

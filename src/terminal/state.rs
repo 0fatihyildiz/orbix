@@ -149,6 +149,9 @@ pub struct TerminalState {
     managed_agent: Option<ManagedAgent>,
     /// Model passed with the managed launch, when any; cleared with the agent name.
     pub agent_model: Option<String>,
+    /// Identity slot (`agent start --slot`) the managed launch runs under; saved with the
+    /// session so a restored agent resumes in the same configuration home.
+    pub agent_slot: Option<String>,
     /// Team tag used for message routing; cleared with the agent name.
     pub agent_team: Option<String>,
     codex_prompt_ready: bool,
@@ -195,6 +198,7 @@ impl TerminalState {
             agent_name_owner: None,
             managed_agent: None,
             agent_model: None,
+            agent_slot: None,
             agent_team: None,
             codex_prompt_ready: false,
             managed_agent_launch_session: None,
@@ -2512,6 +2516,19 @@ impl TerminalState {
         self.managed_agent = None;
         self.agent_model = None;
         self.agent_team = None;
+        self.agent_slot = None;
+    }
+
+    /// Records the identity slot of the managed agent, if it was started with one.
+    pub fn set_agent_slot(&mut self, slot: Option<String>) {
+        self.agent_slot = slot;
+    }
+
+    /// Restores a saved identity slot for a managed agent; ignored without one.
+    pub fn restore_agent_slot(&mut self, slot: Option<String>) {
+        if self.managed_agent.is_some() {
+            self.agent_slot = slot;
+        }
     }
 
     pub fn clear_agent_runtime_identity_after_respawn(&mut self) {

@@ -467,6 +467,7 @@ fn unavailable_restored_terminal(
             (Some(name), None) => terminal.set_agent_name(name.clone()),
             _ => {}
         }
+        terminal.restore_agent_slot(pane.agent_slot.clone());
     }
     terminal
 }
@@ -534,6 +535,7 @@ fn restore_tab(
 
         let saved_label = saved_pane.and_then(|p| p.label.clone());
         let saved_agent_name = saved_pane.and_then(|p| p.agent_name.clone());
+        let saved_agent_slot = saved_pane.and_then(|p| p.agent_slot.clone());
         let saved_managed_agent = saved_pane
             .and_then(|pane| pane.managed_agent_kind.as_deref())
             .and_then(crate::detect::parse_canonical_agent_label);
@@ -613,6 +615,7 @@ fn restore_tab(
                 (Some(_), None) => {}
                 (None, _) => {}
             }
+            terminal.restore_agent_slot(saved_agent_slot.clone());
             if let Some(agent) = initial_restore_agent {
                 let _ = terminal.set_detected_state_with_screen_signals_at(
                     Some(agent),
@@ -715,6 +718,7 @@ fn restore_tab(
                     (Some(_), None) => {}
                     (None, _) => {}
                 }
+                terminal.restore_agent_slot(saved_agent_slot.clone());
                 if let Some(agent) = initial_restore_agent {
                     let _ = terminal.set_detected_state_with_screen_signals_at(
                         Some(agent),
@@ -1555,6 +1559,7 @@ mod tests {
                             label: Some("reviewer".into()),
                             agent_name: Some("reviewer".into()),
                             managed_agent_kind: Some("opencode".into()),
+                            agent_slot: None,
                             agent_session: Some(super::super::snapshot::PaneAgentSessionSnapshot {
                                 source: "orbix:opencode".into(),
                                 agent: "opencode".into(),
@@ -1602,6 +1607,10 @@ mod tests {
             "agent sessions should not use native restore lifecycle when resume_agents_on_restore is disabled"
         );
         assert_eq!(terminal.agent_name, None);
+        assert_eq!(
+            terminal.agent_slot, None,
+            "a slot without a restored managed agent is ignored"
+        );
         assert_eq!(terminal.manual_label.as_deref(), Some("reviewer"));
         let session = terminal
             .persisted_agent_session
@@ -1642,6 +1651,7 @@ mod tests {
                                 label: None,
                                 agent_name: None,
                                 managed_agent_kind: None,
+                                agent_slot: None,
                                 agent_session: None,
                                 agent_resume: None,
                                 launch_argv: None,
@@ -1654,6 +1664,7 @@ mod tests {
                                 label: None,
                                 agent_name: None,
                                 managed_agent_kind: None,
+                                agent_slot: None,
                                 agent_session: None,
                                 agent_resume: None,
                                 launch_argv: None,
@@ -1708,6 +1719,7 @@ mod tests {
                     label: None,
                     agent_name: None,
                     managed_agent_kind: None,
+                    agent_slot: None,
                     agent_session: None,
                     agent_resume: None,
                     launch_argv: None,
@@ -1719,6 +1731,7 @@ mod tests {
             label: Some("planner".into()),
             agent_name: Some("planner".into()),
             managed_agent_kind: None,
+            agent_slot: None,
             agent_session: Some(super::super::snapshot::PaneAgentSessionSnapshot {
                 source: "orbix:codex".into(),
                 agent: "codex".into(),
@@ -1871,6 +1884,7 @@ mod tests {
                             label: None,
                             agent_name: None,
                             managed_agent_kind: None,
+                            agent_slot: None,
                             agent_session: Some(super::super::snapshot::PaneAgentSessionSnapshot {
                                 source: "orbix:codex".into(),
                                 agent: "codex".into(),
@@ -2182,6 +2196,7 @@ mod tests {
                 label: None,
                 agent_name: None,
                 managed_agent_kind: None,
+                agent_slot: None,
                 agent_session: None,
                 agent_resume: None,
                 launch_argv: None,

@@ -106,6 +106,8 @@ pub struct PaneSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub managed_agent_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_slot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<PaneAgentSessionSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_resume: Option<PaneAgentResumeSnapshot>,
@@ -338,7 +340,7 @@ fn capture_tab(
             .or_else(|| terminal.map(|terminal| terminal.cwd.clone()))
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| "/".into()));
         let label = terminal.and_then(|terminal| terminal.manual_label.clone());
-        let (agent_name, managed_agent_kind) = terminal
+        let (agent_name, managed_agent_kind, agent_slot) = terminal
             .filter(|terminal| !terminal.managed_agent_launch_pending())
             .map(|terminal| {
                 (
@@ -346,6 +348,7 @@ fn capture_tab(
                     terminal
                         .managed_agent_kind()
                         .map(|agent| crate::detect::agent_label(agent).to_string()),
+                    terminal.agent_slot.clone(),
                 )
             })
             .unwrap_or_default();
@@ -385,6 +388,7 @@ fn capture_tab(
                 label,
                 agent_name,
                 managed_agent_kind,
+                agent_slot,
                 agent_session,
                 agent_resume,
                 launch_argv,
@@ -703,6 +707,7 @@ mod tests {
                 cwd: PathBuf::from("/home/user/Projects/orbix"),
                 label: None,
                 agent_name: None,
+                agent_slot: None,
                 managed_agent_kind: None,
                 agent_session: None,
                 agent_resume: None,
@@ -715,6 +720,7 @@ mod tests {
                 cwd: PathBuf::from("/home/user/Projects/website"),
                 label: Some("website".into()),
                 agent_name: None,
+                agent_slot: None,
                 managed_agent_kind: None,
                 agent_session: None,
                 agent_resume: None,
@@ -1340,6 +1346,32 @@ mod tests {
     }
 
     #[test]
+    fn capture_contract_saves_the_agent_slot_with_the_managed_agent() {
+        let mut state = state_with_workspaces(&["one"]);
+        let root = state.workspaces[0].tabs[0].root_pane;
+        state.ensure_test_terminals();
+        let terminal_id = state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        let terminal = state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.restore_managed_agent("worker".into(), crate::detect::Agent::Claude);
+        terminal.set_agent_slot(Some("work".into()));
+        let snapshot = capture_from_state(&state);
+        let pane = &snapshot.workspaces[0].tabs[0].panes[&root.raw()];
+        assert_eq!(pane.managed_agent_kind.as_deref(), Some("claude"));
+        assert_eq!(pane.agent_slot.as_deref(), Some("work"));
+
+        let terminal = state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.clear_agent_name();
+        let snapshot = capture_from_state(&state);
+        assert_eq!(
+            snapshot.workspaces[0].tabs[0].panes[&root.raw()].agent_slot,
+            None,
+            "the slot goes with the agent name"
+        );
+    }
+
+    #[test]
     fn capture_contract_preserves_restored_agent_session() {
         let mut state = state_with_workspaces(&["one"]);
         let root = state.workspaces[0].tabs[0].root_pane;
@@ -1401,6 +1433,7 @@ mod tests {
                 cwd: PathBuf::from("/tmp/this-directory-does-not-exist-for-orbix-test"),
                 label: None,
                 agent_name: None,
+                agent_slot: None,
                 managed_agent_kind: None,
                 agent_session: None,
                 agent_resume: None,
@@ -1415,6 +1448,7 @@ mod tests {
                     .unwrap_or_else(|_| PathBuf::from("/tmp")),
                 label: None,
                 agent_name: None,
+                agent_slot: None,
                 managed_agent_kind: None,
                 agent_session: None,
                 agent_resume: None,
