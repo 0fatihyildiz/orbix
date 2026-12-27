@@ -4,6 +4,7 @@ mod agent_transport;
 mod agent_wait;
 mod agents;
 mod approvals;
+mod approvals_inbox;
 mod audit;
 mod contracts;
 mod describe;

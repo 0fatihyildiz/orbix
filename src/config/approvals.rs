@@ -106,10 +106,12 @@ mod tests {
 
     #[test]
     fn policy_tables_parse_and_bad_entries_are_reported() {
-        let config: ApprovalsConfig = toml::from_str(
-            "auto_answer = true\n[approvals.policy.claude]\nallow = [\"bash:git\", \"edit\"]\ndeny = [\"web\"]\ndefault = \"deny\"\n[approvals.policy.Codex]\nallow = [\"trust-folder\"]\n[approvals.policy.pi]\nallow = [\"anything\"]\n[approvals.policy.nobody]\nallow = [\"x\"]\n[approvals.policy.gemini]\nallow = [\"Bash:Git\", \"a b\", \"\"]\n",
+        // A whole document: the table lives at `[approvals.policy.<kind>]`.
+        let config: ApprovalsConfig = toml::from_str::<crate::config::Config>(
+            "onboarding = false\n[approvals]\nauto_answer = true\n[approvals.policy.claude]\nallow = [\"bash:git\", \"edit\"]\ndeny = [\"web\"]\ndefault = \"deny\"\n[approvals.policy.Codex]\nallow = [\"trust-folder\"]\n[approvals.policy.pi]\nallow = [\"anything\"]\n[approvals.policy.nobody]\nallow = [\"x\"]\n[approvals.policy.gemini]\nallow = [\"Bash:Git\", \"a b\", \"\"]\n",
         )
-        .unwrap();
+        .unwrap()
+        .approvals;
         assert!(config.auto_answer);
         let claude = config.kind_policy("claude").unwrap();
         assert_eq!(claude.allow, ["bash:git", "edit"]);
@@ -128,6 +130,8 @@ mod tests {
                 "approvals.policy.gemini.allow entry \"Bash:Git\" is not a class like \"bash:git\" or a family like \"edit\"; ignoring it",
                 "approvals.policy.gemini.allow entry \"a b\" is not a class like \"bash:git\" or a family like \"edit\"; ignoring it",
                 "approvals.policy.gemini.allow entry \"\" is not a class like \"bash:git\" or a family like \"edit\"; ignoring it",
+                "approvals.policy.nobody: unknown agent kind; ignoring the table",
+                "approvals.policy.pi: pi has no dialog classes yet; the table never matches",
             ]
         );
     }

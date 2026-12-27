@@ -180,7 +180,10 @@ mod tests {
         );
         // The digest outlives the episode but not the pane.
         assert!(episodes.observe("t1", true, 10));
-        assert!(episodes.observe("t1", false, 20));
+        assert!(
+            !episodes.observe("t1", false, 20),
+            "leaving blocked ends the episode"
+        );
         assert!(episodes.observe("t1", true, 30));
         assert!(episodes.auto_answered("t1", "digest"));
         episodes.remove("t1");

@@ -85,8 +85,11 @@ pub(crate) fn auto_answers(config: &ApprovalsConfig, verdict: &Verdict) -> bool 
 mod tests {
     use super::*;
 
-    fn config(toml: &str) -> ApprovalsConfig {
-        toml::from_str(toml).unwrap()
+    /// Parses a whole config document, so the tables sit where users write them.
+    fn config(document: &str) -> ApprovalsConfig {
+        toml::from_str::<crate::config::Config>(document)
+            .unwrap()
+            .approvals
     }
 
     fn verdict(config: &ApprovalsConfig, kind: Option<&str>, class: Option<&str>) -> Verdict {
@@ -100,7 +103,7 @@ mod tests {
     #[test]
     fn an_unclassified_dialog_always_asks() {
         let config = config(
-            "auto_answer = true\n[approvals.policy.claude]\ndefault = \"allow\"\nallow = [\"bash\"]\n",
+            "[approvals]\nauto_answer = true\n[approvals.policy.claude]\ndefault = \"allow\"\nallow = [\"bash\"]\n",
         );
         assert_eq!(verdict(&config, Some("claude"), None), Verdict::Ask);
         // Neither does a kind without a table.
@@ -151,8 +154,9 @@ mod tests {
         );
         assert_eq!(
             verdict(&config, Some("codex"), Some("trust-folder")),
+            // The rule id names the kind canonically, however the table was spelled.
             Verdict::Allow {
-                rule: "approvals.policy.Codex.allow[trust-folder]".into()
+                rule: "approvals.policy.codex.allow[trust-folder]".into()
             }
         );
         assert_eq!(verdict(&config, Some("codex"), Some("other")), Verdict::Ask);
@@ -181,7 +185,7 @@ mod tests {
     #[test]
     fn auto_answer_requires_the_switch_and_a_verdict() {
         let asking = config("[approvals.policy.claude]\nallow = [\"edit\"]\n");
-        let answering = config("auto_answer = true\n[approvals.policy.claude]\nallow = [\"edit\"]\ndefault = \"deny\"\n");
+        let answering = config("[approvals]\nauto_answer = true\n[approvals.policy.claude]\nallow = [\"edit\"]\ndefault = \"deny\"\n");
         let allow = verdict(&asking, Some("claude"), Some("edit"));
         assert!(
             matches!(allow, Verdict::Allow { .. }),
