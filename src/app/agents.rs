@@ -14,6 +14,7 @@ const INVALID_AGENT_NAME_MESSAGE: &str = "agent name must start with a lowercase
 
 pub(crate) const INVALID_AGENT_TEAM_MESSAGE: &str = "agent team must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
 const INVALID_AGENT_SLOT_MESSAGE: &str = "agent slot must be 1-64 characters of letters, digits, '-', '_' or '.' and must not start with '.'";
+const MAX_AGENT_ENV_OVERRIDES: usize = 64;
 
 /// An agent whose launch line was queued into its pane's shell.
 #[derive(Debug)]
@@ -190,6 +191,18 @@ impl App {
         let Some(kind) = crate::detect::parse_agent_label(&params.kind) else {
             return Err(AgentStartError::UnsupportedKind(params.kind));
         };
+        // Overrides are validated before anything is created on disk.
+        if params.env.len() > MAX_AGENT_ENV_OVERRIDES {
+            return Err(AgentStartError::InvalidEnv(
+                "at most 64 --env overrides are accepted per launch".into(),
+            ));
+        }
+        let mut overrides: Vec<(&String, &Option<String>)> = params.env.iter().collect();
+        overrides.sort_by(|left, right| left.0.cmp(right.0));
+        for (name, value) in &overrides {
+            crate::agent_env::check_env_override(name, value.as_deref())
+                .map_err(AgentStartError::InvalidEnv)?;
+        }
         let slot = match params.slot.as_deref() {
             Some(slot) => Some(self.prepare_agent_slot(kind, slot)?),
             None => None,
@@ -249,22 +262,28 @@ impl App {
             argv.extend([model_flag.flag.to_string(), model.to_string()]);
         }
         argv.extend(params.args);
-        let env = match slot.as_ref() {
-            Some(slot) => crate::agent_env::LaunchEnv {
-                assignments: slot
-                    .envs
+        let mut assignments = Vec::new();
+        let mut passthrough = Vec::new();
+        if let Some(slot) = &slot {
+            assignments.extend(
+                slot.envs
                     .iter()
-                    .map(|name| ((*name).to_string(), slot.dir.display().to_string()))
-                    .collect(),
-            },
-            None => crate::agent_env::LaunchEnv::default(),
-        };
-        let command = crate::platform::interactive_shell_command(
-            &argv,
-            &shell_name,
-            slot.as_ref().map(|_| &env),
-        )
-        .ok_or(AgentStartError::InvalidArgument)?;
+                    .map(|name| ((*name).to_string(), slot.dir.display().to_string())),
+            );
+        }
+        for (name, value) in overrides {
+            match value {
+                Some(value) => assignments.push((name.clone(), value.clone())),
+                None => passthrough.push(name.clone()),
+            }
+        }
+        let env = self.state.agent_env_policy.launch_env(
+            slot.as_ref().map_or(&[][..], |slot| slot.envs),
+            assignments,
+            &passthrough,
+        );
+        let command = crate::platform::interactive_shell_command(&argv, &shell_name, Some(&env))
+            .ok_or(AgentStartError::InvalidArgument)?;
         let bytes = crate::app::api_helpers::encode_api_submission(runtime, &command);
         let timeout = Duration::from_millis(
             params
@@ -358,6 +377,10 @@ impl App {
             AgentStartError::InvalidModel => crate::api::schema::ErrorBody {
                 code: "invalid_agent_model".into(),
                 message: "agent model must not be empty".into(),
+            },
+            AgentStartError::InvalidEnv(message) => crate::api::schema::ErrorBody {
+                code: "invalid_env".into(),
+                message,
             },
             AgentStartError::InvalidSlot => crate::api::schema::ErrorBody {
                 code: "invalid_agent_slot".into(),
@@ -589,6 +612,7 @@ pub(super) enum AgentStartError {
     UnsupportedKind(String),
     ModelUnsupported(String),
     InvalidModel,
+    InvalidEnv(String),
     InvalidSlot,
     SlotUnsupported(String),
     SlotUnavailable(String),
@@ -663,6 +687,7 @@ mod tests {
             pane_id: pane_id.into(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             slot: None,
+            env: Default::default(),
             timeout_ms: Some(10_000),
         }
     }
@@ -735,13 +760,68 @@ mod tests {
         assert_eq!(mode, 0o700);
         let typed = String::from_utf8_lossy(&bytes.try_recv().unwrap()).into_owned();
         assert!(
+            typed.starts_with("sh -c 'IFS=$(printf \"\\nX\"); "),
+            "the default policy strips the environment: {typed:?}"
+        );
+        assert!(
             typed.contains(&format!(
-                "env CODEX_HOME={} codex --model gpt-5.1 resume\r",
+                "\"$@\" \"CODEX_HOME={}\" \"codex\" \"--model\" \"gpt-5.1\" \"resume\"'\r",
                 expected_dir.display()
             )),
             "typed {typed:?}"
         );
+        assert!(
+            typed.contains("${CODEX_HOME+\"CODEX_HOME=$CODEX_HOME\"}")
+                && !typed.contains("CLAUDE_CONFIG_DIR"),
+            "only this kind's configuration-home variable is kept from the shell: {typed:?}"
+        );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn start_agent_applies_env_overrides_and_the_inherit_escape_hatch() {
+        let (mut app, pane_id, mut bytes) = app_with_shell_pane();
+        let mut params = start_params(&pane_id, "codex", None, &[]);
+        params.env = std::collections::HashMap::from([
+            (
+                "ANTHROPIC_API_KEY".to_string(),
+                Some("sk-explicit".to_string()),
+            ),
+            ("MY_TOOL_TOKEN".to_string(), None),
+        ]);
+        app.start_agent(params)
+            .unwrap_or_else(|err| panic!("codex starts: {}", app.agent_start_error_body(err).code));
+        let typed = String::from_utf8_lossy(&bytes.try_recv().unwrap()).into_owned();
+        assert!(
+            typed.contains("\"ANTHROPIC_API_KEY=sk-explicit\" \"codex\""),
+            "{typed:?}"
+        );
+        assert!(
+            typed.contains("${MY_TOOL_TOKEN+\"MY_TOOL_TOKEN=$MY_TOOL_TOKEN\"}"),
+            "a bare --env NAME passes the shell's value through: {typed:?}"
+        );
+        assert!(!typed.contains("${ANTHROPIC_API_KEY+"), "{typed:?}");
+
+        let mut params = start_params(&pane_id, "pi", None, &[]);
+        params.name = "invalid-env".into();
+        params.env = std::collections::HashMap::from([("BAD NAME".to_string(), None)]);
+        let err = app.start_agent(params).expect_err("unsafe env name");
+        assert_eq!(app.agent_start_error_body(err).code, "invalid_env");
+
+        let (mut app, pane_id, mut bytes) = app_with_shell_pane();
+        app.state.agent_env_policy =
+            crate::agent_env::EnvPolicy::new(false, &[], &std::collections::BTreeMap::new());
+        let mut params = start_params(&pane_id, "pi", None, &["--no-session"]);
+        params.name = "inherited".into();
+        params.env =
+            std::collections::HashMap::from([("EDITOR".to_string(), Some("vim".to_string()))]);
+        app.start_agent(params)
+            .unwrap_or_else(|err| panic!("pi starts: {}", app.agent_start_error_body(err).code));
+        let typed = String::from_utf8_lossy(&bytes.try_recv().unwrap()).into_owned();
+        assert_eq!(
+            typed, "env EDITOR=vim pi --no-session\r",
+            "strip_env = false restores plain inheritance"
+        );
     }
 
     #[tokio::test]

@@ -42,11 +42,12 @@ impl Rig {
         let socket_path = runtime_dir.join("orbix.sock");
         let answers = base.join("answers");
         write_fake_pi(&base.join("bin"), &answers);
-        let orbix = spawn_orbix_with_path(
+        let orbix = spawn_orbix_with_bin_ahead(
             &config_home,
             &runtime_dir,
             &socket_path,
-            Some(&base.join("bin")),
+            &base.join("bin"),
+            "onboarding = false\n",
         );
         wait_for_socket(&socket_path, Duration::from_secs(5));
         let created = run_cli_json(

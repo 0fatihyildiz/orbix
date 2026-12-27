@@ -35,11 +35,13 @@ fn orchestrate_run_spawns_workers_collects_replies_and_stop_closes_only_its_pane
     let prompts = base.join("pi-prompts");
     write_fake_pi(&base.join("bin"), &prompts);
 
-    let orbix = spawn_orbix_with_path(
+    let orbix = spawn_orbix_with_bin_ahead(
         &config_home,
         &runtime_dir,
         &socket_path,
-        Some(&base.join("bin")),
+        &base.join("bin"),
+        "onboarding = false
+",
     );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
@@ -242,11 +244,13 @@ fn orchestrate_run_reads_a_plan_from_stdin() {
     let socket_path = runtime_dir.join("orbix.sock");
     let prompts = base.join("pi-prompts");
     write_fake_pi(&base.join("bin"), &prompts);
-    let orbix = spawn_orbix_with_path(
+    let orbix = spawn_orbix_with_bin_ahead(
         &config_home,
         &runtime_dir,
         &socket_path,
-        Some(&base.join("bin")),
+        &base.join("bin"),
+        "onboarding = false
+",
     );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     run_cli_json(

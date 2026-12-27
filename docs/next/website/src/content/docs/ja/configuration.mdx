@@ -110,6 +110,21 @@ worktree アクションは Git ワークスペースの行から使えます。
 
 worktree チェックアウトの削除は明示的に行います。グループ化された子ワークスペースで `Delete worktree checkout...` を使うと `git worktree remove` が実行されます。Orbix はまず Git に安全な削除を要求します。チェックアウトに変更済みまたは未追跡のファイルがあり Git が拒否した場合、Orbix は強制削除を実行する前にもう一度確認します。ブランチは削除されません。
 
+## エージェント
+
+`agent start` または `agent spawn` で起動するエージェントは、ペインのシェルの環境を許可リスト経由でのみ受け取ります。別アカウント用にエクスポートされた資格情報（たとえばサブスクリプションログインと共存する `ANTHROPIC_API_KEY`）が、気づかれないうちにエージェントへ渡ることはありません。
+
+```toml
+[agents]
+strip_env = true
+env_passthrough = ["CLAUDE_CODE_*", "OPENCODE_MODEL"]
+
+[agents.env]
+OTEL_SERVICE_NAME = "orbix"
+```
+
+`strip_env = true`（既定）は空の環境からエージェントを起動し、`PATH`、`HOME`、`SHELL`、`TERM`、`TERM_PROGRAM`、`COLORTERM`、`LANG`、`LC_*`、`TZ`、`TMPDIR`、`TEMP`、`TMP`、`USER`、`LOGNAME`、`PWD`、`OLDPWD`、`XDG_*`、`SSH_AUTH_SOCK`、`SSH_AGENT_PID`、`DISPLAY`、`WAYLAND_DISPLAY`、`EDITOR`、`VISUAL`、`PAGER`、`LESS`、`MANPAGER`、`NO_COLOR`、`FORCE_COLOR`、`DO_NOT_TRACK`、`ORBIX_*`、`OTEL_*`、その kind 固有の設定ホーム用変数、そして Windows では `SystemRoot`、`PATHEXT`、`APPDATA`、`LOCALAPPDATA` などのプロセス基本変数だけを再設定します。それ以外（`*_API_KEY`、`*_TOKEN`、`*_SECRET`、`ANTHROPIC_*`、`OPENAI_*`、`GEMINI_*`、`GOOGLE_*`、`AWS_*`、`GITHUB_TOKEN`）はすべて取り除かれます。`env_passthrough` は完全一致の名前、または末尾が `*` のプレフィックスグロブを追加します。どちらでもない項目は設定の診断として報告され、無視されます。`[agents.env]` は起動するすべてのエージェントに固定の `KEY = "value"` を設定します。1 回の起動だけなら、`agent start --env NAME=VALUE` で変数を設定し、`--env NAME` でペインのシェルの値を渡します。`strip_env = false` にすると完全な継承に戻ります。変更を適用するにはサーバー設定をリロードします。
+
 ## リモートアタッチ
 
 リモートアタッチは、デフォルトで一時的なキープアライブと、対応する環境では接続再利用を使って SSH 接続を管理します。

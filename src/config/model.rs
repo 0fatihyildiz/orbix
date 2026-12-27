@@ -320,6 +320,7 @@ pub struct Config {
     pub keys: KeysConfig,
     pub ui: UiConfig,
     pub worktrees: WorktreesConfig,
+    pub agents: AgentsConfig,
     pub advanced: AdvancedConfig,
     pub experimental: ExperimentalConfig,
     pub remote: RemoteConfig,
@@ -1192,6 +1193,29 @@ impl Default for WorktreesConfig {
     fn default() -> Self {
         Self {
             directory: "~/.orbix/worktrees".into(),
+        }
+    }
+}
+
+/// How agents started through `agent start`/`agent spawn` get their environment.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct AgentsConfig {
+    /// Build the agent's environment from an allow-list instead of inheriting the pane
+    /// shell's whole environment, which may hold credentials for another account.
+    pub strip_env: bool,
+    /// Extra variables agents keep when `strip_env` is on: exact names or `PREFIX_*` globs.
+    pub env_passthrough: Vec<String>,
+    /// Fixed `KEY = "value"` pairs set for every started agent.
+    pub env: std::collections::BTreeMap<String, String>,
+}
+
+impl Default for AgentsConfig {
+    fn default() -> Self {
+        Self {
+            strip_env: true,
+            env_passthrough: Vec::new(),
+            env: std::collections::BTreeMap::new(),
         }
     }
 }

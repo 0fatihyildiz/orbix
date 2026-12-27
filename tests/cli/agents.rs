@@ -70,13 +70,7 @@ fn agent_start_waits_for_a_new_pane_shell_to_finish_initializing() {
         "onboarding = false\n[terminal]\ndefault_shell = {:?}\nshell_mode = \"non_login\"\n",
         delayed_shell.to_str().unwrap()
     );
-    let orbix = spawn_orbix_with_config(
-        &config_home,
-        &runtime_dir,
-        &socket_path,
-        Some(&bin),
-        &config,
-    );
+    let orbix = spawn_orbix_with_bin_ahead(&config_home, &runtime_dir, &socket_path, &bin, &config);
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let seed = run_cli_json(
         &socket_path,
@@ -151,13 +145,7 @@ fn agent_start_stops_retrying_when_the_pane_shell_stays_busy() {
         "onboarding = false\n[terminal]\ndefault_shell = {:?}\nshell_mode = \"non_login\"\n",
         delayed_shell.to_str().unwrap()
     );
-    let orbix = spawn_orbix_with_config(
-        &config_home,
-        &runtime_dir,
-        &socket_path,
-        Some(&bin),
-        &config,
-    );
+    let orbix = spawn_orbix_with_bin_ahead(&config_home, &runtime_dir, &socket_path, &bin, &config);
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
         &socket_path,
@@ -232,7 +220,13 @@ fn agent_start_command_works() {
     .unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n",
+    );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
         &socket_path,
@@ -514,7 +508,13 @@ fn agent_spawn_splits_starts_and_prompts_without_stealing_focus() {
     .unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n",
+    );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
         &socket_path,
@@ -695,7 +695,13 @@ fn agent_send_injects_on_settle_and_inbox_tracks_unread() {
     .unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n",
+    );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
         &socket_path,
@@ -920,7 +926,13 @@ fn agent_send_wait_and_inbox_wait_block_until_delivery() {
     .unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n",
+    );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
         &socket_path,
@@ -1074,7 +1086,13 @@ fn agent_spawn_closes_the_pane_when_startup_times_out() {
     .unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n",
+    );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
         &socket_path,
@@ -1187,7 +1205,13 @@ fn agent_start_passes_the_model_through_the_native_flag() {
     .unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n",
+    );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
         &socket_path,
@@ -1381,6 +1405,136 @@ fn agent_start_with_a_slot_lists_and_uses_identity_slot_directories() {
 }
 
 #[test]
+fn agent_start_builds_the_environment_from_an_allow_list() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let bin = base.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let fake_pi = bin.join("pi");
+    // Prints the variables that matter for isolation and then reports itself as an idle agent.
+    fs::write(
+        &fake_pi,
+        format!(
+            "#!/bin/sh\nprintf 'KEY=[%s] SLOT=[%s] TEAM=[%s] FIXED=[%s] EXPLICIT=[%s] PANE=[%s] EDITOR=[%s] OLDPWD=[%s]\\n' \
+             \"${{ANTHROPIC_API_KEY-unset}}\" \"${{PI_CODING_AGENT_DIR-unset}}\" \"${{MY_TEAM_MODE-unset}}\" \
+             \"${{FIXED_FLAG-unset}}\" \"${{OPENAI_API_KEY-unset}}\" \"${{ORBIX_PANE_ID-unset}}\" \"${{EDITOR-unset}}\" \"${{OLDPWD+set}}\"\n\
+             export ORBIX_AGENT=pi\n'{0}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-pi --agent pi --state idle >/dev/null\n\
+             while IFS= read -r _prompt; do :; done\n",
+            env!("CARGO_BIN_EXE_orbix"),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n\n[agents]\nenv_passthrough = [\"MY_TEAM_*\"]\n\n[agents.env]\nFIXED_FLAG = \"1\"\n",
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let created = run_cli_json(
+        &socket_path,
+        &[
+            "workspace",
+            "create",
+            "--cwd",
+            base.to_str().unwrap(),
+            "--env",
+            "ANTHROPIC_API_KEY=sk-leaked",
+            "--env",
+            "MY_TEAM_MODE=fast",
+            "--env",
+            "EDITOR=vim",
+        ],
+    );
+    let pane_id = created["result"]["root_pane"]["pane_id"].as_str().unwrap();
+
+    let invalid = run_cli(
+        &socket_path,
+        &[
+            "agent", "start", "worker", "--kind", "pi", "--env", "BAD NAME", "--pane", pane_id,
+        ],
+    );
+    assert_eq!(invalid.status.code(), Some(1));
+    let invalid: serde_json::Value = serde_json::from_slice(&invalid.stderr).unwrap();
+    assert_eq!(invalid["error"]["code"], "invalid_env");
+
+    let started = run_cli_json(
+        &socket_path,
+        &[
+            "agent",
+            "start",
+            "worker",
+            "--kind",
+            "pi",
+            "--slot",
+            "work",
+            "--env",
+            "OPENAI_API_KEY=sk-explicit",
+            "--pane",
+            pane_id,
+            "--timeout",
+            "8000",
+        ],
+    );
+    assert_eq!(started["result"]["type"], "agent_started");
+    let slot_dir = config_home
+        .join(app_dir_name())
+        .join("slots")
+        .join("pi")
+        .join("work")
+        .canonicalize()
+        .unwrap();
+    assert!(
+        wait_until(Duration::from_secs(5), Duration::from_millis(100), || {
+            pane_read_recent_contains(&socket_path, pane_id, "PANE=[")
+        },),
+        "the fake agent printed its environment"
+    );
+    let screen = String::from_utf8_lossy(
+        &run_cli(
+            &socket_path,
+            &["pane", "read", pane_id, "--source", "recent"],
+        )
+        .stdout,
+    )
+    .into_owned();
+    // The terminal wraps the line, so read it with the physical line breaks removed.
+    let unwrapped = screen.lines().collect::<String>();
+    let from = unwrapped
+        .find("KEY=[")
+        .expect("the environment line was printed");
+    let line = unwrapped[from..].to_string();
+    assert!(
+        line.contains("KEY=[unset]")
+            && line.contains(&format!("SLOT=[{}]", slot_dir.to_str().unwrap()))
+            && line.contains("TEAM=[fast]")
+            && line.contains("FIXED=[1]")
+            && line.contains("EXPLICIT=[sk-explicit]")
+            && line.contains("EDITOR=[vim]")
+            && line.ends_with("OLDPWD=[]"),
+        "leaked key gone, allow-listed/slot/config/explicit variables present: {line:?}"
+    );
+    let pane = line
+        .split("PANE=[")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .unwrap();
+    assert!(
+        !pane.is_empty(),
+        "ORBIX_* variables survive the allow-list: {line:?}"
+    );
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
 fn agent_start_rejects_a_shell_replaced_by_a_foreground_program() {
     let base = unique_test_dir();
     let config_home = base.join("config");
@@ -1447,7 +1601,13 @@ fn agent_start_timeout_releases_the_name_for_reuse() {
     .unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n",
+    );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
         &socket_path,
@@ -1529,7 +1689,13 @@ fn agent_start_reports_detected_kind_mismatch_before_released_name() {
     .unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n",
+    );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
         &socket_path,
@@ -1602,7 +1768,13 @@ fn agent_start_follows_its_named_terminal_when_the_pane_moves() {
     fs::write(&fake_pi, "#!/bin/sh\nORBIX_AGENT=pi exec /bin/sleep 10\n").unwrap();
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let orbix = spawn_orbix_with_path(&config_home, &runtime_dir, &socket_path, Some(&bin));
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n",
+    );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
         &socket_path,

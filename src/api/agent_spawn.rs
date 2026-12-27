@@ -41,6 +41,7 @@ pub(crate) fn spawn_agent(
         grants,
         team,
         slot,
+        env,
         ..
     } = params;
     let direction = direction.unwrap_or(SplitDirection::Right);
@@ -92,6 +93,7 @@ pub(crate) fn spawn_agent(
         pane_id: pane.pane_id.clone(),
         args,
         slot,
+        env,
         timeout_ms,
     };
     let started = match start_agent_in_pane(&request_id, &pane, start_params, team, api_tx) {

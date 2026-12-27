@@ -126,7 +126,21 @@ impl Config {
             .chain(window_title_diagnostics(&self.ui.window_title))
             .chain(self.invalid_sidebar_bounds_diagnostic())
             .chain(self.invalid_headless_size_diagnostic())
+            .chain(self.agents_diagnostics())
             .collect()
+    }
+
+    fn agents_diagnostics(&self) -> Vec<String> {
+        let passthrough = crate::agent_env::invalid_passthrough_entries(&self.agents.env_passthrough)
+            .into_iter()
+            .map(|entry| format!("agents.env_passthrough entry {entry:?} is not a variable name or PREFIX* glob; ignoring it"));
+        let env = self
+            .agents
+            .env
+            .keys()
+            .filter(|name| !crate::agent_env::valid_env_name(name))
+            .map(|name| format!("agents.env key {name:?} is not a variable name; ignoring it"));
+        passthrough.chain(env).collect()
     }
 
     pub(crate) fn headless_size(&self) -> (u16, u16) {

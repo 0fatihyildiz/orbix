@@ -482,6 +482,11 @@ impl App {
         let worktree_directory =
             crate::worktree::expand_tilde_absolute_path(&config.worktrees.directory);
         let slots_directory = crate::config::config_dir().join("slots");
+        let agent_env_policy = crate::agent_env::EnvPolicy::new(
+            config.agents.strip_env,
+            &config.agents.env_passthrough,
+            &config.agents.env,
+        );
 
         info!(
             pane_scrollback_limit_bytes = config.advanced.scrollback_limit_bytes,
@@ -527,6 +532,7 @@ impl App {
             request_client_config_reload: false,
             worktree_directory,
             slots_directory,
+            agent_env_policy,
             latest_release_notes,
             product_announcement: startup_product_announcement.map(|announcement| {
                 state::ProductAnnouncementState {
@@ -1039,6 +1045,14 @@ impl App {
         if !invalid_section("worktrees") {
             self.state.worktree_directory =
                 crate::worktree::expand_tilde_absolute_path(&config.worktrees.directory);
+        }
+
+        if !invalid_section("agents") {
+            self.state.agent_env_policy = crate::agent_env::EnvPolicy::new(
+                config.agents.strip_env,
+                &config.agents.env_passthrough,
+                &config.agents.env,
+            );
         }
 
         if !invalid_section("theme") {
@@ -3012,6 +3026,7 @@ mod tests {
                 pane_id,
                 args: Vec::new(),
                 slot: None,
+                env: Default::default(),
                 timeout_ms: Some(1_000),
             }),
         });
@@ -3056,6 +3071,7 @@ mod tests {
                 pane_id: pane_id.clone(),
                 args: vec!["resume".into(), "codex-session".into()],
                 slot: None,
+                env: Default::default(),
                 timeout_ms: Some(4_000),
             }),
         };

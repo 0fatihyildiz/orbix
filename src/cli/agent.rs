@@ -267,6 +267,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
         pane_id,
         args: agent_args,
         slot,
+        env,
         timeout_ms,
     } = params;
     let Some(expected_kind) = crate::detect::parse_agent_label(&kind) else {
@@ -300,6 +301,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
                 pane_id: pane_id.clone(),
                 args: agent_args.clone(),
                 slot: slot.clone(),
+                env: env.clone(),
                 timeout_ms,
             }),
         })?;

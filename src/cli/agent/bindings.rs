@@ -1,5 +1,7 @@
 use clap::{ArgGroup, ArgMatches, Command};
 
+use std::collections::HashMap;
+
 use crate::api::schema::agents::{
     AgentBroadcastProjection, AgentInboxProjection, AgentPromptProjection,
     AgentPromptWaitProjection, AgentReadProjection, AgentRenameProjection, AgentSendKeysProjection,
@@ -172,6 +174,22 @@ pub(crate) fn optional_kind() -> Input<Option<String>> {
         arg.value_parser(AgentKindCodec)
             .help("Only slots of this agent kind")
     })
+}
+
+/// `--env NAME` keeps the pane shell's variable; `--env NAME=VALUE` sets it. Repeatable.
+pub(crate) fn env() -> Input<HashMap<String, Option<String>>> {
+    Input::<HashMap<String, Option<String>>>::value("env", "NAME[=VALUE]", |slot, value| {
+        match value.split_once('=') {
+            Some((name, value)) => {
+                slot.insert(name.to_string(), Some(value.to_string()));
+            }
+            None => {
+                slot.insert(value.to_string(), None);
+            }
+        }
+        Ok(())
+    })
+    .help("Pass a variable through from the pane's shell (NAME) or set it (NAME=VALUE)")
 }
 
 pub(crate) fn slot() -> Input<Option<String>> {

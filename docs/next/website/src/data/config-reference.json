@@ -1457,6 +1457,30 @@
       ]
     },
     {
+      "id": "agents",
+      "title": "Agents",
+      "keys": [
+        {
+          "key": "agents.strip_env",
+          "type": "boolean",
+          "default": "true",
+          "description": "Start agents from an allow-listed environment instead of the pane shell's full one, so credentials exported for another account (API keys, tokens) are dropped unless passed with --env."
+        },
+        {
+          "key": "agents.env_passthrough",
+          "type": "list of strings",
+          "default": "[]",
+          "description": "Extra variables started agents keep when strip_env is on: exact names or trailing-* prefix globs such as \"CLAUDE_CODE_*\". Entries that are neither are reported as config diagnostics and ignored."
+        },
+        {
+          "key": "agents.env",
+          "type": "table",
+          "default": "{}",
+          "description": "Fixed KEY = \"value\" environment set for every started agent with agent start or agent spawn."
+        }
+      ]
+    },
+    {
       "id": "remote",
       "title": "Remote",
       "keys": [

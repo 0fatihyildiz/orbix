@@ -1530,6 +1530,16 @@
                 }
               ]
             },
+            "env": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "description": "Environment overrides, as for `agent.start`.",
+              "type": "object"
+            },
             "focus": {
               "default": false,
               "type": "boolean"
@@ -1608,6 +1618,16 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "env": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "description": "Environment overrides. A value sets the variable for the agent; `null` passes the\npane shell's value through the environment allow-list.",
+              "type": "object"
             },
             "kind": {
               "type": "string"

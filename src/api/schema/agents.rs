@@ -197,6 +197,10 @@ cli_params! {
         /// Identity slot: the kind's configuration home is moved to `<config_dir>/slots/<kind>/<slot>/`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub slot: Option<String> => Field::new(None).input(bindings::slot()),
+        /// Environment overrides. A value sets the variable for the agent; `null` passes the
+        /// pane shell's value through the environment allow-list.
+        #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+        pub env: HashMap<String, Option<String>> => Field::new(HashMap::new()).input(bindings::env()),
         /// Startup timeout in milliseconds. Values must be greater than 3000 and at most 300000.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub timeout_ms: Option<u64> => Field::new(None).input(bindings::timeout()
@@ -261,6 +265,9 @@ cli_params! {
         /// Identity slot, as for `agent.start`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub slot: Option<String> => Field::new(None).input(bindings::slot()),
+        /// Environment overrides, as for `agent.start`.
+        #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+        pub env: HashMap<String, Option<String>> => Field::new(HashMap::new()).input(bindings::env()),
         /// CLI-only: prompt submitted once the agent is ready.
         #[serde(skip)]
         #[schemars(skip)]

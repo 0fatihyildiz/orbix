@@ -1011,6 +1011,7 @@ mod tests {
             Some("pi '' 'two words' 'a''b' '$HOME' 'semi;colon' '@options'")
         );
         let env = crate::agent_env::LaunchEnv {
+            allow: None,
             assignments: vec![(
                 "CLAUDE_CONFIG_DIR".into(),
                 "/home/me/slots/claude/work".into(),

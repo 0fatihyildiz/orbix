@@ -968,6 +968,8 @@ pub struct AppState {
     pub worktree_directory: std::path::PathBuf,
     /// `<config_dir>/slots`: identity slots started with `agent start --slot`.
     pub slots_directory: std::path::PathBuf,
+    /// The `[agents]` environment policy for started agents.
+    pub agent_env_policy: crate::agent_env::EnvPolicy,
     /// Latest endpoint-owned release notes, cached outside render paths.
     pub latest_release_notes: Option<crate::release_notes::ReleaseNotes>,
     pub product_announcement: Option<ProductAnnouncementState>,
@@ -1215,6 +1217,11 @@ impl AppState {
             request_client_config_reload: false,
             worktree_directory: std::path::PathBuf::from("/tmp/orbix-worktrees"),
             slots_directory: std::path::PathBuf::from("/tmp/orbix-slots"),
+            agent_env_policy: crate::agent_env::EnvPolicy::new(
+                true,
+                &[],
+                &std::collections::BTreeMap::new(),
+            ),
             latest_release_notes: None,
             product_announcement: None,
             view: ViewState {

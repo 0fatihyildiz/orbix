@@ -17,6 +17,7 @@ const KNOWN_TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
     "ui",
     "update",
     "worktrees",
+    "agents",
 ];
 
 pub fn app_dir_name() -> &'static str {
@@ -358,6 +359,14 @@ fn load_live_config_from_str(content: &str) -> Result<LoadedConfig, Vec<String>>
         &mut diagnostics,
         &mut invalid_sections,
         |section| config.worktrees = section,
+    );
+    load_live_section(
+        table,
+        "agents",
+        "agents config",
+        &mut diagnostics,
+        &mut invalid_sections,
+        |section| config.agents = section,
     );
     load_live_section(
         table,

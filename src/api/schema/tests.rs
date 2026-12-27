@@ -93,22 +93,31 @@ fn workspace_close_group_intent_defaults_false_and_round_trips() {
 
 #[test]
 fn agent_start_and_prompt_requests_round_trip() {
+    let params = AgentStartParams {
+        name: "reviewer".into(),
+        kind: "pi".into(),
+        model: None,
+        pane_id: "w1:p2".into(),
+        args: vec!["--no-session".into()],
+        slot: Some("work".into()),
+        env: HashMap::from([
+            ("OPENAI_API_KEY".to_string(), Some("sk-live".to_string())),
+            ("MY_TOOL_TOKEN".to_string(), None),
+        ]),
+        timeout_ms: Some(30_000),
+    };
     let start = Request {
         id: "start".into(),
-        method: Method::AgentStart(AgentStartParams {
-            name: "reviewer".into(),
-            kind: "pi".into(),
-            model: None,
-            pane_id: "w1:p2".into(),
-            args: vec!["--no-session".into()],
-            slot: Some("work".into()),
-            timeout_ms: Some(30_000),
-        }),
+        method: Method::AgentStart(params.clone()),
     };
     let start_json = serde_json::to_value(&start).unwrap();
     assert_eq!(start_json["method"], "agent.start");
     assert_eq!(start_json["params"]["pane_id"], "w1:p2");
     assert_eq!(start_json["params"]["slot"], "work");
+    assert_eq!(
+        start_json["params"]["env"],
+        serde_json::json!({"OPENAI_API_KEY": "sk-live", "MY_TOOL_TOKEN": null})
+    );
     assert_eq!(
         serde_json::from_value::<Request>(start_json.clone()).unwrap(),
         start
@@ -124,14 +133,21 @@ fn agent_start_and_prompt_requests_round_trip() {
             id: "start".into(),
             method: Method::AgentStart(AgentStartParams {
                 slot: None,
+                ..params.clone()
+            })
+        }
+    );
+    let mut without_env = start_json.clone();
+    without_env["params"].as_object_mut().unwrap().remove("env");
+    assert_eq!(
+        serde_json::from_value::<Request>(without_env).unwrap(),
+        Request {
+            id: "start".into(),
+            method: Method::AgentStart(AgentStartParams {
+                env: HashMap::new(),
                 ..AgentStartParams {
-                    name: "reviewer".into(),
-                    kind: "pi".into(),
-                    model: None,
-                    pane_id: "w1:p2".into(),
-                    args: vec!["--no-session".into()],
                     slot: Some("work".into()),
-                    timeout_ms: Some(30_000),
+                    ..params
                 }
             })
         }
