@@ -62,6 +62,13 @@ const HOOK_REMOVALS: &[HookRemoval] = &[
     },
 ];
 
+/// Actions the install registers itself: an install never removes them, so
+/// only the uninstall does.
+const UNINSTALL_ONLY_REMOVALS: &[HookRemoval] = &[HookRemoval {
+    event: "UserPromptSubmit",
+    actions: &["mail"],
+}];
+
 pub(crate) fn install(content: &str, settings_path: &Path, hook_path: &Path) -> io::Result<String> {
     let original = parse_value(content, settings_path)?;
     let mut desired = original.clone();
@@ -142,7 +149,7 @@ fn apply_value_removals(
     canonical: Option<&Value>,
 ) -> io::Result<bool> {
     let mut removed = false;
-    for policy in HOOK_REMOVALS {
+    for policy in removal_policies(canonical.is_some()) {
         let commands = removal_commands(policy, hook_path);
         removed |= remove_value_event_commands(
             hooks,
@@ -250,7 +257,7 @@ fn rewrite(
 
     let canonical = canonical_hook_value(hook_path);
     let mut canonical_preserved = false;
-    for policy in HOOK_REMOVALS {
+    for policy in removal_policies(kind == EditKind::Install) {
         let commands = removal_commands(policy, hook_path);
         canonical_preserved |= remove_event_commands(
             &hooks,
@@ -399,6 +406,17 @@ fn remove_event_commands(
     }
 
     Ok(canonical_preserved)
+}
+
+/// The removal policies in force: an install retires the actions it no longer
+/// registers; an uninstall also removes the ones it does.
+fn removal_policies(installing: bool) -> impl Iterator<Item = &'static HookRemoval> {
+    HOOK_REMOVALS.iter().chain(
+        (!installing)
+            .then_some(UNINSTALL_ONLY_REMOVALS)
+            .into_iter()
+            .flatten(),
+    )
 }
 
 fn removal_commands(policy: &HookRemoval, hook_path: &Path) -> Vec<String> {
@@ -964,6 +982,21 @@ mod tests {
             .contains("                {  \"type\" : \"command\", \"command\" : \"echo keep\"  }"));
         assert!(updated.starts_with("{\n    \"before\" : \"\\u0061\","));
         assert!(updated.ends_with("    \"after\" : 1e+02\n}\n\n"));
+    }
+
+    #[test]
+    fn uninstall_removes_the_mail_hook_the_install_registered() {
+        let (settings_path, hook_path) = paths();
+        let installed = install("{}", settings_path, hook_path).unwrap();
+        let mail = hook_command(hook_path, Some("mail"));
+        assert!(installed.contains(&mail), "{installed}");
+        let removed = uninstall(&installed, settings_path, hook_path).unwrap();
+        assert!(
+            !removed.contains(&mail),
+            "a mail hook left behind fails on every prompt once the script is gone: {removed}"
+        );
+        assert!(!removed.contains(&hook_command(hook_path, Some("session"))));
+        assert!(!removed.contains(&hook_command(hook_path, Some("working"))));
     }
 
     #[test]
