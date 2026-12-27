@@ -223,12 +223,16 @@ fn agent_projection_spawn_defaults_and_overrides() {
 fn agent_projection_send_and_inbox_flags() {
     assert_eq!(
         params(&["send", "worker", "hello there"]),
-        serde_json::json!({"to":"worker", "text":"hello there", "inject":true})
+        serde_json::json!({"to":"worker", "text":"hello there", "inject":true, "mode":"queue"})
     );
     assert_eq!(
         params(&["send", "worker", "--wait"]),
-        serde_json::json!({"to":"worker", "text":"--wait", "inject":true}),
+        serde_json::json!({"to":"worker", "text":"--wait", "inject":true, "mode":"queue"}),
         "a flag-shaped message stays text"
+    );
+    assert_eq!(
+        params(&["send", "worker", "hello", "--mode", "hook"]),
+        serde_json::json!({"to":"worker", "text":"hello", "inject":true, "mode":"hook"})
     );
     assert_eq!(
         params(&[
@@ -241,7 +245,7 @@ fn agent_projection_send_and_inbox_flags() {
             "5000"
         ]),
         serde_json::json!({"to":"worker", "text":"hello", "inject":true, "interrupt":true,
-            "wait":true, "timeout_ms":5000})
+            "wait":true, "timeout_ms":5000, "mode":"queue"})
     );
     assert_eq!(
         params(&[
@@ -252,7 +256,7 @@ fn agent_projection_send_and_inbox_flags() {
             "--no-inject",
             "--interrupt"
         ]),
-        serde_json::json!({"to":"team-x", "text":"hello", "team":true, "inject":false, "interrupt":true})
+        serde_json::json!({"to":"team-x", "text":"hello", "team":true, "inject":false, "interrupt":true, "mode":"queue"})
     );
     assert_eq!(
         params(&[
@@ -262,11 +266,11 @@ fn agent_projection_send_and_inbox_flags() {
             "backend",
             "--no-inject"
         ]),
-        serde_json::json!({"text":"standup in five", "team":"backend", "inject":false})
+        serde_json::json!({"text":"standup in five", "team":"backend", "inject":false, "mode":"queue"})
     );
     assert_eq!(
         params(&["broadcast", "--", "--interrupt"]),
-        serde_json::json!({"text":"--interrupt", "inject":true})
+        serde_json::json!({"text":"--interrupt", "inject":true, "mode":"queue"})
     );
     // --wait qualifies a single recipient only.
     assert!(matches!(
