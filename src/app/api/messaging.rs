@@ -135,9 +135,11 @@ fn hook_surface(kind: Option<&str>) -> bool {
 /// The sender of a message from what the api layer authenticated and the
 /// caller's inbox identity: a token (stamped by the api layer, which alone knows
 /// the caller held one) is named by its id, a caller pane that hosts an agent
-/// speaks as that agent, and anything else (a plain shell pane, the TUI, a CLI
-/// run by the human) is the human. The pane identity is the caller's own claim,
-/// as it has always been for `from_pane_id`.
+/// speaks as that agent, a caller pane whose request comes from a command typed
+/// at its prompt is the human, and any other pane process (a script, a
+/// background job, an unknown foreground program) is an unnamed agent named by
+/// its pane id. The pane identity is the caller's own claim, as it has always
+/// been for `from_pane_id`; the pid is checked against the pane's processes.
 fn sender_identity(stamped: Option<&str>, caller: &(String, String)) -> (String, AgentSenderKind) {
     match stamped {
         Some(stamped) if stamped.starts_with("token:") => {
@@ -675,7 +677,13 @@ impl App {
             // The hook emitted what it was handed: the taken messages are gone.
             return match super::super::mail_spool::ack(&self.state.mail_spool_dir, &public) {
                 Ok(()) => {
-                    self.state.pending_mail.remove(&key);
+                    // Mail spooled between the hook's take and its ack is still
+                    // waiting: the count follows the spool, not the acknowledgement.
+                    // The entry stays, so a pane that closes later discards its file.
+                    if let Some(spooled) = self.state.pending_mail.get_mut(&key) {
+                        spooled.count =
+                            super::super::mail_spool::pending(&self.state.mail_spool_dir, &public);
+                    }
                     encode_success(
                         id,
                         ResponseResult::AgentMailTaken {

@@ -638,7 +638,9 @@ impl AppState {
                 })
             });
             if !still_attached && self.terminals.remove(&terminal_id).is_some() {
-                // The pane is gone everywhere: its spooled mail, taken or not, goes with it.
+                // The pane is gone everywhere: its spooled mail, taken or not, goes
+                // with it. Every pane that ever spooled mail here has an entry,
+                // whatever its count, so this does not depend on mail being pending.
                 if let Some(mail) = self.pending_mail.remove(terminal_id.as_str()) {
                     crate::app::mail_spool::discard(&self.mail_spool_dir, &mail.pane);
                 }
