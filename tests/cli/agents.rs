@@ -1169,6 +1169,28 @@ fn agent_kinds_lists_model_flags_in_json_and_text() {
         serde_json::json!(["CLINE_DIR", "CLINE_DATA_DIR"])
     );
     assert!(kind("mastracode").get("config_dir_envs").is_none());
+    assert_eq!(
+        kind("claude")["acp"],
+        serde_json::json!(["npx", "-y", "@agentclientprotocol/claude-agent-acp"])
+    );
+    assert_eq!(
+        kind("claude")["native"],
+        serde_json::json!([
+            "claude",
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--input-format",
+            "stream-json",
+            "--verbose"
+        ])
+    );
+    assert_eq!(
+        kind("gemini")["acp"],
+        serde_json::json!(["gemini", "--acp"])
+    );
+    assert!(kind("gemini").get("native").is_none());
+    assert!(kind("pi").get("acp").is_none() && kind("pi").get("native").is_none());
 
     let text = run_cli(&socket_path, &["agent", "kinds"]);
     assert!(text.status.success());
@@ -1177,12 +1199,13 @@ fn agent_kinds_lists_model_flags_in_json_and_text() {
         .map(str::to_owned)
         .collect();
     assert_eq!(lines.len(), 24);
+    assert!(lines.iter().any(|line| line
+        == "codex\tcodex\t--model\t-\tCODEX_HOME\tnpx -y @agentclientprotocol/codex-acp\t-"));
     assert!(lines
         .iter()
-        .any(|line| line == "codex\tcodex\t--model\t-\tCODEX_HOME"));
-    assert!(lines
-        .iter()
-        .any(|line| line == "mastracode\tmastracode\t-\t-\t-"));
+        .any(|line| line == "mastracode\tmastracode\t-\t-\t-\t-\t-"));
+    assert!(lines.iter().any(|line| line
+        .starts_with("gemini\tgemini\t--model\tGEMINI_MODEL\tGEMINI_CLI_HOME\tgemini --acp\t-")));
 
     cleanup_spawned_orbix(orbix, base);
 }

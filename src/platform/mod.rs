@@ -192,6 +192,49 @@ pub(crate) fn local_stream_peer_description(_stream: &crate::ipc::LocalStream) -
     None
 }
 
+/// The process behind the other end of a connected local socket, as the kernel
+/// reports it: fixed at `connect` (for the listener's side) or at `listen` (for
+/// the connector's side), so a caller can bind a connection to one process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PeerCredentials {
+    pub pid: u32,
+    pub uid: u32,
+}
+
+/// Credentials of the peer of a connected Unix socket; `None` where the
+/// platform cannot tell.
+#[cfg(unix)]
+pub(crate) fn local_stream_peer_credentials(
+    stream: &crate::ipc::LocalStream,
+) -> Option<PeerCredentials> {
+    use std::os::fd::{AsFd as _, AsRawFd as _};
+
+    let crate::ipc::LocalStream::UdSocket(socket) = stream;
+    let fd = socket.as_fd().as_raw_fd();
+    Some(PeerCredentials {
+        pid: socket_peer_pid(fd)?,
+        uid: socket_peer_uid(fd)?,
+    })
+}
+
+#[cfg(not(unix))]
+pub(crate) fn local_stream_peer_credentials(
+    _stream: &crate::ipc::LocalStream,
+) -> Option<PeerCredentials> {
+    None
+}
+
+/// The effective user id of this process.
+#[cfg(unix)]
+pub(crate) fn current_uid() -> u32 {
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn current_uid() -> u32 {
+    0
+}
+
 /// Whether this process runs with elevated rights. OSC 7577 reports are not accepted then,
 /// as the spec recommends without an explicit opt-in.
 #[cfg(unix)]
@@ -589,6 +632,7 @@ pub(crate) mod unix_image_files;
 pub(crate) use unix_common::{
     begin_cli_output, end_cli_output, forward_remote_bridge_stdio, ignore_server_hangup,
     local_stream_peer_description, spawn_server_signal_monitor, ChildPipe, RemoteBridgeWake,
+    TerminalNoSignals,
 };
 
 mod client_state;

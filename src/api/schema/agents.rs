@@ -539,7 +539,7 @@ cli_params! {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentInfo {
     pub terminal_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -597,6 +597,48 @@ pub struct AgentInfo {
     /// The last accepted OSC 7577 resume report of the agent's pane, when any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_hint: Option<ResumeHintInfo>,
+    /// The driver the agent was started through (`agent start|spawn --driver`):
+    /// the tier the spawn negotiated, what it offers, and its session and cost
+    /// when the tier reports them. Absent for an agent Orbix only detected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<DriverInfo>,
+}
+
+/// The structured driver an agent runs through.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DriverInfo {
+    /// The tier the spawn got: `acp` and `native` run through the in-pane
+    /// bridge, `pty` is the agent's own terminal UI.
+    pub tier: crate::driver::DriverTier,
+    /// The agent's session id, once the tier reported one; saved with the
+    /// session and used to resume the conversation after a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// What the tier offers: programmatic approvals, session resume, cost events.
+    pub capabilities: crate::driver::DriverCapabilities,
+    /// The last usage or cost report of the tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<DriverCost>,
+    /// Whether the bridge of a structured tier is connected to this server.
+    /// `false` while a restored bridge has not come up yet, or after it exited.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub connected: bool,
+}
+
+/// Usage and cost as the tier reported them last; every figure is optional
+/// because agents differ in what they know.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DriverCost {
+    /// Cost in US dollars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_in: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_out: Option<u64>,
+    /// The model of the last report, when the agent names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// One supported interactive agent kind and how it selects a model.
@@ -614,11 +656,22 @@ pub struct AgentKindInfo {
     /// that document none; those reject `--slot` with `agent_slot_unsupported`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub config_dir_envs: Vec<String>,
+    /// The kind's documented ACP command, when it has one; `agent spawn --driver auto`
+    /// picks it when the program it names is runnable. Absent for kinds without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<Vec<String>>,
+    /// The kind's documented native-protocol command, when it has one; the tier `auto`
+    /// takes when the kind has no runnable ACP adapter. Absent for kinds without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<Vec<String>>,
 }
 
 impl AgentKindInfo {
     pub(crate) fn for_agent(agent: crate::detect::Agent) -> Self {
         let model_flag = crate::detect::interactive_agent_model_flag(agent);
+        let command = |command: Option<crate::driver::DriverCommand>| {
+            command.map(|command| command.argv.iter().map(|arg| (*arg).to_string()).collect())
+        };
         Self {
             kind: crate::detect::agent_label(agent).to_string(),
             executable: crate::detect::interactive_agent_executable(agent).to_string(),
@@ -629,6 +682,8 @@ impl AgentKindInfo {
             config_dir_envs: crate::detect::agent_config_dir_envs(agent)
                 .map(|names| names.iter().map(|name| (*name).to_string()).collect())
                 .unwrap_or_default(),
+            acp: command(crate::driver::acp_command(agent)),
+            native: command(crate::driver::native_command(agent)),
         }
     }
 

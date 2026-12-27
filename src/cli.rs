@@ -24,6 +24,7 @@ mod api;
 pub(crate) mod approvals;
 mod audit;
 mod completion;
+mod driver;
 mod integration;
 mod machine;
 mod mcp;
@@ -168,6 +169,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "notification" => notification::run_notification_command(&args[2..])?,
         "agent" => agent::run_agent_command(&args[2..])?,
         "approvals" => approvals::run_approvals_command(&args[2..])?,
+        "driver" => driver::run_driver_command(&args[2..])?,
         "terminal" => run_terminal_command(&args[2..])?,
         "pane" => pane::run_pane_command(&args[2..])?,
         "plugin" => plugin::run_plugin_command(&args[2..])?,

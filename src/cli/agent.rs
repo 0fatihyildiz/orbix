@@ -476,9 +476,13 @@ fn agent_kinds(json: bool) -> std::io::Result<i32> {
             "agent kinds response had an unexpected result",
         ));
     };
+    let command = |command: &Option<Vec<String>>| match command.as_deref() {
+        Some(argv) => argv.join(" "),
+        None => "-".to_owned(),
+    };
     for kind in kinds {
         println!(
-            "{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
             kind.kind,
             kind.executable,
             kind.model_flag.as_deref().unwrap_or("-"),
@@ -488,6 +492,8 @@ fn agent_kinds(json: bool) -> std::io::Result<i32> {
             } else {
                 kind.config_dir_envs.join(",")
             },
+            command(&kind.acp),
+            command(&kind.native),
         );
     }
     Ok(0)

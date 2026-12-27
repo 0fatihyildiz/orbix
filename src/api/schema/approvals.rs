@@ -51,6 +51,20 @@ pub struct ApprovalInfo {
     pub answer_keys: Option<ApprovalAnswerKeys>,
 }
 
+/// One way an agent's structured permission request can be answered, as the
+/// agent itself offered it over its protocol.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct DriverPermissionOption {
+    /// What `approvals answer --option` names.
+    pub id: String,
+    /// The agent's label for the option.
+    pub label: String,
+    /// The option's kind when the protocol states one: `allow_once`,
+    /// `allow_always`, `reject_once`, or `reject_always` for ACP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
 /// Which option of its dialog the agent is answered with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]

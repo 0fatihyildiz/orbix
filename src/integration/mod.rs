@@ -20,8 +20,9 @@ pub(crate) use env::{
     apply_pane_base_env, ORBIX_PANE_ID_ENV_VAR, ORBIX_TAB_ID_ENV_VAR, ORBIX_WORKSPACE_ID_ENV_VAR,
 };
 pub(crate) use registry::{
-    experimental_letta_integration_status, installed_integration_statuses,
-    integration_recommendations, integration_target_label, print_outdated_update_notice,
+    command_path_candidates, executable_file_exists, experimental_letta_integration_status,
+    installed_integration_statuses, integration_recommendations, integration_target_label,
+    print_outdated_update_notice,
 };
 pub(crate) use types::{
     ExperimentalIntegrationStatus, IntegrationRecommendation, IntegrationStatus,

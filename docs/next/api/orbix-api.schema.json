@@ -8104,6 +8104,17 @@
                 "null"
               ]
             },
+            "driver": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/DriverInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The driver the agent was started through (`agent start|spawn --driver`):\nthe tier the spawn negotiated, what it offers, and its session and cost\nwhen the tier reports them. Absent for an agent Orbix only detected."
+            },
             "focused": {
               "type": "boolean"
             },
@@ -8242,6 +8253,16 @@
         "AgentKindInfo": {
           "description": "One supported interactive agent kind and how it selects a model.",
           "properties": {
+            "acp": {
+              "description": "The kind's documented ACP command, when it has one; `agent spawn --driver auto`\npicks it when the program it names is runnable. Absent for kinds without one.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "config_dir_envs": {
               "description": "Variables that move the kind's configuration home, which `--slot` sets. Empty for kinds\nthat document none; those reject `--slot` with `agent_slot_unsupported`.",
               "items": {
@@ -8266,6 +8287,16 @@
               "description": "Native model flag for `agent.start --model`; absent when the kind has none.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "native": {
+              "description": "The kind's documented native-protocol command, when it has one; the tier `auto`\ntakes when the kind has no runnable ACP adapter. Absent for kinds without one.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             }
@@ -8696,6 +8727,115 @@
             "applied",
             "partial",
             "failed"
+          ],
+          "type": "string"
+        },
+        "DriverCapabilities": {
+          "description": "What a tier offers a caller, as `AgentInfo.driver.capabilities` reports it.",
+          "properties": {
+            "cost": {
+              "description": "The tier reports usage and cost events.",
+              "type": "boolean"
+            },
+            "permissions": {
+              "description": "The agent asks for permission over the protocol and Orbix answers it\nthrough the approvals queue.",
+              "type": "boolean"
+            },
+            "resume": {
+              "description": "A saved session id resumes the conversation after a restart.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "permissions",
+            "resume",
+            "cost"
+          ],
+          "type": "object"
+        },
+        "DriverCost": {
+          "description": "Usage and cost as the tier reported them last; every figure is optional\nbecause agents differ in what they know.",
+          "properties": {
+            "model": {
+              "description": "The model of the last report, when the agent names one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tokens_in": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tokens_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "usd": {
+              "description": "Cost in US dollars.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "DriverInfo": {
+          "description": "The structured driver an agent runs through.",
+          "properties": {
+            "capabilities": {
+              "$ref": "#/schemas/success_response/$defs/DriverCapabilities",
+              "description": "What the tier offers: programmatic approvals, session resume, cost events."
+            },
+            "connected": {
+              "description": "Whether the bridge of a structured tier is connected to this server.\n`false` while a restored bridge has not come up yet, or after it exited.",
+              "type": "boolean"
+            },
+            "cost": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/DriverCost"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last usage or cost report of the tier."
+            },
+            "session_id": {
+              "description": "The agent's session id, once the tier reported one; saved with the\nsession and used to resume the conversation after a restart.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tier": {
+              "$ref": "#/schemas/success_response/$defs/DriverTier",
+              "description": "The tier the spawn got: `acp` and `native` run through the in-pane\nbridge, `pty` is the agent's own terminal UI."
+            }
+          },
+          "required": [
+            "tier",
+            "capabilities"
+          ],
+          "type": "object"
+        },
+        "DriverTier": {
+          "description": "The tier a launch ended up on. PTY is the fallback: the agent's terminal\nUI, driven with keystrokes and read from the screen.",
+          "enum": [
+            "pty",
+            "acp",
+            "native"
           ],
           "type": "string"
         },

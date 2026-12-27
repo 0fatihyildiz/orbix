@@ -1,0 +1,411 @@
+//! The control channel between the server and the in-pane bridge: one JSON
+//! object per line over the pane's Unix socket, from the moment the bridge
+//! accepts the server's connection until either side closes it.
+//!
+//! The server sends [`ServerMessage`]s (a prompt, an answer to a permission
+//! request, an interrupt, a liveness check) and the bridge answers with
+//! [`BridgeMessage`]s (its identity, state changes, permission requests, the
+//! session id, cost, errors). Everything here is plain data with a bounded
+//! size; [`validate_incoming`] is what the server believes of a bridge.
+
+use std::io::BufRead as _;
+
+use serde::{Deserialize, Serialize};
+
+use crate::api::schema::{DriverCost, DriverPermissionOption};
+use crate::detect::AgentState;
+use crate::driver::render;
+
+/// Longest line either side reads; a bridge that sends more is dropped.
+pub(crate) const MAX_CONTROL_LINE_BYTES: usize = 1024 * 1024;
+/// Longest prompt the bridge accepts in one message.
+pub(crate) const MAX_PROMPT_BYTES: usize = 256 * 1024;
+// Bounds of what the server believes of a bridge; `validate_incoming` reads
+// them, which lands with the server integration.
+#[allow(dead_code)]
+const MAX_PERMISSION_OPTIONS: usize = 32;
+#[allow(dead_code)]
+const MAX_ID_CHARS: usize = 256;
+#[allow(dead_code)]
+const MAX_SUMMARY_CHARS: usize = 2048;
+#[allow(dead_code)]
+const MAX_LABEL_CHARS: usize = 256;
+
+/// Server to bridge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum ServerMessage {
+    /// Liveness check that also names the pane: the bridge answers `pong` only
+    /// when `pane_id` is the pane it was started for.
+    Ping { pane_id: String },
+    /// Submit `text` as one user turn; a turn in progress keeps it queued.
+    Prompt { text: String },
+    /// Answer the pending permission request `request_id` with `option_id`.
+    Permission {
+        request_id: String,
+        option_id: String,
+    },
+    /// Cancel the turn in progress.
+    Interrupt,
+}
+
+/// Bridge to server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum BridgeMessage {
+    /// First message of a connection: who the bridge is and what it runs.
+    Hello {
+        pane_id: String,
+        pid: u32,
+        kind: String,
+        tier: String,
+        protocol: u32,
+    },
+    Pong {
+        pane_id: String,
+    },
+    State {
+        state: BridgeState,
+    },
+    /// The agent asks the human to approve a tool call and waits for
+    /// `ServerMessage::Permission`.
+    Permission {
+        request_id: String,
+        summary: String,
+        options: Vec<DriverPermissionOption>,
+    },
+    Session {
+        id: String,
+    },
+    Cost {
+        #[serde(flatten)]
+        cost: DriverCost,
+    },
+    Error {
+        code: String,
+        message: String,
+    },
+}
+
+/// The state the bridge reports; `done` is a turn that ended well, which the
+/// server shows as an idle agent with unseen completion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BridgeState {
+    Idle,
+    Working,
+    Blocked,
+    Done,
+}
+
+impl BridgeState {
+    // Read by the server-side event handler; see the note on `DriverPreference`
+    // in the catalog.
+    #[allow(dead_code)]
+    pub(crate) fn agent_state(self) -> AgentState {
+        match self {
+            Self::Idle | Self::Done => AgentState::Idle,
+            Self::Working => AgentState::Working,
+            Self::Blocked => AgentState::Blocked,
+        }
+    }
+}
+
+/// Why the server refuses a bridge message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InvalidMessage {
+    TooLong,
+    /// A field is empty, too long, or carries a value the server will not store.
+    #[allow(dead_code)]
+    Malformed(&'static str),
+}
+
+/// An identifier the server will store: not empty, short, and free of controls.
+#[allow(dead_code)]
+fn check_id(id: &str, what: &'static str) -> Result<(), InvalidMessage> {
+    if id.is_empty() || id.chars().count() > MAX_ID_CHARS || id.chars().any(char::is_control) {
+        return Err(InvalidMessage::Malformed(what));
+    }
+    Ok(())
+}
+
+/// An option's kind as ACP spells it, or absent.
+#[allow(dead_code)]
+fn option_kind(kind: Option<String>) -> Option<String> {
+    kind.filter(|kind| {
+        !kind.is_empty()
+            && kind.len() <= 32
+            && kind.chars().all(|ch| ch.is_ascii_lowercase() || ch == '_')
+    })
+}
+
+/// Checks a decoded bridge message against the bounds the server keeps, and
+/// returns it with every free-text field sanitized for display: agent text
+/// reaches the approvals list and the journal through here, so it carries no
+/// terminal controls even if a bridge skipped its own sanitizing.
+#[allow(dead_code)]
+pub(crate) fn validate_incoming(message: BridgeMessage) -> Result<BridgeMessage, InvalidMessage> {
+    let label = |text: &str, max: usize| render::truncate_chars(&render::one_line(text), max);
+    Ok(match message {
+        BridgeMessage::Hello {
+            pane_id,
+            pid,
+            kind,
+            tier,
+            protocol,
+        } => {
+            check_id(&pane_id, "hello.pane_id")?;
+            check_id(&kind, "hello.kind")?;
+            check_id(&tier, "hello.tier")?;
+            if pid == 0 || protocol == 0 {
+                return Err(InvalidMessage::Malformed("hello"));
+            }
+            BridgeMessage::Hello {
+                pane_id,
+                pid,
+                kind,
+                tier,
+                protocol,
+            }
+        }
+        BridgeMessage::Pong { pane_id } => {
+            check_id(&pane_id, "pong.pane_id")?;
+            BridgeMessage::Pong { pane_id }
+        }
+        BridgeMessage::Permission {
+            request_id,
+            summary,
+            options,
+        } => {
+            check_id(&request_id, "permission.request_id")?;
+            if options.is_empty()
+                || options.len() > MAX_PERMISSION_OPTIONS
+                || options
+                    .iter()
+                    .any(|option| check_id(&option.id, "permission.options.id").is_err())
+            {
+                return Err(InvalidMessage::Malformed("permission.options"));
+            }
+            let options = options
+                .into_iter()
+                .map(|option| DriverPermissionOption {
+                    id: option.id,
+                    label: label(&option.label, MAX_LABEL_CHARS),
+                    kind: option_kind(option.kind),
+                })
+                .collect();
+            BridgeMessage::Permission {
+                request_id,
+                summary: label(&summary, MAX_SUMMARY_CHARS),
+                options,
+            }
+        }
+        BridgeMessage::Session { id } => {
+            if crate::agent_resume::AgentSessionRef::id(id.clone()).is_none() {
+                return Err(InvalidMessage::Malformed("session.id"));
+            }
+            BridgeMessage::Session { id }
+        }
+        BridgeMessage::Cost { cost } => {
+            if cost
+                .usd
+                .is_some_and(|usd| !(0.0..=1_000_000.0).contains(&usd))
+            {
+                return Err(InvalidMessage::Malformed("cost.usd"));
+            }
+            let model = cost
+                .model
+                .filter(|model| !model.is_empty())
+                .map(|model| label(&model, MAX_LABEL_CHARS));
+            BridgeMessage::Cost {
+                cost: DriverCost { model, ..cost },
+            }
+        }
+        BridgeMessage::Error { code, message } => BridgeMessage::Error {
+            code: label(&code, 64),
+            message: label(&message, MAX_SUMMARY_CHARS),
+        },
+        BridgeMessage::State { state } => BridgeMessage::State { state },
+    })
+}
+
+/// Reads one line of at most [`MAX_CONTROL_LINE_BYTES`] from `reader`.
+pub(crate) fn read_line(
+    reader: impl std::io::BufRead,
+) -> std::io::Result<Result<Option<String>, InvalidMessage>> {
+    let mut line = Vec::new();
+    let read = reader
+        .take(MAX_CONTROL_LINE_BYTES as u64 + 1)
+        .read_until(b'\n', &mut line)?;
+    if read == 0 {
+        return Ok(Ok(None));
+    }
+    if line.len() > MAX_CONTROL_LINE_BYTES {
+        return Ok(Err(InvalidMessage::TooLong));
+    }
+    while matches!(line.last(), Some(b'\n' | b'\r')) {
+        line.pop();
+    }
+    let text = String::from_utf8_lossy(&line).into_owned();
+    if text.is_empty() {
+        return Ok(Ok(None));
+    }
+    Ok(Ok(Some(text)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::schema::DriverPermissionOption;
+
+    fn option(id: &str, kind: &str) -> DriverPermissionOption {
+        DriverPermissionOption {
+            id: id.into(),
+            label: format!("{kind} label"),
+            kind: Some(kind.into()),
+        }
+    }
+
+    #[test]
+    fn messages_round_trip_as_tagged_json_lines() {
+        let ping = serde_json::to_string(&ServerMessage::Ping {
+            pane_id: "w1:p2".into(),
+        })
+        .unwrap();
+        assert_eq!(ping, r#"{"type":"ping","pane_id":"w1:p2"}"#);
+        assert_eq!(
+            serde_json::to_string(&ServerMessage::Interrupt).unwrap(),
+            r#"{"type":"interrupt"}"#
+        );
+        let hello: BridgeMessage = serde_json::from_str(
+            r#"{"type":"hello","pane_id":"w1:p2","pid":42,"kind":"claude","tier":"acp","protocol":1}"#,
+        )
+        .unwrap();
+        assert!(matches!(hello, BridgeMessage::Hello { pid: 42, .. }));
+        let cost: BridgeMessage =
+            serde_json::from_str(r#"{"type":"cost","usd":0.5,"tokens_in":10}"#).unwrap();
+        assert_eq!(
+            cost,
+            BridgeMessage::Cost {
+                cost: DriverCost {
+                    usd: Some(0.5),
+                    tokens_in: Some(10),
+                    tokens_out: None,
+                    model: None
+                }
+            }
+        );
+        assert_eq!(BridgeState::Done.agent_state(), AgentState::Idle);
+        assert_eq!(BridgeState::Blocked.agent_state(), AgentState::Blocked);
+    }
+
+    #[test]
+    fn validation_bounds_and_sanitizes_bridge_text() {
+        let permission = BridgeMessage::Permission {
+            request_id: "r1".into(),
+            summary: "run \x1b[31mrm -rf\x1b[0m\n everywhere".into(),
+            options: vec![option("a", "allow_once"), option("r", "reject_once")],
+        };
+        let clean = validate_incoming(permission).unwrap();
+        assert_eq!(
+            clean,
+            BridgeMessage::Permission {
+                request_id: "r1".into(),
+                summary: "run rm -rf everywhere".into(),
+                options: vec![option("a", "allow_once"), option("r", "reject_once")],
+            }
+        );
+        for bad in [
+            BridgeMessage::Permission {
+                request_id: String::new(),
+                summary: "s".into(),
+                options: vec![option("a", "allow_once")],
+            },
+            BridgeMessage::Permission {
+                request_id: "r".into(),
+                summary: "s".into(),
+                options: Vec::new(),
+            },
+            BridgeMessage::Permission {
+                request_id: "r".into(),
+                summary: "s".into(),
+                options: (0..33)
+                    .map(|n| option(&n.to_string(), "allow_once"))
+                    .collect(),
+            },
+            BridgeMessage::Hello {
+                pane_id: "w1:p2".into(),
+                pid: 0,
+                kind: "claude".into(),
+                tier: "acp".into(),
+                protocol: 1,
+            },
+            BridgeMessage::Session {
+                id: "bad\nid".into(),
+            },
+            BridgeMessage::Cost {
+                cost: DriverCost {
+                    usd: Some(-1.0),
+                    tokens_in: None,
+                    tokens_out: None,
+                    model: None,
+                },
+            },
+        ] {
+            assert!(
+                matches!(validate_incoming(bad), Err(InvalidMessage::Malformed(_))),
+                "refused"
+            );
+        }
+        let error = validate_incoming(BridgeMessage::Error {
+            code: "adapter_exited".into(),
+            message: "boom\n\x1b[2J".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            error,
+            BridgeMessage::Error {
+                code: "adapter_exited".into(),
+                message: "boom".into()
+            }
+        );
+        // Option labels are sanitized and an odd kind is dropped, not stored.
+        let permission = validate_incoming(BridgeMessage::Permission {
+            request_id: "r".into(),
+            summary: "s".into(),
+            options: vec![DriverPermissionOption {
+                id: "a".into(),
+                label: "Allow\n\x1b[31m".into(),
+                kind: Some("Allow Once".into()),
+            }],
+        })
+        .unwrap();
+        assert_eq!(
+            permission,
+            BridgeMessage::Permission {
+                request_id: "r".into(),
+                summary: "s".into(),
+                options: vec![DriverPermissionOption {
+                    id: "a".into(),
+                    label: "Allow".into(),
+                    kind: None,
+                }],
+            }
+        );
+    }
+
+    #[test]
+    fn read_line_bounds_the_line_and_strips_the_terminator() {
+        let mut reader = std::io::Cursor::new(b"a\r\n\nb\n");
+        assert_eq!(read_line(&mut reader).unwrap(), Ok(Some("a".into())));
+        assert_eq!(read_line(&mut reader).unwrap(), Ok(None));
+        assert_eq!(read_line(&mut reader).unwrap(), Ok(Some("b".into())));
+        assert_eq!(read_line(&mut reader).unwrap(), Ok(None));
+        let long = vec![b'x'; MAX_CONTROL_LINE_BYTES + 1];
+        let mut reader = std::io::Cursor::new(long);
+        assert_eq!(
+            read_line(&mut reader).unwrap(),
+            Err(InvalidMessage::TooLong)
+        );
+    }
+}

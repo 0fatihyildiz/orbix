@@ -559,6 +559,7 @@ impl App {
             foreground_cwd: pane.foreground_cwd,
             revision: pane.revision,
             resume_hint: pane.resume_hint,
+            driver: None,
         })
     }
 

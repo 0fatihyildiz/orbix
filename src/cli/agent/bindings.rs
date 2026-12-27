@@ -352,7 +352,7 @@ pub(crate) fn command() -> Command {
         .subcommand_required(true)
         .subcommand(leaf("list", Vec::new(), "List agents"))
         .subcommand(leaf("kinds", KindsProjection::arguments(), "List supported agent kinds with their model flags")
-            .after_help("Text columns: kind, executable, model flag, default model environment, config directory variable."))
+            .after_help("Text columns: kind, executable, model flag, default model environment, config directory variable, ACP command, native protocol command. The last two are the structured drivers `agent spawn --driver auto|acp|native` can use; `-` means the kind has none and runs in a PTY."))
         .subcommand(leaf("slots", AgentSlotsProjection::arguments(), "List agent identity slot directories")
             .after_help("Text columns: kind, name, size in bytes, last used (UTC), path. Newest use first."))
         .subcommand(leaf("get", TargetProjection::arguments(), "Show an agent"))

@@ -418,6 +418,43 @@ pub(crate) fn local_stream_peer_description(stream: &crate::ipc::LocalStream) ->
     Some(description)
 }
 
+/// Keeps a terminal from turning input into signals while a program reads its
+/// keys itself: `ISIG`, `ICANON`, and `ECHO` come off, so Ctrl-C arrives as a
+/// byte instead of a `SIGINT` and nothing is echoed; output processing stays
+/// as it was. The saved mode returns when the guard drops.
+pub(crate) struct TerminalNoSignals {
+    fd: std::os::fd::RawFd,
+    saved: libc::termios,
+}
+
+impl TerminalNoSignals {
+    /// Applies to this process's stdin; `Err` when stdin is not a terminal.
+    pub(crate) fn stdin() -> std::io::Result<Self> {
+        use std::os::fd::AsRawFd as _;
+
+        let fd = std::io::stdin().as_raw_fd();
+        // SAFETY: `termios` is a plain C struct of integer flags; `tcgetattr` fills it.
+        let mut saved = unsafe { std::mem::zeroed() };
+        if unsafe { libc::tcgetattr(fd, &mut saved) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut quiet = saved;
+        quiet.c_lflag &= !(libc::ISIG | libc::ICANON | libc::ECHO);
+        if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self { fd, saved })
+    }
+}
+
+impl Drop for TerminalNoSignals {
+    fn drop(&mut self) {
+        unsafe {
+            libc::tcsetattr(self.fd, libc::TCSANOW, &self.saved);
+        }
+    }
+}
+
 pub(crate) fn begin_cli_output() {
     set_sigpipe_disposition(libc::SIG_DFL);
 }
