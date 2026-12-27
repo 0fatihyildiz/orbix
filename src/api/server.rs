@@ -830,12 +830,12 @@ pub(crate) fn api_method_name(method: &Method) -> &'static str {
 }
 
 /// A response's outcome for the log and the journal, parsed once.
-struct ApiResponseResult {
-    outcome: &'static str,
-    code: Option<String>,
+pub(crate) struct ApiResponseResult {
+    pub(crate) outcome: &'static str,
+    pub(crate) code: Option<String>,
 }
 
-fn api_response_result(response: &str) -> ApiResponseResult {
+pub(crate) fn api_response_result(response: &str) -> ApiResponseResult {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(response) else {
         return ApiResponseResult {
             outcome: "error",

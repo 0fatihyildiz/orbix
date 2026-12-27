@@ -907,11 +907,77 @@ impl HeadlessServer {
         changed | geometry_changed
     }
 
+    /// Routes a client-shell-lane request through the audit journal the way the
+    /// socket layer does for every API connection: the TUI is the user, so the
+    /// actor is `Actor::User`. Only methods the journal records are bridged; the
+    /// reply is journaled before it reaches the client. A request that is never
+    /// answered drops its sender and leaves no record, like a disconnected caller.
+    fn journal_client_shell_request(&self, msg: api::ApiRequestMessage) -> api::ApiRequestMessage {
+        let api::ApiRequestMessage {
+            request,
+            respond_to,
+            response_write_complete,
+        } = msg;
+        let Some(pending) = self.app.security.audit().begin(&request.method) else {
+            return api::ApiRequestMessage {
+                request,
+                respond_to,
+                response_write_complete,
+            };
+        };
+        let (journaled, received) = std::sync::mpsc::channel::<String>();
+        // Shared so the bridge can hand the client's sender back if it never starts.
+        let forwarded = std::sync::Arc::new(std::sync::Mutex::new(Some(respond_to)));
+        let bridge_forwarded = forwarded.clone();
+        let spawn = std::thread::Builder::new()
+            .name("orbix-client-shell-audit".into())
+            .spawn(move || {
+                if let Ok(response) = received.recv() {
+                    let result = api::api_response_result(&response);
+                    let outcome = if result.outcome == "ok" {
+                        crate::security::audit::Outcome::Ok
+                    } else {
+                        crate::security::audit::Outcome::Error
+                    };
+                    let error = (result.outcome != "ok").then_some(result.code).flatten();
+                    pending.finish(
+                        crate::security::audit::Actor::User,
+                        outcome,
+                        error.as_deref(),
+                    );
+                    let mut slot = bridge_forwarded
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if let Some(respond_to) = slot.take() {
+                        let _ = respond_to.send(response);
+                    }
+                }
+            });
+        let respond_to = if spawn.is_ok() {
+            journaled
+        } else {
+            // The bridge never started, so the sender is still here: without the
+            // bridge the reply must still reach the client, and the record is
+            // lost, which the server log notes.
+            tracing::warn!("client shell audit bridge could not start; request not journaled");
+            let mut slot = forwarded
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            slot.take().unwrap_or(journaled)
+        };
+        api::ApiRequestMessage {
+            request,
+            respond_to,
+            response_write_complete,
+        }
+    }
+
     pub(super) fn handle_client_shell_api_request(
         &mut self,
         client_id: u64,
         msg: api::ApiRequestMessage,
     ) -> bool {
+        let msg = self.journal_client_shell_request(msg);
         let focus_before = self.shell_focus_target(client_id);
         let focused_tabs_before = self.focused_shell_tabs();
         let method_claims_geometry = Self::shell_endpoint_claims_geometry(&msg.request.method);
