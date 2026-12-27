@@ -42,7 +42,7 @@ pub(crate) fn read_agent(agent: &Agent, ctx: &Context<'_>) -> (Vec<Item>, usize)
             let ext_ok = path
                 .extension()
                 .and_then(|e| e.to_str())
-                .is_some_and(|e| dir.exts.iter().any(|x| x == &e));
+                .is_some_and(|e| dir.exts.iter().any(|x| x == e));
             if !ext_ok {
                 continue;
             }

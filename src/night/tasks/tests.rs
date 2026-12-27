@@ -124,7 +124,7 @@ fn pins_become_tasks_and_continue_takes_up_an_old_one() {
         "A menu bar app that shows the tokens left",
         "pinned",
         night.path(),
-        &[pinned_task.clone()],
+        std::slice::from_ref(&pinned_task),
     );
     assert_eq!(build.kind, "build");
     let with_repo = pinned(
@@ -241,7 +241,7 @@ fn a_task_folder_is_a_git_repo_and_a_fix_is_a_worktree_on_its_own_branch() {
     let listed = util::git(&fix.dir, &["ls-files"], Duration::from_secs(20)).unwrap();
     // Orbix's own state folder is excluded from the user's commits.
     assert_eq!(listed.stdout.trim(), "README.md\nlogin.rs");
-    let note = note_stop(
+    note_stop(
         &fix.dir,
         &fix.state_dir(),
         "codex",
@@ -256,7 +256,6 @@ fn a_task_folder_is_a_git_repo_and_a_fix_is_a_worktree_on_its_own_branch() {
     assert!(notes
         .contains("carry on with the grilling (.orbix-night/TASK.md and .orbix-night/GRILL.md)"));
     assert!(notes.contains("Its last output: \"writing tests\""));
-    let _ = note;
     // A second fix in the same repo gets its own branch.
     let mut second = pinned(
         &with_repo(&repo, "fix the other test"),

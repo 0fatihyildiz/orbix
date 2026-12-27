@@ -316,7 +316,7 @@ mod tests {
             .unwrap()
             .ok
         );
-        let found = todos(&[repo.clone()], &ctx(&root, &sources), &[]);
+        let found = todos(std::slice::from_ref(&repo), &ctx(&root, &sources), &[]);
         let texts: Vec<&str> = found.iter().map(|i| i.text.as_str()).collect();
         assert_eq!(
             texts,

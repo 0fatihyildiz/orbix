@@ -68,11 +68,14 @@ impl Event {
     }
 }
 
+/// The callback that sees every event as it happens, in addition to the file.
+type Sink = Box<dyn FnMut(&Event) + Send>;
+
 /// Where the night's events go, and who else is told: the file, and a sink
 /// that prints each event as it happens.
 pub(crate) struct Log {
     file: Mutex<Option<File>>,
-    sink: Mutex<Box<dyn FnMut(&Event) + Send>>,
+    sink: Mutex<Sink>,
 }
 
 impl Log {

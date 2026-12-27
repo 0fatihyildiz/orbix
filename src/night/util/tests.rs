@@ -63,7 +63,7 @@ fn a_walk_is_bounded_sorted_and_skips() {
     std::fs::write(root.path().join("a/1.md"), "1").unwrap();
     std::fs::write(root.path().join("b/inner/2.md"), "2").unwrap();
     let files = walk(root.path(), 3, 100, &|p, is_dir| {
-        is_dir && p.file_name().map_or(false, |n| n == "b")
+        is_dir && p.file_name().is_some_and(|n| n == "b")
     });
     assert_eq!(
         files,

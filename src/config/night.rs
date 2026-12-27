@@ -147,7 +147,7 @@ pub(crate) fn parse_hhmm(text: &str) -> Option<(u8, u8)> {
     (hour < 24 && minute < 60).then_some((hour, minute))
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NightSourcesConfig {
     /// Sources left out, by name: markdown, org, repos, github, or an agent name for its sessions.
@@ -164,19 +164,6 @@ pub struct NightSourcesConfig {
     pub repos: Vec<String>,
 }
 
-impl Default for NightSourcesConfig {
-    fn default() -> Self {
-        Self {
-            skip: Vec::new(),
-            only: None,
-            markdown: Vec::new(),
-            org: Vec::new(),
-            exclude: Vec::new(),
-            repos: Vec::new(),
-        }
-    }
-}
-
 impl NightSourcesConfig {
     /// Whether the source named `name` is read.
     pub fn on(&self, name: &str) -> bool {
@@ -190,7 +177,7 @@ impl NightSourcesConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NightAgentConfig {
     /// Set false to leave an agent out of the night.
@@ -212,22 +199,6 @@ pub struct NightAgentConfig {
     pub weekly_reserve_percent: Option<f64>,
     /// Daily request limit of a Gemini account, so `status` can estimate what is left.
     pub daily_requests: Option<u64>,
-}
-
-impl Default for NightAgentConfig {
-    fn default() -> Self {
-        Self {
-            enabled: None,
-            command: None,
-            deny: Vec::new(),
-            deny_style: None,
-            limit_patterns: Vec::new(),
-            sessions: None,
-            reserve_percent: None,
-            weekly_reserve_percent: None,
-            daily_requests: None,
-        }
-    }
 }
 
 #[cfg(test)]

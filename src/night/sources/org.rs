@@ -42,10 +42,12 @@ pub(crate) fn org(ctx: &Context<'_>) -> (Vec<Item>, usize) {
             super::excluded(path, &exclusions) || (is_dir && is_archive_name(path))
         };
         for path in util::walk(&root, MAX_DEPTH, util::MAX_WALK_FILES, &skip) {
-            if is_org(&path) && !is_archive_name(&path) && util::modified_within(&path, max_age) {
-                if seen.insert(std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone())) {
-                    files.push(path);
-                }
+            if is_org(&path)
+                && !is_archive_name(&path)
+                && util::modified_within(&path, max_age)
+                && seen.insert(std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()))
+            {
+                files.push(path);
             }
         }
     }
@@ -293,7 +295,7 @@ fn heading(line: &str, open: &[String], done: &[String]) -> Heading {
 }
 
 /// What follows a plain list marker (`-`, `+`, `*`, or `1.`) in an Org line.
-fn list_item<'a>(raw: &'a str) -> Option<&'a str> {
+fn list_item(raw: &str) -> Option<&str> {
     let rest = raw.trim_start();
     let rest = rest.strip_prefix(['-', '+', '*']).or_else(|| {
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -305,7 +307,7 @@ fn list_item<'a>(raw: &'a str) -> Option<&'a str> {
 }
 
 /// A checkbox item: the text after `[ ]`, `[/]`, or `[-]` is open; `[X]` and `[x]` are done.
-fn checkbox<'a>(raw: &'a str) -> Option<(&'a str, bool)> {
+fn checkbox(raw: &str) -> Option<(&str, bool)> {
     let item = list_item(raw)?;
     let after = item.strip_prefix('[')?;
     let (state, rest) = after.split_once(']')?;
@@ -354,8 +356,8 @@ pub(crate) fn parse(
             });
         }
     };
-    for i in 0..masked.len() {
-        let line = lines[i].trim();
+    for (i, raw) in lines.iter().enumerate().take(masked.len()) {
+        let line = raw.trim();
         if line.is_empty() || line.starts_with("#+") {
             continue;
         }

@@ -588,14 +588,11 @@ fn recurrence_len(chars: &[char]) -> Option<usize> {
         return None;
     }
     // An `on …` clause and `when done` belong to the rule.
-    let mut more = 0;
-    for word in words {
-        // Weekday and month names are capitalized.
-        let lower = word.bytes().all(|b| b.is_ascii_alphabetic());
-        if !lower || more >= 5 {
-            break;
-        }
-        more += 1;
+    // Weekday and month names are capitalized.
+    for word in words
+        .take(5)
+        .take_while(|word| word.bytes().all(|b| b.is_ascii_alphabetic()))
+    {
         used += word.len() + 1;
     }
     Some((lead + used).min(chars.len()))

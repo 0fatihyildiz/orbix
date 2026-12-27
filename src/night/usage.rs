@@ -259,10 +259,8 @@ fn claude_files(files: &[PathBuf], matcher: &Matcher, now: OffsetDateTime) -> Us
         let Some((hit_at, reset, note)) = claude_file(file, matcher, now) else {
             continue;
         };
-        let in_flight = last_reply.is_none_or(|reply| {
-            i64::try_from((reply - hit_at).whole_seconds()).unwrap_or(i64::MAX)
-                <= CLAUDE_IN_FLIGHT_MINUTES * 60
-        });
+        let in_flight = last_reply
+            .is_none_or(|reply| (reply - hit_at).whole_seconds() <= CLAUDE_IN_FLIGHT_MINUTES * 60);
         if in_flight && usage.blocked_until.is_none_or(|latest| reset > latest) {
             usage.blocked_until = Some(reset);
             usage.note = Some(note);
@@ -809,7 +807,7 @@ mod tests {
                 r#"{"type":"assistant","timestamp":"2026-12-08T23:40:00Z","message":{"model":"claude-sonnet","content":[{"type":"text","text":"done"}]}}"#,
             ],
         );
-        let usage = claude_files(&[file.clone()], &matcher, now);
+        let usage = claude_files(std::slice::from_ref(&file), &matcher, now);
         assert!(usage.blocked_until.is_none());
         // A limit message that is not an error row is not a limit.
         jsonl(

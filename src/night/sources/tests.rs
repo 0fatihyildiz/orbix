@@ -267,7 +267,7 @@ fn a_vault_is_read_with_exclusions_and_repo_note_files() {
         days: 21,
         skip_under: root.path().join("night"),
     };
-    let (items, files) = notes::markdown(&ctx, &[repo.clone()]);
+    let (items, files) = notes::markdown(&ctx, std::slice::from_ref(&repo));
 
     assert_eq!(files, 3);
     let mut texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
