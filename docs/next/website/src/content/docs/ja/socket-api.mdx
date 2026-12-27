@@ -118,7 +118,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | ポップアップ | `popup.close` |
 | 録画 | `record.start`、`record.stop`、`record.status` |
 | レイアウト | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
-| エージェント | `agent.list`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.wait`、`agent.rename`、`agent.focus`、`agent.start` |
+| エージェント | `agent.list`、`agent.kinds`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.wait`、`agent.send`、`agent.broadcast`、`agent.inbox`、`agent.mail_take`、`agent.rename`、`agent.tag`、`agent.focus`、`agent.start`、`agent.spawn`、`agent.view.set`、`agent.view.clear` |
 | 承認 | `approvals.list`、`approvals.answer` |
 | イベント | `events.subscribe`、`events.wait` |
 | インテグレーション | `integration.install`、`integration.uninstall` |
@@ -500,7 +500,7 @@ v1 には Orbix が管理するプラグインストレージ API はありま�
 
 ## グラント
 
-すべてのメソッドは `read`、`write`、`spawn`、`orchestrate`、`manage` のいずれか 1 つのグラントを必要とします。リクエストが自分の出身ペインを明示している場合（エンベロープの `caller_pane_id`、または `agent.spawn`、`agent.inbox`、`agent.send`、`agent.broadcast`、`orchestrate.run`、`pane.current`、`pane.split`、`tab.create`、`workspace.create`、`worktree.create`、`worktree.open` が持つ `caller_pane_id`/`from_pane_id` パラメータ）、そのペインのグラントに必要なものがなければ `permission_denied`（`pane <id> lacks grant <grant> for <method>`）で拒否されます。呼び出し元を明示しないリクエストはユーザーであり、何でもできます。解決された呼び出し元はディスパッチ前にメソッドのパラメータに書き込まれるため、リクエストが作成するペインはその呼び出し元のグラントから `manage` を除いたものを継承します。`pane.split` と `agent.spawn` の `grants` はそれをさらに絞り込み、できなければ `grant_escalation`（CLI では終了コード 2）で失敗します。`PaneInfo.grants` と `AgentInfo.grants` がペインのグラントを報告し、CLI の `agent grants` がそれを表示します。グラントはエージェントを拘束しますが、サンドボックスではありません。呼び出し元は `ORBIX_PANE_ID` による自己申告です。
+すべてのメソッドは `read`、`write`、`spawn`、`orchestrate`、`manage` のいずれか 1 つのグラントを必要とします。リクエストが自分の出身ペインを明示している場合（エンベロープの `caller_pane_id`、または `agent.spawn`、`agent.inbox`、`agent.mail_take`、`agent.send`、`agent.broadcast`、`orchestrate.run`、`pane.current`、`pane.split`、`tab.create`、`workspace.create`、`worktree.create`、`worktree.open` が持つ `caller_pane_id`/`from_pane_id` パラメータ）、そのペインのグラントに必要なものがなければ `permission_denied`（`pane <id> lacks grant <grant> for <method>`）で拒否されます。呼び出し元を明示しないリクエストはユーザーであり、何でもできます。解決された呼び出し元はディスパッチ前にメソッドのパラメータに書き込まれるため、リクエストが作成するペインはその呼び出し元のグラントから `manage` を除いたものを継承します。`pane.split` と `agent.spawn` の `grants` はそれをさらに絞り込み、できなければ `grant_escalation`（CLI では終了コード 2）で失敗します。`PaneInfo.grants` と `AgentInfo.grants` がペインのグラントを報告し、CLI の `agent grants` がそれを表示します。グラントはエージェントを拘束しますが、サンドボックスではありません。呼び出し元は `ORBIX_PANE_ID` による自己申告です。
 
 ## API トークン
 

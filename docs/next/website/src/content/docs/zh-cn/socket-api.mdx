@@ -118,7 +118,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | 弹窗 | `popup.close` |
 | 录制 | `record.start`、`record.stop`、`record.status` |
 | 布局 | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
-| 智能体 | `agent.list`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.wait`、`agent.rename`、`agent.focus`、`agent.start` |
+| 智能体 | `agent.list`、`agent.kinds`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.wait`、`agent.send`、`agent.broadcast`、`agent.inbox`、`agent.mail_take`、`agent.rename`、`agent.tag`、`agent.focus`、`agent.start`、`agent.spawn`、`agent.view.set`、`agent.view.clear` |
 | 审批 | `approvals.list`、`approvals.answer` |
 | 事件 | `events.subscribe`、`events.wait` |
 | 集成 | `integration.install`、`integration.uninstall` |
@@ -496,7 +496,7 @@ v1 没有 Orbix 管理的插件存储 API。`ORBIX_PLUGIN_CONFIG_DIR` 和 `ORBIX
 
 ## 权限
 
-每个方法恰好需要一种权限：`read`、`write`、`spawn`、`orchestrate` 或 `manage`。当请求标明了自己来自哪个窗格（信封中的 `caller_pane_id`，或 `agent.spawn`、`agent.inbox`、`agent.send`、`agent.broadcast`、`orchestrate.run`、`pane.current`、`pane.split`、`tab.create`、`workspace.create`、`worktree.create`、`worktree.open` 所携带的 `caller_pane_id`/`from_pane_id` 参数）而该窗格的权限集中没有所需权限时，请求会被 `permission_denied`（`pane <id> lacks grant <grant> for <method>`）拒绝。没有调用者的请求就是用户，可以做任何事。解析出的调用者会在分发前写入方法的参数，因此请求创建的窗格会继承该调用者的权限但不包含 `manage`；`pane.split` 和 `agent.spawn` 上的 `grants` 可进一步收窄，否则以 `grant_escalation`（CLI 退出码 2）失败。`PaneInfo.grants` 和 `AgentInfo.grants` 报告窗格的权限，CLI 的 `agent grants` 打印它们。权限约束智能体，但不是沙箱：调用者是通过 `ORBIX_PANE_ID` 自我声明的。
+每个方法恰好需要一种权限：`read`、`write`、`spawn`、`orchestrate` 或 `manage`。当请求标明了自己来自哪个窗格（信封中的 `caller_pane_id`，或 `agent.spawn`、`agent.inbox`、`agent.mail_take`、`agent.send`、`agent.broadcast`、`orchestrate.run`、`pane.current`、`pane.split`、`tab.create`、`workspace.create`、`worktree.create`、`worktree.open` 所携带的 `caller_pane_id`/`from_pane_id` 参数）而该窗格的权限集中没有所需权限时，请求会被 `permission_denied`（`pane <id> lacks grant <grant> for <method>`）拒绝。没有调用者的请求就是用户，可以做任何事。解析出的调用者会在分发前写入方法的参数，因此请求创建的窗格会继承该调用者的权限但不包含 `manage`；`pane.split` 和 `agent.spawn` 上的 `grants` 可进一步收窄，否则以 `grant_escalation`（CLI 退出码 2）失败。`PaneInfo.grants` 和 `AgentInfo.grants` 报告窗格的权限，CLI 的 `agent grants` 打印它们。权限约束智能体，但不是沙箱：调用者是通过 `ORBIX_PANE_ID` 自我声明的。
 
 ## API 令牌
 
