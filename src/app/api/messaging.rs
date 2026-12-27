@@ -182,6 +182,11 @@ pub(crate) fn delivery_decision(
 impl App {
     /// The identity a caller speaks with and the inbox key it reads: its pane's
     /// agent name (or pane id for an unnamed agent), else the human's `user`.
+    ///
+    /// Only the human speaks as `user`: a request without a caller pane, or one
+    /// whose pane sits at its shell prompt. A pane running any other program
+    /// speaks as an unnamed agent, named by its pane id, so nothing typed or
+    /// scripted inside a pane can pass for the human.
     pub(crate) fn caller_inbox(&self, caller_pane_id: Option<&str>) -> (String, String) {
         let user = || (USER_IDENTITY.to_owned(), USER_INBOX_KEY.to_owned());
         let Some((ws_idx, pane_id)) = caller_pane_id
@@ -190,26 +195,32 @@ impl App {
         else {
             return user();
         };
-        let terminal_id = self
+        let Some(terminal_id) = self
             .state
             .workspaces
             .get(ws_idx)
-            .and_then(|ws| ws.terminal_id(pane_id));
-        let hosts_agent = terminal_id
-            .and_then(|id| self.state.terminals.get(id))
-            .is_some_and(TerminalState::is_agent_terminal);
-        if !hosts_agent {
+            .and_then(|ws| ws.terminal_id(pane_id))
+        else {
             return user();
-        }
-        let key = terminal_id.map(|id| id.to_string()).unwrap_or_default();
-        let name = terminal_id
-            .and_then(|id| self.state.terminals.get(id))
+        };
+        let Some(name) = self
+            .state
+            .terminals
+            .get(terminal_id)
+            .filter(|terminal| terminal.is_agent_terminal())
             .and_then(|terminal| terminal.agent_name.clone())
-            .or_else(|| self.public_pane_id(ws_idx, pane_id));
-        match name {
-            Some(name) => (name, key),
-            None => user(),
-        }
+        else {
+            // The pane's shell in the foreground is the human at the prompt; any
+            // other foreground program is an unnamed agent, named by its pane id.
+            let at_shell_prompt = self
+                .lookup_runtime(ws_idx, pane_id)
+                .is_some_and(|(runtime, _)| crate::app::agents::available_shell_name(runtime).is_some());
+            return match (at_shell_prompt, self.public_pane_id(ws_idx, pane_id)) {
+                (false, Some(pane)) => (pane, terminal_id.to_string()),
+                _ => user(),
+            };
+        };
+        (name, terminal_id.to_string())
     }
 
     pub(super) fn handle_agent_send(&mut self, id: String, params: AgentSendParams) -> String {

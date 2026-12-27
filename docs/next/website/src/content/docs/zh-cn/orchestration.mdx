@@ -115,7 +115,7 @@ orbix agent inbox [--all] [--wait] [--timeout <MS>] [--json]
 orbix agent broadcast "<MESSAGE>" [--team <T>] [--no-inject] [--interrupt]
 ```
 
-- `from` 是调用方窗格中的智能体：有名字时是它的名字，未命名的智能体是调用方的窗格 ID，调用方窗格没有智能体时是 `user`。
+- `from` 是调用方：有名字的智能体用它的名字，未命名的智能体用窗格 ID，运行其他程序的窗格是以窗格 ID 命名的未命名智能体，只有请求没有调用方窗格或调用方窗格停在其 shell 提示符下时才是 `user`。
 - `to` 是存活智能体的名字，或托管智能体的窗格 ID。`user` 也是合法目标，用于智能体发给人类的消息。发给 `user` 的消息只会被保存（`delivery: "inbox"`，绝不注入），响应中的 `agent` 为 `null`。使用 `--team` 时，`to` 是团队名。
 - 收件箱在内存中，上限 200 条消息；最旧的会被丢弃。智能体释放窗格或窗格关闭时，收件箱被丢弃。
 - 发给自己会以 `agent_message_self_addressed` 失败。
