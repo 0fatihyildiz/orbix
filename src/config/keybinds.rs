@@ -1640,7 +1640,7 @@ mod tests {
             diagnostics.is_empty(),
             "default bindings must resolve without a conflict: {diagnostics:?}"
         );
-        let ((direct, prefix_mode), (navigate, _)) =
+        let ((direct, prefix_mode), (navigate, navigate_prefix)) =
             LAST_TRIGGERS.with(|slot| slot.borrow().clone().expect("keymap snapshot"));
 
         // The only direct Ctrl-letter is the prefix itself.
@@ -1665,6 +1665,7 @@ mod tests {
             .iter()
             .chain(prefix_mode.iter())
             .chain(navigate.iter())
+            .chain(navigate_prefix.iter())
         {
             assert!(
                 !is_shift_enter(*combo),
