@@ -804,3 +804,128 @@ fn pane_resume_requeues_a_reported_program_once_it_exited() {
 
     cleanup_spawned_orbix(orbix, base);
 }
+
+#[test]
+fn pane_read_since_returns_new_output_by_byte_offset() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+
+    let orbix = spawn_orbix(&config_home, &runtime_dir, &socket_path);
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let pane_id = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let read_since = |since: &str| {
+        run_cli_json(
+            &socket_path,
+            &["pane", "read", &pane_id, "--since", since, "--json"],
+        )
+    };
+    fn scrollback(response: &serde_json::Value) -> &serde_json::Value {
+        &response["result"]["scrollback"]
+    }
+
+    let ran = run_cli(
+        &socket_path,
+        &["pane", "run", &pane_id, "printf 'ORBIT-ONE\\nORBIT-TWO\\n'"],
+    );
+    assert!(ran.status.success());
+    assert!(
+        wait_until(Duration::from_secs(10), Duration::from_millis(100), || {
+            scrollback(&read_since("0"))["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("ORBIT-TWO"))
+        }),
+        "the first burst reaches the ring with no client attached"
+    );
+    let first = read_since("0");
+    assert_eq!(first["result"]["type"], "pane_scrollback");
+    assert_eq!(scrollback(&first)["pane_id"], pane_id);
+    assert_eq!(scrollback(&first)["start_offset"], 0);
+    assert_eq!(scrollback(&first)["truncated_before"], false);
+    let cursor = scrollback(&first)["end_offset"].as_u64().unwrap();
+    assert!(cursor > 0, "a pane that printed output has a cursor");
+    let text = String::from_utf8(
+        run_cli(&socket_path, &["pane", "read", &pane_id, "--since", "0"]).stdout,
+    )
+    .unwrap();
+    assert_eq!(text, scrollback(&first)["text"].as_str().unwrap());
+
+    let idle = read_since(&cursor.to_string());
+    assert_eq!(scrollback(&idle)["text"], "");
+    assert_eq!(scrollback(&idle)["end_offset"].as_u64().unwrap(), cursor);
+
+    let ran = run_cli(
+        &socket_path,
+        &["pane", "run", &pane_id, "printf 'ORBIT-THREE\\n'"],
+    );
+    assert!(ran.status.success());
+    assert!(
+        wait_until(Duration::from_secs(10), Duration::from_millis(100), || {
+            scrollback(&read_since(&cursor.to_string()))["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("ORBIT-THREE"))
+        }),
+        "only output after the cursor is returned"
+    );
+    let second = read_since(&cursor.to_string());
+    let second_text = scrollback(&second)["text"].as_str().unwrap();
+    assert_eq!(
+        scrollback(&second)["start_offset"].as_u64().unwrap(),
+        cursor
+    );
+    let next_cursor = scrollback(&second)["end_offset"].as_u64().unwrap();
+    assert!(next_cursor > cursor, "offsets grow monotonically");
+    assert!(second_text.contains("ORBIT-THREE"));
+    assert!(!second_text.contains("ORBIT-ONE"));
+
+    let listed = run_cli_json(&socket_path, &["pane", "list"]);
+    let pane = listed["result"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pane| pane["pane_id"] == pane_id)
+        .unwrap();
+    let end = pane["scrollback_end"].as_u64().unwrap();
+    assert!(
+        end >= next_cursor,
+        "pane list exposes the cursor for the next read"
+    );
+
+    let tail = run_cli_json(
+        &socket_path,
+        &[
+            "pane", "read", &pane_id, "--since", "0", "--lines", "2", "--json",
+        ],
+    );
+    let tail_text = scrollback(&tail)["text"].as_str().unwrap();
+    assert!(tail_text.contains("ORBIT-THREE"));
+    assert!(!tail_text.contains("ORBIT-TWO"));
+
+    let raw = send_request(
+        &socket_path,
+        &format!(
+            r#"{{"id":"sb","method":"pane.scrollback","params":{{"pane_id":"{pane_id}","since":{next_cursor}}}}}"#
+        ),
+    );
+    assert_eq!(raw["result"]["type"], "pane_scrollback");
+    assert_eq!(raw["result"]["scrollback"]["start_offset"], next_cursor);
+
+    // Like `--lines`, a non-numeric offset is rejected before any server contact.
+    let rejected = run_cli(
+        &socket_path,
+        &["pane", "read", &pane_id, "--since", "not-a-number"],
+    );
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("--since"));
+
+    cleanup_spawned_orbix(orbix, base);
+}

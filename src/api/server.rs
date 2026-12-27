@@ -1440,6 +1440,7 @@ mod tests {
             tokens: HashMap::new(),
             agent_session: None,
             scroll: None,
+            scrollback_end: 0,
             revision: 0,
             resume_hint: None,
         }

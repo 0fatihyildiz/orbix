@@ -947,6 +947,13 @@
                 }
               ]
             },
+            "scrollback_end": {
+              "default": 0,
+              "description": "Byte offset the pane's raw output ends at: the cursor for `pane.scrollback`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "state_labels": {
               "additionalProperties": {
                 "type": "string"
@@ -3952,6 +3959,36 @@
           "required": [
             "pane_id",
             "offset_from_bottom"
+          ],
+          "type": "object"
+        },
+        "PaneScrollbackParams": {
+          "description": "`pane.scrollback`: raw PTY output of a pane by byte offset.",
+          "properties": {
+            "lines": {
+              "description": "Return only the last N lines of that output.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "since": {
+              "description": "Byte offset to start from, usually a previous read's `end_offset`. The oldest\nretained byte when omitted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "pane_id"
           ],
           "type": "object"
         },
@@ -7009,6 +7046,22 @@
         {
           "properties": {
             "method": {
+              "const": "pane.scrollback",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PaneScrollbackParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "pane.report_agent",
               "type": "string"
             },
@@ -9905,6 +9958,13 @@
                 }
               ]
             },
+            "scrollback_end": {
+              "default": 0,
+              "description": "Byte offset the pane's raw output ends at: the cursor for `pane.scrollback`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "state_labels": {
               "additionalProperties": {
                 "type": "string"
@@ -10412,6 +10472,42 @@
             "offset_from_bottom",
             "max_offset_from_bottom",
             "viewport_rows"
+          ],
+          "type": "object"
+        },
+        "PaneScrollbackResult": {
+          "description": "Raw PTY output of a pane, addressed by byte offset.",
+          "properties": {
+            "end_offset": {
+              "description": "Cursor for the next read: pass it as `since` to receive only output written after\nthis read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "start_offset": {
+              "description": "Offset of the first returned byte.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "description": "Raw output decoded as UTF-8, escape sequences included.",
+              "type": "string"
+            },
+            "truncated_before": {
+              "description": "Output older than `start_offset` existed but is not retained, or `lines` dropped it.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "pane_id",
+            "text",
+            "start_offset",
+            "end_offset",
+            "truncated_before"
           ],
           "type": "object"
         },
@@ -12237,6 +12333,22 @@
               "required": [
                 "type",
                 "read"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "scrollback": {
+                  "$ref": "#/schemas/success_response/$defs/PaneScrollbackResult"
+                },
+                "type": {
+                  "const": "pane_scrollback",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "scrollback"
               ],
               "type": "object"
             },

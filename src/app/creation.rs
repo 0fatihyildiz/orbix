@@ -363,6 +363,10 @@ impl App {
             tokens: terminal.metadata_tokens.values(),
             agent_session: terminal_agent_session_info(terminal),
             scroll: None,
+            scrollback_end: self
+                .state
+                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+                .map_or(0, |runtime| runtime.scrollback().end_offset()),
             revision: terminal.revision,
             grants,
             resume_hint: self

@@ -226,6 +226,10 @@ pub(crate) fn number(name: &'static str, value: &'static str) -> Input<Option<u6
             *slot = Some(crate::cli::parse_u64_flag("--ttl-ms", value)?);
             Ok(())
         },
+        "since" => |slot, value| {
+            *slot = Some(crate::cli::parse_u64_flag("--since", value)?);
+            Ok(())
+        },
         _ => |slot, value| {
             *slot = Some(crate::cli::parse_u64_flag("--timeout", value)?);
             Ok(())
@@ -450,6 +454,14 @@ macro_rules! leaf {
     };
 }
 
+/// A visible `--json` that switches a text-printing leaf to its JSON response.
+pub(crate) fn json_flag() -> Input<bool> {
+    Input::flag("json", |slot, _| {
+        *slot = true;
+        Ok(())
+    })
+}
+
 /// Hidden `--json` for leaves that always print JSON.
 pub(crate) fn json_compatibility() -> Input<bool> {
     Input::flag("json", |_, _| Ok(())).hidden()
@@ -596,6 +608,16 @@ pub(super) const LEAVES: &[Leaf] = &[
                 && matches.index_of("raw") > super::last_index(matches, &["format", "ansi"])
             {
                 params.format = ReadFormat::Ansi;
+            }
+            if let Some(since) = params.since.take() {
+                return Ok(Method::PaneScrollback(
+                    crate::api::schema::PaneScrollbackParams {
+                        pane_id: params.pane_id,
+                        since: Some(since),
+                        lines: params.lines,
+                        json: params.json,
+                    },
+                ));
             }
             Ok(Method::PaneRead(params))
         },

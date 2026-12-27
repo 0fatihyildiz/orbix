@@ -406,7 +406,48 @@ crate::cli::projection::cli_params! {
         #[serde(skip)]
         #[schemars(skip)]
         pub(crate) intent: super::common::ReadIntent => Field::new(super::common::ReadIntent::Interactive),
+        /// CLI-only: with `--since`, send `pane.scrollback` for raw output from that byte
+        /// offset instead of reading the rendered screen.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub(crate) since: Option<u64> => Field::new(None).input(binding::number("since", "OFFSET").help("Read raw output from this byte offset (a previous read's end_offset) instead of the rendered screen")),
+        /// CLI-only: print the JSON result instead of the text.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub(crate) json: bool => Field::new(false).input(binding::json_flag().help("Print the JSON result instead of the text")),
     }
+}
+
+/// `pane.scrollback`: raw PTY output of a pane by byte offset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PaneScrollbackParams {
+    pub pane_id: String,
+    /// Byte offset to start from, usually a previous read's `end_offset`. The oldest
+    /// retained byte when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+    /// Return only the last N lines of that output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u32>,
+    /// CLI-only: print the JSON result instead of the text.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub(crate) json: bool,
+}
+
+/// Raw PTY output of a pane, addressed by byte offset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PaneScrollbackResult {
+    pub pane_id: String,
+    /// Raw output decoded as UTF-8, escape sequences included.
+    pub text: String,
+    /// Offset of the first returned byte.
+    pub start_offset: u64,
+    /// Cursor for the next read: pass it as `since` to receive only output written after
+    /// this read.
+    pub end_offset: u64,
+    /// Output older than `start_offset` existed but is not retained, or `lines` dropped it.
+    pub truncated_before: bool,
 }
 
 crate::cli::projection::cli_params! {
@@ -569,6 +610,9 @@ pub struct PaneInfo {
     pub agent_session: Option<AgentSessionInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll: Option<PaneScrollInfo>,
+    /// Byte offset the pane's raw output ends at: the cursor for `pane.scrollback`.
+    #[serde(default)]
+    pub scrollback_end: u64,
     pub revision: u64,
     /// What a CLI run inside this pane may do through the api. Every grant for a
     /// pane created without pane context; a subset for a pane an agent created.

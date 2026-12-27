@@ -565,6 +565,17 @@ claude = "on"
 
 Search the [Config reference](/docs/config-reference/) for scrollback limits, nested launches, and other advanced or experimental settings. See [Session state and restore](/docs/session-state/) before enabling pane screen history; that guide explains the security trade-off of saving pane contents.
 
+## Scrollback and recording
+
+Orbix keeps every byte a pane's program writes in a server-side ring, so `orbix pane read <pane> --since <offset>` and the `pane.scrollback` method return raw output with no client attached.
+
+```toml
+[scrollback]
+max_bytes = 8388608
+```
+
+`max_bytes` bounds the ring per pane. Once the bound is reached the oldest bytes are dropped while the byte offsets keep growing, so a reader's cursor stays valid and learns from `truncated_before` that older output is gone. `0` disables the ring; offsets still advance. This is separate from `advanced.scrollback_limit_bytes`, which bounds the rendered rows you can scroll back through in the pane. Offsets restart after a server restart or live handoff.
+
 ## Kitty graphics
 
 Applications and plugins integrate through the standard Kitty graphics protocol emitted in pane terminal output. Orbix renders these images by default in compatible outer terminals. The external socket pane-overlay API has been removed; there is no replacement socket image API.

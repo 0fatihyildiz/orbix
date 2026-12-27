@@ -1575,6 +1575,8 @@ pub struct PaneRuntime {
     detect_reset_notify: Arc<Notify>,
     pending_release: Arc<Mutex<Option<PendingAgentRelease>>>,
     preserve_processes_on_drop: bool,
+    /// Every byte the PTY emitted, bounded by `[scrollback] max_bytes`.
+    scrollback: Arc<crate::scrollback::ScrollbackRing>,
     // Task handles for deterministic shutdown
     compression: TerminalCompressionTask,
     detect_handle: Option<tokio::task::AbortHandle>,
@@ -2639,6 +2641,7 @@ impl PaneRuntime {
         let content_write_lock = Arc::new(Mutex::new(()));
         let detection_content_seq = Arc::new(AtomicU64::new(0));
 
+        let scrollback = Arc::new(crate::scrollback::ScrollbackRing::for_current_config());
         let io = {
             let terminal = terminal.clone();
             let response_writer = response_tx.clone();
@@ -2653,7 +2656,9 @@ impl PaneRuntime {
             let compression_wake = compression.notifier();
             let rt = tokio::runtime::Handle::current();
             let delay_rt = rt.clone();
+            let scrollback = scrollback.clone();
             let on_read = Box::new(move |bytes: &[u8]| {
+                scrollback.append(bytes);
                 let _content_write_guard = match content_write_lock.lock() {
                     Ok(guard) => guard,
                     Err(poisoned) => poisoned.into_inner(),
@@ -2758,6 +2763,7 @@ impl PaneRuntime {
             detect_reset_notify,
             pending_release,
             preserve_processes_on_drop: true,
+            scrollback,
             compression,
             detect_handle: Some(detect_handle),
         })
@@ -2858,6 +2864,7 @@ impl PaneRuntime {
             });
         }
 
+        let scrollback = Arc::new(crate::scrollback::ScrollbackRing::for_current_config());
         let io = {
             let terminal = terminal.clone();
             let response_writer = response_tx.clone();
@@ -2871,7 +2878,9 @@ impl PaneRuntime {
             let reported_cwd = reported_cwd.clone();
             let compression_wake = compression.notifier();
             let rt = tokio::runtime::Handle::current();
+            let scrollback = scrollback.clone();
             let on_read = Box::new(move |bytes: &[u8]| {
+                scrollback.append(bytes);
                 let _content_write_guard = match content_write_lock.lock() {
                     Ok(guard) => guard,
                     Err(poisoned) => poisoned.into_inner(),
@@ -3393,9 +3402,15 @@ impl PaneRuntime {
             detect_reset_notify,
             pending_release,
             preserve_processes_on_drop: false,
+            scrollback,
             compression,
             detect_handle,
         })
+    }
+
+    /// The raw-output ring of this pane, addressed by byte offset.
+    pub(crate) fn scrollback(&self) -> &crate::scrollback::ScrollbackRing {
+        &self.scrollback
     }
 
     pub fn begin_graceful_release(&self, agent: Agent) {
@@ -4130,6 +4145,7 @@ impl PaneRuntime {
     }
 
     pub(crate) fn test_process_pty_bytes(&self, bytes: &[u8]) -> Vec<Bytes> {
+        self.scrollback.append(bytes);
         let _content_write_guard = match self.content_write_lock.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -4149,6 +4165,20 @@ impl PaneRuntime {
         bytes: &[u8],
     ) -> Self {
         Self::test_with_channel_and_scrollback_bytes(cols, rows, scrollback_limit_bytes, bytes, 4).0
+    }
+
+    /// Like [`Self::test_with_screen_bytes`], with a raw-output ring of `max_bytes`
+    /// that already holds `bytes`.
+    pub(crate) fn test_with_scrollback_ring(
+        cols: u16,
+        rows: u16,
+        max_bytes: usize,
+        bytes: &[u8],
+    ) -> Self {
+        let mut runtime = Self::test_with_screen_bytes(cols, rows, b"");
+        runtime.scrollback = Arc::new(crate::scrollback::ScrollbackRing::new(max_bytes));
+        runtime.scrollback.append(bytes);
+        runtime
     }
 
     pub(crate) fn test_with_channel_and_scrollback_bytes(
@@ -4194,6 +4224,7 @@ impl PaneRuntime {
                 detect_reset_notify: Arc::new(Notify::new()),
                 pending_release: Arc::new(Mutex::new(None)),
                 preserve_processes_on_drop: true,
+                scrollback: Arc::new(crate::scrollback::ScrollbackRing::new(0)),
                 compression,
                 detect_handle: Some(tokio::spawn(async {}).abort_handle()),
             },
@@ -5546,6 +5577,7 @@ mod tests {
             detect_reset_notify: Arc::new(Notify::new()),
             pending_release: Arc::new(Mutex::new(None)),
             preserve_processes_on_drop: true,
+            scrollback: Arc::new(crate::scrollback::ScrollbackRing::new(0)),
             compression,
             detect_handle: Some(tokio::spawn(async {}).abort_handle()),
         };
@@ -5586,6 +5618,7 @@ mod tests {
             detect_reset_notify: Arc::new(Notify::new()),
             pending_release: Arc::new(Mutex::new(None)),
             preserve_processes_on_drop: true,
+            scrollback: Arc::new(crate::scrollback::ScrollbackRing::new(0)),
             compression,
             detect_handle: Some(tokio::spawn(async {}).abort_handle()),
         };

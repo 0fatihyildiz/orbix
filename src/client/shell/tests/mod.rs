@@ -205,6 +205,7 @@ fn pane_scroll_result(
                 max_offset_from_bottom,
                 viewport_rows,
             }),
+            scrollback_end: 0,
             revision: 0,
             resume_hint: None,
         },

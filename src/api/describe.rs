@@ -123,6 +123,7 @@ impl Method {
             Self::PaneSendKeys(_) => ("Send logical keys to a pane.", "ok", &["pane_not_found", "invalid_key", "pane_send_failed"]),
             Self::PaneSendInput(_) => ("Type text and then logical keys into a pane.", "ok", &["pane_not_found", "invalid_key", "pane_send_failed"]),
             Self::PaneRead(_) => ("Read a pane's screen text.", "pane_read", &["pane_not_found"]),
+            Self::PaneScrollback(_) => ("Read a pane's raw output from a byte offset; `end_offset` is the cursor for the next read.", "pane_scrollback", &["pane_not_found"]),
             Self::PaneReportAgent(_) => ("Report an agent's state from one of its hooks.", "ok", &["pane_not_found", "invalid_agent", "invalid_resume_argv"]),
             Self::PaneReportAgentSession(_) => ("Report an agent's native session identity.", "ok", &["pane_not_found", "invalid_agent", "invalid_resume_argv"]),
             Self::PaneReportMetadata(_) => ("Report display-only pane metadata.", "ok", &["pane_not_found", "invalid_metadata_request", "invalid_metadata_source", "invalid_metadata_token", "invalid_metadata_ttl", "invalid_state_label", "metadata_sequence_source_limit", "metadata_token_limit"]),

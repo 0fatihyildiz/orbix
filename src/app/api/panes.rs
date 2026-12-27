@@ -11,10 +11,10 @@ use crate::api::schema::{
     PaneProcessInfoProcess, PaneReadParams, PaneReadResult, PaneReleaseAgentParams,
     PaneRenameParams, PaneReportAgentParams, PaneReportAgentSessionParams,
     PaneReportMetadataParams, PaneResizeParams, PaneResizeReason, PaneResizeResult,
-    PaneResumeParams, PaneScrollParams, PaneSelectionReadParams, PaneSendInputParams,
-    PaneSendKeysParams, PaneSendTextParams, PaneSplitParams, PaneSwapParams, PaneSwapReason,
-    PaneSwapResult, PaneTarget, PaneTextPoint, PaneTextRange, PaneZoomMode, PaneZoomParams,
-    PaneZoomReason, PaneZoomResult, ResponseResult,
+    PaneResumeParams, PaneScrollParams, PaneScrollbackParams, PaneScrollbackResult,
+    PaneSelectionReadParams, PaneSendInputParams, PaneSendKeysParams, PaneSendTextParams,
+    PaneSplitParams, PaneSwapParams, PaneSwapReason, PaneSwapResult, PaneTarget, PaneTextPoint,
+    PaneTextRange, PaneZoomMode, PaneZoomParams, PaneZoomReason, PaneZoomResult, ResponseResult,
 };
 use crate::app::actions::{PaneZoomCommand, PaneZoomNoopReason};
 use crate::app::App;
@@ -1676,6 +1676,40 @@ impl App {
         )
     }
 
+    /// `pane.scrollback`: raw PTY output by byte offset, straight from the
+    /// server-side ring; no attached client is involved.
+    pub(super) fn handle_pane_scrollback(
+        &mut self,
+        id: String,
+        params: PaneScrollbackParams,
+    ) -> String {
+        let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        let Some(runtime) =
+            self.state
+                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+        else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        let read = runtime.scrollback().read(params.since, params.lines);
+        encode_success(
+            id,
+            ResponseResult::PaneScrollback {
+                scrollback: PaneScrollbackResult {
+                    pane_id: public_pane_id,
+                    text: read.text,
+                    start_offset: read.start_offset,
+                    end_offset: read.end_offset,
+                    truncated_before: read.truncated_before,
+                },
+            },
+        )
+    }
+
     pub(super) fn handle_pane_report_agent(
         &mut self,
         id: String,
@@ -2931,6 +2965,8 @@ mod tests {
                 format: crate::api::schema::ReadFormat::Text,
                 strip_ansi: true,
                 intent: crate::api::schema::ReadIntent::Interactive,
+                since: None,
+                json: false,
             },
         );
         let success: SuccessResponse = serde_json::from_str(&response).unwrap();
@@ -2939,6 +2975,92 @@ mod tests {
         };
         assert!(read.text.contains("line 19"));
         assert!(read.truncated);
+    }
+
+    fn scrollback(
+        app: &mut App,
+        public_pane_id: &str,
+        since: Option<u64>,
+        lines: Option<u32>,
+    ) -> PaneScrollbackResult {
+        let response = app.handle_pane_scrollback(
+            "req".into(),
+            PaneScrollbackParams {
+                pane_id: public_pane_id.into(),
+                since,
+                lines,
+                json: false,
+            },
+        );
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::PaneScrollback { scrollback } = success.result else {
+            panic!("expected pane scrollback response");
+        };
+        scrollback
+    }
+
+    #[tokio::test]
+    async fn api_pane_scrollback_returns_only_output_after_the_cursor() {
+        let (mut app, public_pane_id) = app_with_test_workspace();
+        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+        let runtime = crate::terminal::TerminalRuntime::test_with_scrollback_ring(
+            20,
+            5,
+            32,
+            b"first line\r\n",
+        );
+        app.state.insert_test_runtime(pane_id, runtime);
+
+        let first = scrollback(&mut app, &public_pane_id, None, None);
+        assert_eq!(first.text, "first line\r\n");
+        assert_eq!((first.start_offset, first.end_offset), (0, 12));
+        assert!(!first.truncated_before);
+        let idle = scrollback(&mut app, &public_pane_id, Some(12), None);
+        assert_eq!(idle.text, "");
+        assert_eq!(idle.end_offset, 12);
+
+        // Output the pane writes later, with no client attached, lands after the cursor.
+        app.state.workspaces[0].test_runtimes[&pane_id].test_process_pty_bytes(b"second\r\n");
+        app.state.workspaces[0].test_runtimes[&pane_id].test_process_pty_bytes(b"third\r\n");
+        let next = scrollback(&mut app, &public_pane_id, Some(12), None);
+        assert_eq!(next.text, "second\r\nthird\r\n");
+        assert_eq!((next.start_offset, next.end_offset), (12, 27));
+        assert!(!next.truncated_before);
+
+        // The 32-byte ring drops the oldest bytes once a fourth line lands.
+        app.state.workspaces[0].test_runtimes[&pane_id].test_process_pty_bytes(b"fourth line\r\n");
+        let dropped = scrollback(&mut app, &public_pane_id, Some(0), None);
+        assert_eq!(dropped.text, "ne\r\nsecond\r\nthird\r\nfourth line\r\n");
+        assert_eq!((dropped.start_offset, dropped.end_offset), (8, 40));
+        assert!(dropped.truncated_before);
+
+        let last = scrollback(&mut app, &public_pane_id, Some(0), Some(2));
+        assert_eq!(last.text, "third\r\nfourth line\r\n");
+        assert!(last.truncated_before);
+
+        // `pane get` publishes the cursor for the next read.
+        let response = app.handle_pane_get(
+            "req".into(),
+            PaneTarget {
+                pane_id: public_pane_id.clone(),
+            },
+        );
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::PaneInfo { pane } = success.result else {
+            panic!("expected pane info response");
+        };
+        assert_eq!(pane.scrollback_end, 40);
+
+        let missing = app.handle_pane_scrollback(
+            "req".into(),
+            PaneScrollbackParams {
+                pane_id: "w9:p9".into(),
+                since: Some(0),
+                lines: None,
+                json: false,
+            },
+        );
+        assert!(missing.contains("pane_not_found"), "{missing}");
     }
 
     #[tokio::test]

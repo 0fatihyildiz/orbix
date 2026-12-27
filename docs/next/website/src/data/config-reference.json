@@ -1511,6 +1511,30 @@
       ]
     },
     {
+      "id": "scrollback",
+      "title": "Scrollback",
+      "keys": [
+        {
+          "key": "scrollback.max_bytes",
+          "type": "integer",
+          "default": "8388608",
+          "description": "Raw terminal output retained per pane for `pane read --since`, in bytes. Default: 8388608. `0` disables the ring; offsets still advance. Separate from `advanced.scrollback_limit_bytes`, which bounds the rendered rows a pane can scroll back through."
+        }
+      ]
+    },
+    {
+      "id": "recording",
+      "title": "Recording",
+      "keys": [
+        {
+          "key": "recording.dir",
+          "type": "string",
+          "default": "unset",
+          "description": "Directory `orbix record start` writes asciinema casts to when `--path` is not given. Unset means `<state_dir>/recordings`."
+        }
+      ]
+    },
+    {
       "id": "remote",
       "title": "Remote",
       "keys": [

@@ -561,6 +561,17 @@ claude = "on"
 
 在[配置参考](/docs/config-reference/)中搜索回滚缓冲区限制、嵌套启动以及其他高级或实验性设置。启用窗格屏幕历史前，请参阅[会话状态与恢复](/docs/session-state/)；该指南说明了保存窗格内容带来的安全取舍。
 
+## 回滚缓冲与录制
+
+Orbix 把窗格程序写入的每个字节保存在服务器端的环形缓冲区中，因此 `orbix pane read <pane> --since <offset>` 和 `pane.scrollback` 方法在没有客户端连接时也能返回原始输出。
+
+```toml
+[scrollback]
+max_bytes = 8388608
+```
+
+`max_bytes` 限定每个窗格的环形缓冲区大小。达到上限后会丢弃最旧的字节，但字节偏移会继续增长，因此读取方的游标始终有效，并通过 `truncated_before` 得知更早的输出已丢失。`0` 禁用环形缓冲区;偏移仍会前进。这与 `advanced.scrollback_limit_bytes` 是不同的设置，后者限定可在窗格内回滚的已渲染行数。偏移在服务器重启或实时交接后重新开始。
+
 ## Kitty graphics
 
 应用和插件通过窗格终端输出中发出的标准 Kitty graphics 协议进行集成。Orbix 默认在兼容的外层终端中渲染这些图像。外部 socket 窗格覆盖层 API 已被移除，也没有替代的 socket 图像 API。

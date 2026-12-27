@@ -107,7 +107,10 @@ pub(super) fn print_read_response(response: &serde_json::Value) -> std::io::Resu
         eprintln!("{response}");
         return Ok(error_exit_code(response));
     }
-    if let Some(text) = response["result"]["read"]["text"].as_str() {
+    let result = &response["result"];
+    if let Some(text) = result["read"]["text"].as_str() {
+        print!("{text}");
+    } else if let Some(text) = result["scrollback"]["text"].as_str() {
         print!("{text}");
     }
     Ok(0)

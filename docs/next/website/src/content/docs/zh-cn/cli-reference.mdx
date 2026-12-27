@@ -332,11 +332,15 @@ orbix pane close <pane_id>
 
 ```bash
 orbix pane read <pane_id> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi] [--raw]
+orbix pane read <pane_id> --since <offset> [--lines N] [--json]
 orbix pane read <pane_id> --source visible --ansi
 orbix pane read <pane_id> --source recent-unwrapped --lines 120
+orbix pane read <pane_id> --since 0 --lines 200
 ```
 
 `pane read` 直接打印 UTF-8 终端文本。默认去除 ANSI 转义;来源包含样式时,使用 `--format ansi` 或 `--ansi` 保留。`detection` 来源始终是纯文本。对 recent 类来源,`--lines N` 会在可选的取消折行之前选择最后 N 个已渲染终端行;省略时默认读取 80 行。对 `visible` 和 `detection`,省略 `--lines` 会返回完整快照,指定时保留按换行分隔的最后 N 行。`agent read` 使用相同的输出和行数行为。
+
+`pane read <pane_id> --since <offset>` 读取窗格的原始输出而非渲染后的屏幕:窗格程序写出的每一个字节（包括转义序列）按 UTF-8 解码,从指定的字节偏移开始返回。传入上一次读取的 `end_offset` 只接收此后写出的内容;`0` 从保留的最早字节开始。`--lines N` 只保留该输出的最后 N 行。`--json` 打印 `pane_scrollback` 结果:`pane_id`、`text`、`start_offset`、`end_offset`（下次读取的游标）和 `truncated_before`，当返回文本之前的输出已不再保留时它为 `true`。环形缓冲区位于服务器中,无论是否有客户端连接都会写入;`[scrollback] max_bytes` 设定上限,`pane get`/`pane list` 以 `scrollback_end` 报告同一个游标。偏移从窗格在当前服务器中的起点开始计数,服务器重启或实时交接后重新从 0 开始。
 
 发送输入:
 

@@ -66,6 +66,8 @@ pub(super) fn wait_for_output(
                 format: crate::api::schema::ReadFormat::Text,
                 strip_ansi: params.strip_ansi,
                 intent: crate::api::schema::ReadIntent::Passive,
+                since: None,
+                json: false,
             }),
         };
         let response =

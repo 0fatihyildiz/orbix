@@ -591,6 +591,8 @@ fn pane_read(
                 format: crate::api::schema::ReadFormat::Text,
                 strip_ansi,
                 intent: crate::api::schema::ReadIntent::Passive,
+                since: None,
+                json: false,
             }),
         },
         api_tx,
@@ -722,6 +724,7 @@ mod tests {
             tokens: HashMap::new(),
             agent_session: None,
             scroll,
+            scrollback_end: 0,
             revision: 0,
             resume_hint: None,
         }

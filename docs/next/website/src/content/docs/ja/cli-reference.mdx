@@ -332,11 +332,15 @@ orbix pane close <pane_id>
 
 ```bash
 orbix pane read <pane_id> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi] [--raw]
+orbix pane read <pane_id> --since <offset> [--lines N] [--json]
 orbix pane read <pane_id> --source visible --ansi
 orbix pane read <pane_id> --source recent-unwrapped --lines 120
+orbix pane read <pane_id> --since 0 --lines 200
 ```
 
 `pane read` は UTF-8 のターミナルテキストを直接出力します。デフォルトでは ANSI エスケープを除去し、ソースに装飾が含まれる場合は `--format ansi` または `--ansi` で保持します。`detection` ソースは常にプレーンテキストです。recent 系ソースでは、`--lines N` は折り返し解除の前に末尾の N 描画行を選び、省略時は 80 行です。`visible` と `detection` では、省略時にスナップショット全体を返し、指定時は改行で区切られた末尾 N 行を返します。`agent read` も同じ出力と行数の動作です。
+
+`pane read <pane_id> --since <offset>` は描画された画面ではなくペインの生の出力を読み取ります。ペインのプログラムが書いた全バイトをエスケープシーケンス込みで UTF-8 としてデコードし、指定したバイトオフセットから返します。前回の読み取りの `end_offset` を渡すとそれ以降に書かれた出力だけが返り、`0` は保持されている最も古いバイトから始まります。`--lines N` はその出力の末尾 N 行だけを残します。`--json` は `pane_scrollback` 結果 (`pane_id`、`text`、`start_offset`、`end_offset`（次回読み取り用のカーソル）、`truncated_before`) を出力します。返されたテキストより前の出力がもう保持されていないとき `truncated_before` が `true` になります。リングはサーバーにあり、クライアントが接続しているかどうかにかかわらず書き込まれます。`[scrollback] max_bytes` が上限で、`pane get`/`pane list` が同じカーソルを `scrollback_end` として報告します。オフセットは現在のサーバーでのペイン開始から数え、サーバーの再起動やライブハンドオフの後は先頭に戻ります。
 
 入力を送る:
 

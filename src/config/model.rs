@@ -321,6 +321,8 @@ pub struct Config {
     pub ui: UiConfig,
     pub worktrees: WorktreesConfig,
     pub agents: AgentsConfig,
+    pub scrollback: ScrollbackConfig,
+    pub recording: RecordingConfig,
     pub advanced: AdvancedConfig,
     pub experimental: ExperimentalConfig,
     pub remote: RemoteConfig,
@@ -1066,6 +1068,31 @@ pub struct AdvancedConfig {
     /// Maximum scrollback buffer size in bytes retained per pane terminal. Default: 10000000.
     #[serde(alias = "scrollback_lines")]
     pub scrollback_limit_bytes: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct ScrollbackConfig {
+    /// Raw terminal output retained per pane for `pane read --since`, in bytes. Default: 8388608.
+    /// `0` disables the ring; offsets still advance. Separate from `advanced.scrollback_limit_bytes`,
+    /// which bounds the rendered rows a pane can scroll back through.
+    pub max_bytes: usize,
+}
+
+impl Default for ScrollbackConfig {
+    fn default() -> Self {
+        Self {
+            max_bytes: crate::scrollback::DEFAULT_MAX_BYTES,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+pub struct RecordingConfig {
+    /// Directory `orbix record start` writes asciinema casts to when `--path` is not
+    /// given. Unset means `<state_dir>/recordings`.
+    pub dir: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2062,6 +2089,38 @@ headless_rows = 50
             config.advanced.scrollback_limit_bytes,
             DEFAULT_SCROLLBACK_LIMIT_BYTES
         );
+    }
+
+    #[test]
+    fn scrollback_ring_defaults_to_eight_mib_and_can_be_disabled() {
+        assert_eq!(
+            Config::default().scrollback.max_bytes,
+            crate::scrollback::DEFAULT_MAX_BYTES
+        );
+        assert_eq!(crate::scrollback::DEFAULT_MAX_BYTES, 8 * 1024 * 1024);
+
+        let config: Config = toml::from_str(
+            r#"
+[scrollback]
+max_bytes = 0
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.scrollback.max_bytes, 0);
+    }
+
+    #[test]
+    fn recording_directory_is_unset_by_default() {
+        assert_eq!(Config::default().recording.dir, None);
+
+        let config: Config = toml::from_str(
+            r#"
+[recording]
+dir = "~/casts"
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.recording.dir.as_deref(), Some("~/casts"));
     }
 
     #[test]

@@ -114,7 +114,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | ワークスペース | `workspace.create`、`workspace.list`、`workspace.get`、`workspace.focus`、`workspace.rename`、`workspace.move`、`workspace.move_block`、`workspace.report_metadata`、`workspace.close` |
 | Worktree | `worktree.list`、`worktree.create`、`worktree.open`、`worktree.remove` |
 | タブ | `tab.create`、`tab.list`、`tab.get`、`tab.focus`、`tab.rename`、`tab.move`、`tab.close` |
-| ペイン | `pane.split`、`pane.swap`、`pane.move`、`pane.zoom`、`pane.layout`、`pane.process_info`、`pane.neighbor`、`pane.edges`、`pane.focus_direction`、`pane.resize`、`pane.list`、`pane.current`、`pane.get`、`pane.rename`、`pane.send_text`、`pane.send_keys`、`pane.send_input`、`pane.read`、`pane.report_agent`、`pane.report_agent_session`、`pane.report_metadata`、`pane.clear_agent_authority`、`pane.release_agent`、`pane.close`、`pane.wait_for_output`, `pane.resume` |
+| ペイン | `pane.split`、`pane.swap`、`pane.move`、`pane.zoom`、`pane.layout`、`pane.process_info`、`pane.neighbor`、`pane.edges`、`pane.focus_direction`、`pane.resize`、`pane.list`、`pane.current`、`pane.get`、`pane.rename`、`pane.send_text`、`pane.send_keys`、`pane.send_input`、`pane.read`、`pane.report_agent`、`pane.report_agent_session`、`pane.report_metadata`、`pane.clear_agent_authority`、`pane.release_agent`、`pane.close`、`pane.wait_for_output`, `pane.resume`, `pane.scrollback` |
 | ポップアップ | `popup.close` |
 | レイアウト | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
 | エージェント | `agent.list`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.wait`、`agent.rename`、`agent.focus`、`agent.start` |
@@ -720,6 +720,14 @@ orbix pane read w1:p1 --source detection
 
 `recent-unwrapped` はソフト折り返しを無視するのでログに便利です。
 `detection` は、エージェントのスクリーン検出が使う下部バッファのスナップショットを返します。
+
+`pane.scrollback` は描画された画面ではなく生の出力をバイトオフセットで読み取ります。何も接続していなくてもスクリプトからペインを追跡できます:
+
+```json
+{"id": "sb1", "method": "pane.scrollback", "params": {"pane_id": "w1:p1", "since": 0, "lines": 200}}
+```
+
+`params` は `pane_id`、省略可能な `since` バイトオフセット（省略時は保持されている最も古いバイト）、末尾 N 行だけを残す省略可能な `lines` です。`pane_scrollback` 結果は `pane_id`、`text`（ペインが書いた全バイト。エスケープシーケンス込み、UTF-8 としてデコード）、`start_offset`、`end_offset`、`truncated_before` を持ちます。次回の `since` に `end_offset` を渡すとそれ以降に書かれた出力だけが返ります。`pane get` と `pane list` は同じカーソルを `scrollback_end` として返します。`start_offset` より前の出力が存在したがもう保持されていない場合、または `lines` が先頭の行を落とした場合、`truncated_before` は `true` です。オフセットは現在のサーバーでのペイン開始から数える単調増加の 64 ビットカウンターで、サーバーの再起動やライブハンドオフの後は先頭に戻ります。リングはクライアントが接続していなくてもサーバーの PTY リーダーが書き込み、`[scrollback] max_bytes` が上限です。読み取りには `read` グラントが必要です。
 
 ## 状態の待機
 

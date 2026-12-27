@@ -54,6 +54,7 @@ mod remote;
 mod render_prof;
 mod render_signal;
 mod resume_hint;
+mod scrollback;
 mod security;
 mod selection;
 mod server;
@@ -240,6 +241,17 @@ const DEFAULT_CONFIG: &str = r##"# orbix configuration
 
 # [worktrees]
 # directory = "~/.orbix/worktrees"
+
+# Raw terminal output kept per pane for `orbix pane read <pane> --since <offset>`,
+# in bytes. 0 disables it. The rendered rows a pane scrolls back through are
+# bounded separately by [advanced] scrollback_limit_bytes.
+# [scrollback]
+# max_bytes = 8388608
+
+# Where `orbix record start` writes asciinema casts without --path.
+# Unset means <state_dir>/recordings.
+# [recording]
+# dir = "~/casts"
 
 [ui]
 # Sidebar width (auto-scaled based on workspace names, this sets the default)

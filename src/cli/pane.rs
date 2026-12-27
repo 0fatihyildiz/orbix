@@ -42,7 +42,18 @@ pub(super) fn run_pane_command(args: &[String]) -> std::io::Result<i32> {
     let response = super::send_request(&request)?;
     match leaf.output {
         bindings::Output::Json => super::print_response(&response),
-        bindings::Output::Read => super::print_read_response(&response),
+        bindings::Output::Read => {
+            let json = match &request.method {
+                Method::PaneRead(params) => params.json,
+                Method::PaneScrollback(params) => params.json,
+                _ => false,
+            };
+            if json {
+                super::print_response(&response)
+            } else {
+                super::print_read_response(&response)
+            }
+        }
         bindings::Output::Quiet => {
             if response.get("error").is_some() {
                 super::print_response(&response)
@@ -635,6 +646,32 @@ mod tests {
         assert_eq!(params.pane_id, "issue-1:p1");
         assert_eq!(params.right_click, PaneRightClickTarget::Pane);
         assert!(caller_target(&matches, None, None, false, true).is_err());
+    }
+
+    #[test]
+    fn pane_read_since_reads_the_scrollback_ring() {
+        let scrolled = request("read", &["pane", "--since", "12", "--lines", "3", "--json"])
+            .expect("--since parses");
+        assert_eq!(scrolled.id, "cli:pane:read");
+        let Method::PaneScrollback(params) = scrolled.method else {
+            panic!("--since must send pane.scrollback");
+        };
+        assert_eq!(params.pane_id, "pane");
+        assert_eq!(params.since, Some(12));
+        assert_eq!(params.lines, Some(3));
+        assert!(params.json);
+        assert!(request("read", &["pane", "--since", "soon"]).is_err());
+
+        // Without --since the rendered screen is read and the CLI-only fields stay off the wire.
+        let screen = request("read", &["pane", "--lines", "3", "--json"]).unwrap();
+        let Method::PaneRead(params) = screen.method else {
+            panic!("a plain read sends pane.read");
+        };
+        assert_eq!(params.since, None);
+        assert!(params.json);
+        let wire = serde_json::to_value(Method::PaneRead(params)).unwrap();
+        assert!(wire["params"].get("since").is_none());
+        assert!(wire["params"].get("json").is_none());
     }
 
     #[test]

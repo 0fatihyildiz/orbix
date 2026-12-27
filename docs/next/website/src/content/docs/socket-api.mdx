@@ -122,7 +122,7 @@ Raw socket method names use dot notation:
 | Workspace | `workspace.create`, `workspace.list`, `workspace.get`, `workspace.focus`, `workspace.rename`, `workspace.move`, `workspace.move_block`, `workspace.report_metadata`, `workspace.close` |
 | Worktree | `worktree.list`, `worktree.create`, `worktree.open`, `worktree.remove` |
 | Tab | `tab.create`, `tab.list`, `tab.get`, `tab.focus`, `tab.rename`, `tab.move`, `tab.close` |
-| Pane | `pane.split`, `pane.swap`, `pane.move`, `pane.zoom`, `pane.layout`, `pane.process_info`, `pane.neighbor`, `pane.edges`, `pane.focus_direction`, `pane.resize`, `pane.list`, `pane.current`, `pane.get`, `pane.rename`, `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.read`, `pane.report_agent`, `pane.report_agent_session`, `pane.report_metadata`, `pane.clear_agent_authority`, `pane.release_agent`, `pane.close`, `pane.wait_for_output`, `pane.resume` |
+| Pane | `pane.split`, `pane.swap`, `pane.move`, `pane.zoom`, `pane.layout`, `pane.process_info`, `pane.neighbor`, `pane.edges`, `pane.focus_direction`, `pane.resize`, `pane.list`, `pane.current`, `pane.get`, `pane.rename`, `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.read`, `pane.report_agent`, `pane.report_agent_session`, `pane.report_metadata`, `pane.clear_agent_authority`, `pane.release_agent`, `pane.close`, `pane.wait_for_output`, `pane.resume`, `pane.scrollback` |
 | Popup | `popup.close` |
 | Layout | `layout.export`, `layout.apply`, `layout.set_split_ratio` |
 | Agent | `agent.list`, `agent.kinds`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.send`, `agent.broadcast`, `agent.inbox`, `agent.rename`, `agent.tag`, `agent.focus`, `agent.start`, `agent.spawn`, `agent.view.set`, `agent.view.clear` |
@@ -910,6 +910,14 @@ orbix pane read w1:p1 --source detection
 
 `recent-unwrapped` is useful for logs because it ignores soft wrapping.
 `detection` returns the bottom-buffer snapshot used by agent screen detection.
+
+`pane.scrollback` reads raw output instead of the rendered screen, addressed by byte offset, so a script can follow a pane with nothing attached:
+
+```json
+{"id": "sb1", "method": "pane.scrollback", "params": {"pane_id": "w1:p1", "since": 0, "lines": 200}}
+```
+
+`params` is `pane_id`, an optional `since` byte offset (the oldest retained byte when omitted), and an optional `lines` limit that keeps only the last N lines. The `pane_scrollback` result carries `pane_id`, `text` (every byte the pane wrote, escape sequences included, decoded as UTF-8), `start_offset`, `end_offset`, and `truncated_before`. Pass `end_offset` as the next `since` to receive only what was written since; `pane get` and `pane list` publish the same cursor as `scrollback_end`. `truncated_before` is `true` when output older than `start_offset` existed but is no longer retained, or when `lines` dropped leading lines. Offsets are monotonic 64-bit counters from the pane's start in the current server; they restart after a server restart or live handoff. The ring is filled by the server's PTY reader with no client attached and is bounded by `[scrollback] max_bytes`. Reading needs the `read` grant.
 
 ## Waiting for state
 

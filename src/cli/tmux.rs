@@ -991,6 +991,8 @@ fn capture_pane(args: &[String], session: &Session, out: &mut String) -> Result<
             format: ReadFormat::Text,
             strip_ansi: true,
             intent: ReadIntent::Interactive,
+            since: None,
+            json: false,
         }),
     })?;
     out.push_str(read["read"]["text"].as_str().unwrap_or_default());

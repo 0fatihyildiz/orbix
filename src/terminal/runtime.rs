@@ -70,6 +70,11 @@ impl TerminalRuntime {
         self.0.resume_hint()
     }
 
+    /// The raw-output ring of this pane, addressed by byte offset.
+    pub(crate) fn scrollback(&self) -> &crate::scrollback::ScrollbackRing {
+        self.0.scrollback()
+    }
+
     #[cfg(unix)]
     pub fn handoff_history_ansi(&self) -> Option<String> {
         self.0.handoff_history_ansi()
@@ -680,6 +685,19 @@ impl TerminalRuntime {
     pub(crate) fn test_with_screen_bytes(cols: u16, rows: u16, bytes: &[u8]) -> Self {
         Self(crate::pane::PaneRuntime::test_with_screen_bytes(
             cols, rows, bytes,
+        ))
+    }
+
+    /// Like [`Self::test_with_screen_bytes`], with a raw-output ring of `max_bytes`
+    /// that already holds `bytes`.
+    pub(crate) fn test_with_scrollback_ring(
+        cols: u16,
+        rows: u16,
+        max_bytes: usize,
+        bytes: &[u8],
+    ) -> Self {
+        Self(crate::pane::PaneRuntime::test_with_scrollback_ring(
+            cols, rows, max_bytes, bytes,
         ))
     }
 
