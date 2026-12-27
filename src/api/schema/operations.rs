@@ -55,40 +55,46 @@ pub(crate) fn client_shell_method_names() -> &'static [&'static str] {
     &NAMES
 }
 
-/// Test support: a minimally valid request for a method name, built from the
-/// generated schema so a test can visit every method without hand-writing
-/// parameters for each.
-#[cfg(test)]
+/// A minimally valid request for a method name, built from the generated
+/// schema, so a caller can visit every method without hand-writing parameters.
+/// `api describe` uses it to reach a method's classification from its name;
+/// tests use it to pin the table in `security::classify`.
 pub(crate) mod samples {
     use std::sync::LazyLock;
 
     use super::super::Request;
 
-    static SCHEMA: LazyLock<serde_json::Value> =
-        LazyLock::new(|| serde_json::to_value(schemars::schema_for!(Request)).unwrap());
+    static SCHEMA: LazyLock<Option<serde_json::Value>> =
+        LazyLock::new(|| serde_json::to_value(schemars::schema_for!(Request)).ok());
 
-    pub(crate) fn sample_request(name: &str) -> Request {
-        let schema = &*SCHEMA;
+    /// The request `name` names, or `None` when this binary has no such method.
+    pub(crate) fn request_named(name: &str) -> Option<Request> {
+        let schema = SCHEMA.as_ref()?;
         let branch = schema["oneOf"]
-            .as_array()
-            .unwrap()
+            .as_array()?
             .iter()
-            .find(|branch| branch["properties"]["method"]["const"] == name)
-            .unwrap_or_else(|| panic!("no schema branch for {name}"));
+            .find(|branch| branch["properties"]["method"]["const"] == name)?;
         serde_json::from_value(serde_json::json!({
             "id": "sample",
             "method": name,
             "params": sample_value(&branch["properties"]["params"], &schema["$defs"]),
         }))
-        .unwrap_or_else(|error| panic!("sample for {name}: {error}"))
+        .ok()
     }
 
+    #[cfg(test)]
+    pub(crate) fn sample_request(name: &str) -> Request {
+        request_named(name).unwrap_or_else(|| panic!("no schema branch for {name}"))
+    }
+
+    #[cfg(test)]
     pub(crate) fn schema_branches() -> &'static [serde_json::Value] {
-        SCHEMA["oneOf"].as_array().unwrap()
+        SCHEMA.as_ref().unwrap()["oneOf"].as_array().unwrap()
     }
 
+    #[cfg(test)]
     pub(crate) fn definitions() -> &'static serde_json::Value {
-        &SCHEMA["$defs"]
+        &SCHEMA.as_ref().unwrap()["$defs"]
     }
 
     pub(crate) fn sample_value(

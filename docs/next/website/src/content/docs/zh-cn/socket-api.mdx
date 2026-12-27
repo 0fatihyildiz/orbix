@@ -34,6 +34,16 @@ orbix api schema --output orbix-api.schema.json
 
 普通的 `orbix api schema` 打印简短摘要。`--json` 打印供工具使用的完整 JSON Schema,`--output PATH` 将该文档写入文件。schema 覆盖原始请求、成功响应、错误响应、发出的事件和订阅事件。
 
+`orbix api describe` 把同一份内嵌 schema 变成按方法划分的契约，无需服务器：每个方法所需的 grant、审计日志是否记录它、必填参数、请求与响应的 schema，以及它可能返回的错误码。
+
+```bash
+orbix api describe                  # 每个方法：grant、审计、摘要
+orbix api describe agent.send       # 单个方法：schema、必填参数、错误
+orbix api describe agent.send --json
+```
+
+传入不是方法的名字时打印 `unknown_method` 并以退出码 2 结束。输出形状见 [CLI 参考](/docs/zh-cn/cli-reference)。
+
 ## 你能控制什么
 
 socket API 可以:

@@ -37,13 +37,18 @@ orbix status server
 orbix status client
 ```
 
-API スキーマコマンド:
+API スキーマとコントラクトのコマンド:
 
 ```bash
 orbix api schema
 orbix api schema --json
 orbix api schema --output orbix-api.schema.json
+orbix api describe
+orbix api describe agent.send
+orbix api describe agent.send --json
 ```
+
+`orbix api describe` は、バイナリに埋め込まれたスキーマだけからサーバーに接続せずに答える自己記述のコントラクトです。メソッドを省略すると、ソケット API の全メソッドを必要な grant、監査ジャーナルに記録されるかどうか、1 行の要約とともに一覧表示します。`--json` は同じ行を `{"method", "summary", "grant", "audited"}` オブジェクトの配列として返します。メソッドを指定すると、その要約、grant、監査フラグ、必須パラメータ、参照される定義をすべて `$defs` に展開したリクエストパラメータと成功結果の JSON Schema、エラーエンベロープのスキーマ、全メソッド共通のエラーコード（`invalid_request`、`permission_denied`、`invalid_token`、`server_unavailable`、`unknown_method`）以外に返しうるエラーコードを表示します。`--json` は `method`、`summary`、`grant`、`audited`、`required`、`params`、`result`、`error`、`errors` を持つ 1 つのオブジェクトを返します。メソッドでない名前を指定すると stderr に `unknown_method` を出力して終了コード 2 で終了します。
 
 `orbix api schema` は、インストール済みバイナリに同梱されたソケットプロトコルスキーマの短い概要を表示します。完全な JSON Schema ドキュメントが欲しいときは `--json` を使い、ファイルに書き出すには `--output PATH` を使ってください。
 

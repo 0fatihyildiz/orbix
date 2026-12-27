@@ -1,5 +1,6 @@
 mod agent_spawn;
 pub mod client;
+pub(crate) mod describe;
 mod event_hub;
 mod messaging;
 mod orchestrate;
@@ -22,6 +23,12 @@ use tokio::sync::mpsc;
 use crate::api::schema::Request;
 
 pub const SOCKET_PATH_ENV_VAR: &str = "ORBIX_SOCKET_PATH";
+
+/// The published API schema document, embedded so `orbix api schema` and
+/// `orbix api describe` work offline from the binary alone.
+pub(crate) fn schema_document_json() -> &'static str {
+    include_str!("../../docs/next/api/orbix-api.schema.json")
+}
 
 pub(crate) fn request_changes_ui(request: &Request) -> bool {
     request.method.operation().changes_ui

@@ -37,13 +37,18 @@ orbix status server
 orbix status client
 ```
 
-API schema 命令:
+API schema 与契约命令:
 
 ```bash
 orbix api schema
 orbix api schema --json
 orbix api schema --output orbix-api.schema.json
+orbix api describe
+orbix api describe agent.send
+orbix api describe agent.send --json
 ```
+
+`orbix api describe` 是自描述契约，只凭二进制内嵌的 schema 作答，不连接服务器。省略方法时，它列出 socket API 的每个方法、所需的 grant、审计日志是否记录它以及一行摘要；`--json` 以 `{"method", "summary", "grant", "audited"}` 对象数组返回同样的行。指定方法时，它打印该方法的摘要、grant、审计标志、必填参数、把所有被引用定义内联到 `$defs` 下的请求参数与成功结果 JSON Schema、错误信封的 schema，以及除所有方法共有的错误码（`invalid_request`、`permission_denied`、`invalid_token`、`server_unavailable`、`unknown_method`）之外它可能返回的错误码；`--json` 返回一个包含 `method`、`summary`、`grant`、`audited`、`required`、`params`、`result`、`error` 和 `errors` 的对象。传入不是方法的名字时，它在 stderr 打印 `unknown_method` 并以退出码 2 结束。
 
 `orbix api schema` 会打印安装的二进制中包含的 socket 协议 schema 简短摘要。需要完整 JSON Schema 文档时使用 `--json`;要写入文件则使用 `--output PATH`。
 

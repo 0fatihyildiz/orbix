@@ -197,6 +197,12 @@ fn api_command() -> Command {
         .about("Inspect socket API metadata and live runtime state")
         .subcommand(Command::new("snapshot").about("Print the live session snapshot"))
         .subcommand(
+            Command::new("describe")
+                .about("Describe every api method, or one, from the bundled schema")
+                .arg(Arg::new("method").value_name("METHOD"))
+                .arg(json_flag()),
+        )
+        .subcommand(
             Command::new("schema")
                 .about("Print or write the bundled API schema")
                 .arg(json_flag())

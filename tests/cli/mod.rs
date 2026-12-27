@@ -6,6 +6,7 @@ mod agents;
 mod approvals;
 mod audit;
 mod contracts;
+mod describe;
 mod grants;
 mod harness;
 mod hooks;

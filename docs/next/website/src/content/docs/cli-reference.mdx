@@ -37,17 +37,34 @@ orbix status server
 orbix status client
 ```
 
-API schema commands:
+API schema and contract commands:
 
 ```bash
 orbix api schema
 orbix api schema --json
 orbix api schema --output orbix-api.schema.json
+orbix api describe
+orbix api describe agent.send
+orbix api describe agent.send --json
 ```
 
 `orbix api schema` prints a short summary of the socket protocol schema bundled
 with the installed binary. Use `--json` for the full JSON Schema document, or
 `--output PATH` to write that document to a file.
+
+`orbix api describe` is the self-describing contract, answered from the schema
+embedded in the binary without contacting a server. Without a method it lists
+every socket API method with the grant it needs, whether the audit journal
+records it, and a one-line summary; `--json` returns the same rows as an array
+of `{"method", "summary", "grant", "audited"}` objects. With a method it prints
+that method's summary, grant, audited flag, required params, its
+request-parameter and success-result JSON Schema with every referenced
+definition inlined under `$defs`, the error envelope schema, and the error
+codes it can answer with beyond the ones every method shares (`invalid_request`,
+`permission_denied`, `invalid_token`, `server_unavailable`, `unknown_method`);
+`--json` returns one object with `method`, `summary`, `grant`, `audited`,
+`required`, `params`, `result`, `error`, and `errors`. A name that is not a
+method prints `unknown_method` on stderr and exits 2.
 
 ## Saved SSH machines
 

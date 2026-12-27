@@ -38,6 +38,20 @@ Schema document for tools, and `--output PATH` writes that document to a file.
 The schema covers raw requests, success responses, error responses, emitted
 events, and subscription events.
 
+`orbix api describe` turns the same embedded schema into a per-method contract
+without a server: the grant each method needs, whether the audit journal
+records it, its required params, its request and response schema, and the
+error codes it can return.
+
+```bash
+orbix api describe                  # every method: grant, audited, summary
+orbix api describe agent.send       # one method: schemas, required params, errors
+orbix api describe agent.send --json
+```
+
+A name that is not a method prints `unknown_method` and exits 2. See
+[CLI reference](/docs/cli-reference) for the output shape.
+
 ## What you can control
 
 The socket API can:

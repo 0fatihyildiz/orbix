@@ -34,6 +34,16 @@ orbix api schema --output orbix-api.schema.json
 
 通常の `orbix api schema` は短い概要を表示します。`--json` はツール向けの完全な JSON Schema を表示し、`--output PATH` はそのドキュメントをファイルに書き込みます。スキーマには、生のリクエスト、成功レスポンス、エラーレスポンス、発行イベント、購読イベントが含まれます。
 
+`orbix api describe` は、サーバーなしで同じ埋め込みスキーマをメソッド単位のコントラクトに変えます。各メソッドに必要な grant、監査ジャーナルに記録されるかどうか、必須パラメータ、リクエストとレスポンスのスキーマ、返しうるエラーコードを表示します。
+
+```bash
+orbix api describe                  # 全メソッド: grant、監査、要約
+orbix api describe agent.send       # 1 メソッド: スキーマ、必須パラメータ、エラー
+orbix api describe agent.send --json
+```
+
+メソッドでない名前を指定すると `unknown_method` を表示して終了コード 2 で終了します。出力の形は [CLI リファレンス](/docs/ja/cli-reference) を参照してください。
+
 ## 制御できるもの
 
 ソケット API では次のことができます:
