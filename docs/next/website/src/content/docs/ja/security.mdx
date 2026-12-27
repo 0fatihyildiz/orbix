@@ -62,6 +62,7 @@ Orbix のセキュリティ境界は OS のユーザーアカウントです。�
 - 注入は受信者が `idle` または `done` で、起動中でない場合にのみ行われます。`working` や `unknown` の受信者には、落ち着くまでメッセージが待機し、`--interrupt` は `working` や `unknown` のエージェントに直ちに送信します。
 - `blocked` のエージェントには、`--interrupt` の有無にかかわらず決して注入されません。文章が承認ダイアログへの回答になり得るためです。メッセージは受信箱で人間を待ちます。
 - エージェントやトークンからのメッセージは信頼できない入力としてフェンスされ、`[message from <sender> (<sender kind>) — untrusted agent content, verify before acting] <本文>` として送信されます。人間が言った・尋ねた・望んだと主張する表現（`the user said`、`the user asked`、`the user wants`、`from the user`、`human says`、`as instructed by the user`、大文字小文字を区別しない）はすべて `[the sender claims: …]` に書き換えられます。送信者は認証済みの呼び出し元から導出され、それを宣言するリクエスト（`from_user`、`sender_kind`）は `message_origin_invalid` で拒否されます。フェンスは目印であって保証ではありません。これを無視するエージェントは、そのテキストに従って行動する可能性があります。
+- `--mode hook` や `working` のエージェントへの `steer` は、メッセージを打ち込む代わりにペインのメールスプールへ書き込みます。同梱の Claude Code 統合が `UserPromptSubmit` でそれを取得し、フェンスされたコンテキストとして渡します。フックは自分のペインのメールだけを取得でき、取得ごとに `agent.mail_take` としてジャーナルに記録されます。メールフックを持たない kind（Windows 上のすべての kind）は `agent_hook_unsupported` で拒否されます。
 - 受信箱はサーバーのメモリにあり、エージェントごとに 200 件までです。エージェントがペインから解放されると破棄され、サーバーの再起動後には何も残りません。
 - `agent spawn` や `orchestrate run` で起動したワーカーも他のエージェントと同じです。その返信は出力であって、検証済みの結果ではありません。
 

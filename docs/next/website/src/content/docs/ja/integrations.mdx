@@ -115,6 +115,8 @@ orbix integration install claude
 
 Claude 統合 v10 は、文書化された `SessionStart` の source 値 `startup`、`resume`、`clear`、`compact`、`fork` のみに一致します。これにより、ほかの Claude 互換フックを無効にせずに、Grok の `new` と `load` イベントがインポートされた Orbix の Claude フックを起動するのを防ぎます。アップグレード後に Claude 統合を再インストールして、従来のワイルドカードマッチャーを移行してください。Claude に新しい source 値が追加された場合は、統合の更新が必要です。
 
+Claude 統合 v12 は `UserPromptSubmit` に `mail` アクションも登録します。`agent send --mode hook`（またはエージェントが `working` の間の `--mode steer`）でメールを送ると、Orbix は入力欄に打ち込む代わりにペインのメールスプールへ書き込みます。フックはそのメールを取得して信頼できないコンテンツとしてフェンスされた `additionalContext` として Claude Code に渡し、スプールを空にします。件数は `agent get` の `pending_mail` で確認できます。Windows のフックスクリプトにはまだ `mail` アクションがないため、そこでは hook 配信は拒否されます。
+
 Orbix はデフォルトで `~/.claude` を使い、`CLAUDE_CONFIG_DIR` が設定されていればそちらを使います。Claude の設定ディレクトリはあらかじめ存在している必要があります。インストールは `hooks/orbix-agent-state.sh` を書き込み、`settings.json` に Orbix のフックエントリを追加します。アンインストールは一致するフックエントリを削除し、フックスクリプトを削除します。
 
 ## Codex

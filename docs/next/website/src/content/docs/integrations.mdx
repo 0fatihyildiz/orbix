@@ -113,6 +113,8 @@ The hook reports Claude Code session identity to the local Orbix socket on sessi
 
 Claude integration v10 matches only the documented `SessionStart` sources: `startup`, `resume`, `clear`, `compact`, and `fork`. This prevents Grok's `new` and `load` events from launching the imported Orbix Claude hook, without disabling unrelated Claude-compatible hooks. Reinstall the Claude integration after upgrading to migrate the previous wildcard matcher. New Claude source values require an integration update.
 
+Claude integration v12 also registers a `mail` action on `UserPromptSubmit`. When an agent is sent mail with `agent send --mode hook` (or `--mode steer` while it is working), Orbix writes it to the pane's mail spool instead of typing it; the hook takes that mail and hands it to Claude Code as `additionalContext`, fenced as untrusted content, then the spool is emptied. `agent get` shows the count as `pending_mail`. On Windows the hook script has no `mail` action yet, so hook delivery is refused there.
+
 Orbix uses `~/.claude` by default, or `CLAUDE_CONFIG_DIR` when set. The Claude config directory must already exist. Install writes `hooks/orbix-agent-state.sh` and updates `settings.json` with Orbix hook entries. Uninstall removes the matching hook entries and deletes the hook script.
 
 ## Codex
