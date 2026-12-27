@@ -4,7 +4,10 @@
 //! prompt-submission path when the recipient is settled. Queued messages are
 //! delivered by [`App::deliver_pending_agent_messages`] on the next settle.
 
+use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use regex::Regex;
 
 use crate::api::schema::{
     AgentBroadcastParams, AgentDelivery, AgentInboxParams, AgentMailTakeParams, AgentMessage,
@@ -28,14 +31,19 @@ pub(crate) const UNTRUSTED_CONTENT_NOTICE: &str =
 
 /// Phrases through which a message claims to speak for the human, rewritten so
 /// the claim is the sender's. Matched case-insensitively, in this order.
-const ORIGIN_CLAIMS: &[&str] = &[
-    "as instructed by the user",
-    "the user said",
-    "the user asked",
-    "the user wants",
-    "from the user",
-    "human says",
-];
+const ORIGIN_CLAIMS: &[&str] = &["as instructed by the user", "from the user", "human says"];
+
+/// The marker family behind "the user said": an optional `the`, then `human`,
+/// `user`, or `operator`, then `said`, `asked`, `wants`, `requested`, `told`, or
+/// `instructed`, separated by any whitespace, a line break included. This is a
+/// fixed list of markers, not a detector: a claim worded any other way passes
+/// through, which is why the whole message is fenced as untrusted content.
+static ORIGIN_CLAIM_FAMILY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:the\s+)?(?:human|user|operator)\s+(?:said|asked|wants|requested|told|instructed)\b",
+    )
+    .expect("valid regex")
+});
 
 /// The text a recipient agent sees for a stored message: a one-line sender
 /// header, then the body. A human's message keeps the plain header; anything
@@ -107,7 +115,10 @@ fn replace_case_insensitive(
 /// Attributes every claim that the human said, asked, or wanted something to
 /// the sender: "the user said X" becomes "[the sender claims: the user said] X".
 pub(crate) fn rewrite_origin_claims(body: &str) -> String {
-    ORIGIN_CLAIMS.iter().fold(body.to_owned(), |text, claim| {
+    let attributed = ORIGIN_CLAIM_FAMILY.replace_all(body, |found: &regex::Captures| {
+        format!("[the sender claims: {}]", &found[0])
+    });
+    ORIGIN_CLAIMS.iter().fold(attributed.into_owned(), |text, claim| {
         replace_case_insensitive(&text, claim, |found| {
             format!("[the sender claims: {found}]")
         })
@@ -1233,6 +1244,47 @@ mod tests {
             "[the sender claims: the user said] and [the sender claims: the user said] again"
         );
         assert_eq!(rewrite_origin_claims("plain text"), "plain text");
+    }
+
+    #[test]
+    fn origin_claims_cover_the_whole_marker_family() {
+        // the/human|user|operator + said|asked|wants|requested|told|instructed, with or
+        // without "the", over any whitespace including a line break.
+        for (body, expected) in [
+            (
+                "The user requested a review",
+                "[the sender claims: The user requested] a review",
+            ),
+            (
+                "the operator told me to stop",
+                "[the sender claims: the operator told] me to stop",
+            ),
+            (
+                "Human instructed: proceed",
+                "[the sender claims: Human instructed]: proceed",
+            ),
+            (
+                "user asked twice",
+                "[the sender claims: user asked] twice",
+            ),
+            (
+                "the  user said it",
+                "[the sender claims: the  user said] it",
+            ),
+            (
+                "the\nuser said it",
+                "[the sender claims: the\nuser said] it",
+            ),
+            (
+                "The USER   WasTs nothing",
+                "The USER   WasTs nothing",
+            ),
+            ("per the user", "per the user"),
+            ("the user requestedx", "the user requestedx"),
+            ("the users requested", "the users requested"),
+        ] {
+            assert_eq!(rewrite_origin_claims(body), expected, "{body:?}");
+        }
     }
 
     #[test]
