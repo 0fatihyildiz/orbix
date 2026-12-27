@@ -24,7 +24,6 @@ const QUEUE_CHUNKS: usize = 8192;
 /// How long a stop waits for the writer to flush and close the file.
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const LAGGING: &str = "the writer could not keep up with the pane's output";
-const STOP_TIMED_OUT: &str = "the writer did not finish within 2 seconds";
 
 pub(crate) const CAST_SUFFIX: &str = ".cast";
 
@@ -71,8 +70,18 @@ struct Shared {
     size_bytes: AtomicU64,
     /// Set by the pane when the queue is full; the writer stops on it.
     lagging: AtomicBool,
-    /// `None` while the writer runs, then how it ended.
-    stop: Mutex<Option<Result<(), String>>>,
+    /// `None` while the recording runs; then how the writer ended or, until it
+    /// does, that a stop asked it to.
+    stop: Mutex<Option<Stop>>,
+}
+
+/// How a recorder's writer stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Stop {
+    /// The stop closed the queue and the writer is still draining it.
+    Draining,
+    Finished,
+    Failed(String),
 }
 
 /// One recording attached to one pane. Dropping it stops the recording.
@@ -166,8 +175,10 @@ impl Recorder {
                 (RecordingState::Failed, Some(LAGGING.to_owned()))
             }
             None => (RecordingState::Recording, None),
-            Some(Ok(())) => (RecordingState::Stopped, None),
-            Some(Err(reason)) => (RecordingState::Failed, Some(reason.clone())),
+            // A writer still draining completes the cast on its own; the stop
+            // only stopped waiting for it.
+            Some(Stop::Draining | Stop::Finished) => (RecordingState::Stopped, None),
+            Some(Stop::Failed(reason)) => (RecordingState::Failed, Some(reason.clone())),
         };
         RecordingStatus {
             path: self.shared.path.clone(),
@@ -181,24 +192,26 @@ impl Recorder {
 
     /// Ends the recording and waits for the file to be complete.
     pub(crate) fn stop(mut self) -> RecordingStatus {
-        self.finish();
+        self.finish(STOP_TIMEOUT);
         self.status()
     }
 
-    fn finish(&mut self) {
+    /// Closes the queue and waits up to `wait` for the writer to flush and
+    /// close the file; a writer that needs longer finishes on its own thread.
+    fn finish(&mut self, wait: Duration) {
         let closed = self.tx.take().is_some();
         let Some(done) = self.done.take() else {
             return;
         };
-        if closed && done.recv_timeout(STOP_TIMEOUT).is_err() {
+        if closed && done.recv_timeout(wait).is_err() {
             let mut slot = self.stop_slot();
             if slot.is_none() {
-                *slot = Some(Err(STOP_TIMED_OUT.to_owned()));
+                *slot = Some(Stop::Draining);
             }
         }
     }
 
-    fn stop_slot(&self) -> std::sync::MutexGuard<'_, Option<Result<(), String>>> {
+    fn stop_slot(&self) -> std::sync::MutexGuard<'_, Option<Stop>> {
         self.shared
             .stop
             .lock()
@@ -222,7 +235,9 @@ impl Recorder {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        self.finish();
+        // A closed pane leaves a complete cast behind: the writer gets its
+        // usual bound to flush the last bytes and close the file.
+        self.finish(STOP_TIMEOUT);
     }
 }
 
@@ -313,9 +328,9 @@ fn run_writer(
     done: &Sender<()>,
 ) {
     let outcome = match write_events(writer, rx, shared) {
-        Ok(()) if shared.lagging.load(Ordering::Acquire) => Err(LAGGING.to_owned()),
-        Ok(()) => Ok(()),
-        Err(err) => Err(err.to_string()),
+        Ok(()) if shared.lagging.load(Ordering::Acquire) => Stop::Failed(LAGGING.to_owned()),
+        Ok(()) => Stop::Finished,
+        Err(err) => Stop::Failed(err.to_string()),
     };
     *shared.stop.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
     // The pane keeps its sender until the recorder is dropped; empty the queue
@@ -533,6 +548,37 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn a_writer_still_draining_after_a_stop_reports_stopped_and_completes_the_cast() {
+        let dir = temp_dir("draining");
+        let path = dir.join("session.cast");
+        let mut recorder = Recorder::start(options(path.clone(), false)).unwrap();
+        recorder.output(b"tail bytes\n");
+        // Closing the queue without waiting leaves the writer draining: that is a
+        // stopped recording whose last bytes are still being flushed, not a failure.
+        recorder.finish(Duration::ZERO);
+        let status = recorder.status();
+        assert_eq!(status.state, RecordingState::Stopped, "{status:?}");
+        assert!(status.error.is_none(), "{status:?}");
+        drop(recorder);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !std::fs::read_to_string(&path)
+            .map(|text| text.contains("tail bytes"))
+            .unwrap_or(false)
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let lines = cast_lines(&path);
+        assert!(
+            lines.iter().any(|event| event[2]
+                .as_str()
+                .is_some_and(|text| text.contains("tail bytes"))),
+            "the cast completes after the stop: {lines:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

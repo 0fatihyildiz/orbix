@@ -339,6 +339,9 @@ impl App {
         let presentation = terminal.effective_presentation();
         let public_pane_id = self.public_pane_id(ws_idx, pane_id)?;
         let grants = self.security.registry().grants_of(&public_pane_id);
+        let runtime =
+            self.state
+                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id);
         Some(crate::api::schema::PaneInfo {
             pane_id: public_pane_id,
             terminal_id: terminal.id.to_string(),
@@ -363,19 +366,11 @@ impl App {
             tokens: terminal.metadata_tokens.values(),
             agent_session: terminal_agent_session_info(terminal),
             scroll: None,
-            scrollback_end: self
-                .state
-                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
-                .map_or(0, |runtime| runtime.scrollback().end_offset()),
-            mouse: self
-                .state
-                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
-                .map_or(PaneMouseMode::Auto, |runtime| runtime.mouse_mode()),
+            scrollback_end: runtime.map_or(0, |runtime| runtime.scrollback().end_offset()),
+            mouse: runtime.map_or(PaneMouseMode::Auto, |runtime| runtime.mouse_mode()),
             revision: terminal.revision,
             grants,
-            resume_hint: self
-                .state
-                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+            resume_hint: runtime
                 .and_then(|runtime| runtime.resume_hint())
                 .map(|hint| crate::api::schema::ResumeHintInfo {
                     argv: hint.argv.clone(),
