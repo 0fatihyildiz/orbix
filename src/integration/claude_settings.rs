@@ -80,6 +80,17 @@ pub(crate) fn install(content: &str, settings_path: &Path, hook_path: &Path) -> 
         10,
         Some(SESSION_START_MATCHER),
     )?;
+    // Mail spooled for the pane is handed to the agent as context the next
+    // time it submits a prompt.
+    if !cfg!(windows) {
+        ensure_command_hook(
+            hooks,
+            "UserPromptSubmit",
+            hook_command(hook_path, Some("mail")),
+            10,
+            None,
+        )?;
+    }
 
     if desired == original {
         return Ok(content.to_string());
@@ -228,7 +239,7 @@ fn rewrite(
             && direct_children_are_compact(&root_object.children()) =>
         {
             let updated = append_hooks_property_compact(content, hook_path, settings_path)?;
-            return verify_updated(updated, settings_path, desired);
+            return rewrite(&updated, settings_path, hook_path, kind, desired);
         }
         None if kind == EditKind::Install => root_object
             .append("hooks", CstInputValue::Object(Vec::new()))
@@ -249,7 +260,6 @@ fn rewrite(
             &canonical,
         )?;
     }
-
     if kind == EditKind::Install && !canonical_preserved {
         match hooks.get("SessionStart") {
             Some(property) => {
@@ -259,14 +269,14 @@ fn rewrite(
                 if direct_children_are_compact(&session_start.children()) {
                     let updated =
                         append_session_entry_compact(&root.to_string(), hook_path, settings_path)?;
-                    return verify_updated(updated, settings_path, desired);
+                    return rewrite(&updated, settings_path, hook_path, kind, desired);
                 }
                 session_start.append(canonical_hook_input(hook_path));
             }
             None if direct_children_are_compact(&hooks.children()) => {
                 let updated =
                     append_session_property_compact(&root.to_string(), hook_path, settings_path)?;
-                return verify_updated(updated, settings_path, desired);
+                return rewrite(&updated, settings_path, hook_path, kind, desired);
             }
             None => {
                 let session_start = hooks
@@ -275,6 +285,49 @@ fn rewrite(
                     .ok_or_else(|| io::Error::other("failed to create SessionStart hook array"))?;
                 session_start.append(canonical_hook_input(hook_path));
             }
+        }
+    }
+
+    if kind == EditKind::Install && !cfg!(windows) {
+        // The text so far says whether the mail hook is registered; the edit
+        // only has to add what it lacks.
+        let mail = hook_command(hook_path, Some("mail"));
+        let current = parse_value(&root.to_string(), settings_path)?;
+        let installed = current
+            .get("hooks")
+            .and_then(|hooks| hooks.get("UserPromptSubmit"))
+            .and_then(Value::as_array)
+            .is_some_and(|entries| {
+                entries.iter().any(|entry| {
+                    entry
+                        .get("hooks")
+                        .and_then(Value::as_array)
+                        .is_some_and(|hooks| {
+                            hooks.iter().any(|hook| {
+                                hook.get("command").and_then(Value::as_str) == Some(mail.as_str())
+                            })
+                        })
+                })
+            });
+        if !installed {
+            let entries = hooks
+                .append("UserPromptSubmit", CstInputValue::Array(Vec::new()))
+                .array_value()
+                .ok_or_else(|| io::Error::other("failed to create UserPromptSubmit hook array"))?;
+            entries.append(CstInputValue::Object(vec![(
+                "hooks".to_string(),
+                CstInputValue::Array(vec![CstInputValue::Object(vec![
+                    (
+                        "type".to_string(),
+                        CstInputValue::String("command".to_string()),
+                    ),
+                    ("command".to_string(), CstInputValue::String(mail)),
+                    (
+                        "timeout".to_string(),
+                        CstInputValue::Number("10".to_string()),
+                    ),
+                ])]),
+            )]));
         }
     }
 

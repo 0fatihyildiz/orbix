@@ -3,7 +3,7 @@
 # managed by orbix; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # ORBIX_INTEGRATION_ID=claude
-# ORBIX_INTEGRATION_VERSION=11
+# ORBIX_INTEGRATION_VERSION=12
 
 set -eu
 
@@ -13,7 +13,7 @@ trap 'rm -f "$hook_input_file"' EXIT HUP INT TERM
 cat >"$hook_input_file" 2>/dev/null || true
 
 case "$action" in
-  session) ;;
+  session|mail) ;;
   *) exit 0 ;;
 esac
 
@@ -51,6 +51,42 @@ if hook_input_file:
 if "CURSOR_VERSION" in os.environ or "cursor_version" in hook_input:
     raise SystemExit(0)
 hook_event_name = str(hook_input.get("hook_event_name") or "")
+if action == "mail":
+    # Take the mail spooled for this pane and hand it to the agent as fenced,
+    # untrusted context. The server empties the spool before answering, so a
+    # message is emitted at most once.
+    request = {
+        "id": f"{source}:mail:{int(time.time() * 1000)}",
+        "method": "agent.mail_take",
+        "params": {},
+        "caller_pane_id": pane_id,
+    }
+    try:
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.settimeout(0.5)
+        client.connect(socket_path)
+        client.sendall((json.dumps(request) + "\n").encode())
+        data = b""
+        while b"\n" not in data:
+            chunk = client.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        client.close()
+        response = json.loads(data.decode()) if data else {}
+    except Exception:
+        response = {}
+    messages = (response.get("result") or {}).get("messages") or []
+    if not messages:
+        raise SystemExit(0)
+    context = "\n\n".join(str(message.get("fenced_text") or "") for message in messages)
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": hook_event_name or "UserPromptSubmit",
+            "additionalContext": context,
+        }
+    }))
+    raise SystemExit(0)
 if hook_event_name != "SessionStart":
     raise SystemExit(0)
 is_subagent = bool(hook_input.get("agent_id"))
