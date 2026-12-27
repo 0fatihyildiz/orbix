@@ -332,6 +332,13 @@ mod tests {
                 json!({"pane_id": "pane"}),
             ),
             (
+                "mouse",
+                vec!["pane", "off"],
+                "cli:pane:mouse:set",
+                "pane.mouse.set",
+                json!({"pane_id": "pane", "mouse": "off"}),
+            ),
+            (
                 "input",
                 vec!["pane", "--right-click", "orbix"],
                 "cli:pane:input:set",

@@ -245,6 +245,7 @@ mod tests {
             "pane.release_agent",
             "pane.close",
             "approvals.answer",
+            "pane.mouse.set",
             "orchestrate.run",
             "orchestrate.stop",
             "popup.close",
