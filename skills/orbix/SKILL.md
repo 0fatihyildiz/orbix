@@ -131,7 +131,7 @@ orbix agent start reviewer --kind codex --pane <returned-pane-id>
 Use the kind requested by the user. Run `orbix agent` to inspect the installed kind list and options. Pass native agent arguments only after `--`:
 
 ```bash
-orbix agent start reviewer --kind codex --pane <returned-pane-id> -- <agent-args...>
+orbix agent start reviewer --kind codex --slot <name> --env NAME[=VALUE] --pane <returned-pane-id> -- <agent-args...>
 ```
 
 A successful `agent start` returns only after Orbix detects the expected agent in the same pane and considers it ready for interactive input. If the agent is blocked during startup, the command returns `agent_not_ready` immediately but keeps the name available for `agent read` and `agent send-keys`. Wait until the agent becomes idle before prompting it. Startup defaults to a 30-second timeout.
@@ -141,6 +141,8 @@ Submit work through the agent surface:
 ```bash
 orbix agent prompt reviewer "Review the current diff and report only actionable findings." --wait --timeout 120000
 ```
+
+`--slot NAME` gives the agent its own configuration home (`<config_dir>/slots/<kind>/<NAME>/`), so settings and logins stay separate per slot; `agent slots` lists them. Agents do not inherit the shell's whole environment: keys such as `ANTHROPIC_API_KEY` are stripped, `--env NAME=VALUE` passes one on purpose, and `--env NAME` forwards the pane shell's value.
 
 `agent prompt` honors the pane's live bracketed-paste mode and sends text followed by encoded Enter as one ordered submission. It reports successful submission only after both have been written; that alone does not prove the agent started a turn. For Codex on Windows, Orbix sends a paste boundary before Enter so submission does not depend on prompt size. It rejects an agent already waiting at an approval or question dialog with `agent_blocked` before sending any input. Inspect the blocked UI and ask the user before answering it. For normal agent work, `--wait` is enough: it waits for the first settled `idle`, `done`, or `blocked` state. Do not repeat those defaults with `--until`.
 
@@ -172,10 +174,10 @@ If a wait fails or returns `blocked`, inspect `agent get` and `agent read` befor
 
 ## Orchestrate other agents
 
-Use `agent spawn` to start a worker in one step (split, start, optional team tag, optional prompt). Use `agent send` to message one agent or team, `agent inbox` to read replies, `agent broadcast` for every agent or team, `agent tag` to group agents, and `orchestrate run` for several workers described by a plan file. Use the split/start/prompt steps above when the user asks for a specific pane or a shell that is not an agent.
+Use `agent spawn` to start a worker in one step (split, start, optional team tag, optional prompt). `--slot NAME` and `--env NAME[=VALUE]` work as on `agent start`. Workers you spawn are restricted by the grants you give them with `--grants` (a subset of your own), and every spawn, message, and close is recorded in the audit journal that `orbix audit tail` prints and `orbix audit verify` checks. Use `agent send` to message one agent or team, `agent inbox` to read replies, `agent broadcast` for every agent or team, `agent tag` to group agents, and `orchestrate run` for several workers described by a plan file. Use the split/start/prompt steps above when the user asks for a specific pane or a shell that is not an agent.
 
 ```bash
-orbix agent spawn <name> --kind <kind> [--model <model>] [--pane <id>] [--cwd <dir>] [--direction right|down] [--tab <id>] [--focus] [--team <team>] [--prompt <text>] [--wait] [--timeout <ms>] [-- <agent-args...>]
+orbix agent spawn <name> --kind <kind> [--model <model>] [--slot <name>] [--env NAME[=VALUE]] [--grants read,write,...] [--pane <id>] [--cwd <dir>] [--direction right|down] [--tab <id>] [--focus] [--team <team>] [--prompt <text>] [--wait] [--timeout <ms>] [-- <agent-args...>]
 orbix agent kinds [--json]
 orbix agent send <to> "<message>" [--team] [--no-inject] [--interrupt] [--wait] [--timeout <ms>]
 orbix agent inbox [--all] [--wait] [--timeout <ms>] [--json]
@@ -203,6 +205,8 @@ The recipient sees `[message from <sender>] <body>`. Replies are ordinary messag
 A plan file has `workers` (unique `name`, `kind`, non-empty `task`; optional `model`, `cwd`, `args`, `worktree`) and optional `team`, `layout` (`auto`|`right`|`down`, default `auto`), `wait` (default `true`), `timeout` (ms). `orchestrate run` validates the plan before creating anything, then prints a report keyed by worker name; each has `state`, `reply`, `reply_source` (`inbox` or `read`), and `error`. A `blocked` worker keeps its task queued and reports `state: "blocked"`; a worker with no turn within 5 s of injection counts as settled. Run `status` is `running`, `done`, `timed_out`, `stopped`, or `failed` (a worker could not be spawned; exit 1 with `orchestrate_spawn_failed`).
 
 - A `timeout` or `agent_prompt_stalled` does not mean the message was not delivered; read the agent before resending.
+- Run `orbix worktree list --json` and `orbix worktree prune --dry-run --json` before a real `worktree prune`: the dry run lists the merged `orchestrate`/`night` checkouts a prune would remove, and never deletes anything.
+- `orbix pane resume <pane> --dry-run` shows the command a program reported over OSC 7577 without typing it; run it without `--dry-run` only when the user asked to resume that program.
 - Use `orchestrate stop` to clean up a run; it closes only the panes that run created, a worktree worker's root pane included (`errors` reports `confirmation_required` when the server refuses). Close nothing else.
 - Inboxes, teams, models, and runs live in server memory and are forgotten on restart.
 
