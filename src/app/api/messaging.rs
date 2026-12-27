@@ -603,8 +603,9 @@ impl App {
     }
 
     /// `agent.mail_take`: a pane's own hook takes the mail spooled for it. The
-    /// spool is emptied before the answer, so each message is handed out once;
-    /// the request itself is the journal line.
+    /// messages are handed out and kept in a `.taking` file until the hook
+    /// acknowledges with `ack`, so a hook that dies in between hands them out
+    /// again instead of losing them; the request itself is the journal line.
     pub(super) fn handle_agent_mail_take(
         &mut self,
         id: String,

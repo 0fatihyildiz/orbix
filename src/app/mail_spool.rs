@@ -22,7 +22,10 @@ pub(crate) struct SpooledMail {
     pub count: usize,
 }
 
-/// `<pane id with : replaced by ->.jsonl`: the hooks compute the same name.
+/// `<pane id with : replaced by ->.jsonl`: the server alone reads and writes it;
+/// hooks reach it through `agent.mail_take`. `pane_id` is public (`w1:p2`) and
+/// only unique inside one server, so the spool lives under a per-session
+/// directory.
 pub(crate) fn spool_file(dir: &std::path::Path, pane_id: &str) -> PathBuf {
     dir.join(format!("{}.jsonl", pane_id.replace(':', "-")))
 }
