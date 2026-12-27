@@ -782,7 +782,7 @@ Each tool returns the CLI's JSON envelope as text. A failed command is a tool er
 | `orbix_agent_wait` | `target`, `until?`, `timeout_ms?` | `orbix agent wait <target>` |
 | `orbix_agent_prompt` | `target`, `text`, `wait?`, `until?`, `timeout_ms?` | `orbix agent prompt <target> <text>` |
 | `orbix_agent_spawn` | `name`, `kind`, `model?`, `cwd?`, `direction?`, `tab?`, `pane?`, `team?`, `prompt?`, `wait?`, `timeout_ms?`, `args?` | `orbix agent spawn <name> --kind <kind>` |
-| `orbix_agent_send` | `to`, `text`, `team?`, `no_inject?`, `interrupt?`, `wait?`, `timeout_ms?` | `orbix agent send <to> <text>` |
+| `orbix_agent_send` | `to`, `text`, `team?`, `mode?` (`queue`, `hook`, `steer`), `no_inject?`, `interrupt?`, `wait?`, `timeout_ms?` | `orbix agent send <to> <text> [--mode queue|hook|steer]` |
 | `orbix_agent_inbox` | `all?`, `wait?`, `timeout_ms?` | `orbix agent inbox` |
 | `orbix_agent_broadcast` | `text`, `team?`, `no_inject?`, `interrupt?` | `orbix agent broadcast <text>` |
 | `orbix_agent_tag` | `target`, `team` or `clear` | `orbix agent tag <target>` |
