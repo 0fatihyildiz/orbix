@@ -706,6 +706,41 @@ fn handle_request(
         });
     }
 
+    // Slot directories live beside the server's config file, so the api server lists
+    // them without the app.
+    if let Method::AgentSlots(params) = &request.method {
+        return match crate::agent_env::list_slots(
+            &crate::config::config_dir().join("slots"),
+            params.kind.as_deref(),
+        )
+        {
+            Ok(slots) => serde_json::to_string(&SuccessResponse {
+                id: request.id,
+                result: ResponseResult::AgentSlots {
+                    slots: slots
+                        .into_iter()
+                        .map(|slot| crate::api::schema::AgentSlotInfo {
+                            kind: slot.kind,
+                            name: slot.name,
+                            path: slot.dir.display().to_string(),
+                            size_bytes: slot.size_bytes,
+                            last_used_ms: slot.last_used_ms,
+                        })
+                        .collect(),
+                },
+            })
+            .unwrap_or_else(|_| {
+                r#"{"id":"","error":{"code":"internal_error","message":"failed to encode response"}}"#
+                    .to_string()
+            }),
+            Err(err) => error_response_json(
+                request.id,
+                "agent_slots_failed",
+                format!("failed to list agent slots: {err}"),
+            ),
+        };
+    }
+
     // The catalog is compiled into the binary, so the api server answers without the app.
     if matches!(&request.method, Method::AgentKinds(_)) {
         return serde_json::to_string(&SuccessResponse {

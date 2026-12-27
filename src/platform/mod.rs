@@ -629,16 +629,28 @@ pub(crate) fn is_powershell_process_name(name: &str) -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+/// `argv` as one command line for the pane's shell. `env` adds assignments ahead of it;
+/// PowerShell restores its own session variables once the launched program exits.
 pub(crate) fn interactive_unix_shell_command(
     argv: &[String],
     shell_name: &str,
     quote_posix_arg: fn(&str) -> String,
+    env: Option<&crate::agent_env::LaunchEnv>,
 ) -> Option<String> {
-    let quote = if is_powershell_process_name(shell_name) {
-        quote_powershell_arg
-    } else {
-        quote_posix_arg
-    };
+    if is_powershell_process_name(shell_name) {
+        let body = join_shell_command(argv, quote_powershell_arg)?;
+        return Some(match env {
+            None => body,
+            Some(env) => env.powershell_command(body),
+        });
+    }
+    match env {
+        None => join_shell_command(argv, quote_posix_arg),
+        Some(env) => env.posix_command(argv, quote_posix_arg),
+    }
+}
+
+pub(crate) fn join_shell_command(argv: &[String], quote: fn(&str) -> String) -> Option<String> {
     let mut parts = argv.iter();
     let mut command = quote(parts.next()?);
     for part in parts {
@@ -646,6 +658,23 @@ pub(crate) fn interactive_unix_shell_command(
         command.push_str(&quote(part));
     }
     Some(command)
+}
+
+/// Makes `path` (and any missing parent) private to the current user. Existing directories
+/// keep their mode; Windows has no per-directory mode and only creates the directory.
+#[cfg(unix)]
+pub(crate) fn create_private_dir(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn create_private_dir(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)
 }
 
 pub(crate) fn quote_powershell_arg(value: &str) -> String {
@@ -974,12 +1003,26 @@ mod tests {
             "@options".into(),
         ];
         assert_eq!(
-            interactive_shell_command(&argv, "bash").as_deref(),
+            interactive_shell_command(&argv, "bash", None).as_deref(),
             Some("pi '' 'two words' 'a'\\''b' '$HOME' 'semi;colon' @options")
         );
         assert_eq!(
-            interactive_shell_command(&argv, "pwsh").as_deref(),
+            interactive_shell_command(&argv, "pwsh", None).as_deref(),
             Some("pi '' 'two words' 'a''b' '$HOME' 'semi;colon' '@options'")
+        );
+        let env = crate::agent_env::LaunchEnv {
+            assignments: vec![(
+                "CLAUDE_CONFIG_DIR".into(),
+                "/home/me/slots/claude/work".into(),
+            )],
+        };
+        assert_eq!(
+            interactive_shell_command(&["claude".into()], "bash", Some(&env)).as_deref(),
+            Some("env CLAUDE_CONFIG_DIR=/home/me/slots/claude/work claude")
+        );
+        assert_eq!(
+            interactive_shell_command(&["claude".into()], "pwsh", Some(&env)).as_deref(),
+            Some("$orbix_env_0 = $env:CLAUDE_CONFIG_DIR; $env:CLAUDE_CONFIG_DIR = /home/me/slots/claude/work; try { claude } finally { [Environment]::SetEnvironmentVariable(CLAUDE_CONFIG_DIR, $orbix_env_0); }")
         );
     }
 

@@ -12,6 +12,7 @@ use crate::api::schema::{
 };
 use crate::api::server::{dispatch_to_app_with_timeout, APP_RESPONSE_TIMEOUT};
 use crate::api::ApiRequestSender;
+use crate::app::agents::StartedAgent;
 
 /// Matches the CLI's `agent start` window for a pane shell that is still initializing.
 const PANE_SHELL_READINESS_RETRY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -39,6 +40,7 @@ pub(crate) fn spawn_agent(
         caller_pane_id,
         grants,
         team,
+        slot,
         ..
     } = params;
     let direction = direction.unwrap_or(SplitDirection::Right);
@@ -89,9 +91,10 @@ pub(crate) fn spawn_agent(
         model,
         pane_id: pane.pane_id.clone(),
         args,
+        slot,
         timeout_ms,
     };
-    let (agent, argv) = match start_agent_in_pane(&request_id, &pane, start_params, team, api_tx) {
+    let started = match start_agent_in_pane(&request_id, &pane, start_params, team, api_tx) {
         Ok(started) => started,
         Err(response) => {
             // The split was ours alone; a failed start must not leave a stray pane behind.
@@ -108,7 +111,13 @@ pub(crate) fn spawn_agent(
     };
     encode_success(
         request_id,
-        ResponseResult::AgentSpawned { pane, agent, argv },
+        ResponseResult::AgentSpawned {
+            pane,
+            agent: started.agent,
+            argv: started.argv,
+            slot: started.slot,
+            slot_dir: started.slot_dir,
+        },
     )
 }
 
@@ -120,10 +129,21 @@ pub(super) fn start_agent_in_pane(
     params: AgentStartParams,
     team: Option<String>,
     api_tx: &ApiRequestSender,
-) -> Result<(crate::api::schema::AgentInfo, Vec<String>), String> {
-    let (agent, argv) = match start_when_shell_ready(request_id, pane, params, api_tx)? {
-        ResponseResult::AgentStarted { agent, argv } => (agent, argv),
-        _ => return Err(unexpected_response(request_id, "agent.start")),
+) -> Result<StartedAgent, String> {
+    let ResponseResult::AgentStarted {
+        agent,
+        argv,
+        slot,
+        slot_dir,
+    } = start_when_shell_ready(request_id, pane, params, api_tx)?
+    else {
+        return Err(unexpected_response(request_id, "agent.start"));
+    };
+    let started = StartedAgent {
+        agent,
+        argv,
+        slot,
+        slot_dir,
     };
     match team {
         Some(team) => {
@@ -131,16 +151,20 @@ pub(super) fn start_agent_in_pane(
                 request_id,
                 "tag",
                 Method::AgentTag(crate::api::schema::AgentTagParams {
-                    target: agent.name.clone().unwrap_or_else(|| pane.pane_id.clone()),
+                    target: started
+                        .agent
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| pane.pane_id.clone()),
                     team: Some(team),
                 }),
                 api_tx,
             )? {
-                ResponseResult::AgentInfo { agent } => Ok((agent, argv)),
+                ResponseResult::AgentInfo { agent } => Ok(StartedAgent { agent, ..started }),
                 _ => Err(unexpected_response(request_id, "agent.tag")),
             }
         }
-        None => Ok((agent, argv)),
+        None => Ok(started),
     }
 }
 

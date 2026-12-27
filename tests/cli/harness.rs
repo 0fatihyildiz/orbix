@@ -303,6 +303,56 @@ pub(super) fn spawn_orbix_with_env(
     config_toml: &str,
     envs: &[(&str, &str)],
 ) -> SpawnedOrbix {
+    spawn_orbix_configured(
+        config_home,
+        runtime_dir,
+        socket_path,
+        |cmd| {
+            if let Some(path) = path_override {
+                cmd.env("PATH", path);
+            }
+        },
+        config_toml,
+        envs,
+    )
+}
+
+/// Starts the server with `bin` ahead of the inherited `PATH`, so fake agents sit next to
+/// the real `sh` and `env` that launch lines typed into panes rely on.
+pub(super) fn spawn_orbix_with_bin_ahead(
+    config_home: &Path,
+    runtime_dir: &Path,
+    socket_path: &Path,
+    bin: &Path,
+    config_toml: &str,
+) -> SpawnedOrbix {
+    spawn_orbix_configured(
+        config_home,
+        runtime_dir,
+        socket_path,
+        |cmd| {
+            let inherited = std::env::var_os("PATH").unwrap_or_default();
+            cmd.env(
+                "PATH",
+                std::env::join_paths(
+                    std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&inherited)),
+                )
+                .expect("PATH components are joinable"),
+            );
+        },
+        config_toml,
+        &[],
+    )
+}
+
+fn spawn_orbix_configured(
+    config_home: &Path,
+    runtime_dir: &Path,
+    socket_path: &Path,
+    configure: impl FnOnce(&mut CommandBuilder),
+    config_toml: &str,
+    envs: &[(&str, &str)],
+) -> SpawnedOrbix {
     fs::create_dir_all(config_home.join(app_dir_name())).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -337,9 +387,7 @@ pub(super) fn spawn_orbix_with_env(
     for (key, value) in envs {
         cmd.env(key, value);
     }
-    if let Some(path) = path_override {
-        cmd.env("PATH", path);
-    }
+    configure(&mut cmd);
 
     let child = pair.slave.spawn_command(cmd).unwrap();
     register_spawned_orbix_pid(child.process_id());

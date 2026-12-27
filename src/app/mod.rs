@@ -481,6 +481,7 @@ impl App {
 
         let worktree_directory =
             crate::worktree::expand_tilde_absolute_path(&config.worktrees.directory);
+        let slots_directory = crate::config::config_dir().join("slots");
 
         info!(
             pane_scrollback_limit_bytes = config.advanced.scrollback_limit_bytes,
@@ -525,6 +526,7 @@ impl App {
             should_quit: false,
             request_client_config_reload: false,
             worktree_directory,
+            slots_directory,
             latest_release_notes,
             product_announcement: startup_product_announcement.map(|announcement| {
                 state::ProductAnnouncementState {
@@ -3009,6 +3011,7 @@ mod tests {
                 model: None,
                 pane_id,
                 args: Vec::new(),
+                slot: None,
                 timeout_ms: Some(1_000),
             }),
         });
@@ -3052,6 +3055,7 @@ mod tests {
                 model: None,
                 pane_id: pane_id.clone(),
                 args: vec!["resume".into(), "codex-session".into()],
+                slot: None,
                 timeout_ms: Some(4_000),
             }),
         };

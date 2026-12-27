@@ -101,15 +101,40 @@ fn agent_start_and_prompt_requests_round_trip() {
             model: None,
             pane_id: "w1:p2".into(),
             args: vec!["--no-session".into()],
+            slot: Some("work".into()),
             timeout_ms: Some(30_000),
         }),
     };
     let start_json = serde_json::to_value(&start).unwrap();
     assert_eq!(start_json["method"], "agent.start");
     assert_eq!(start_json["params"]["pane_id"], "w1:p2");
+    assert_eq!(start_json["params"]["slot"], "work");
     assert_eq!(
-        serde_json::from_value::<Request>(start_json).unwrap(),
+        serde_json::from_value::<Request>(start_json.clone()).unwrap(),
         start
+    );
+    let mut without_slot = start_json.clone();
+    without_slot["params"]
+        .as_object_mut()
+        .unwrap()
+        .remove("slot");
+    assert_eq!(
+        serde_json::from_value::<Request>(without_slot).unwrap(),
+        Request {
+            id: "start".into(),
+            method: Method::AgentStart(AgentStartParams {
+                slot: None,
+                ..AgentStartParams {
+                    name: "reviewer".into(),
+                    kind: "pi".into(),
+                    model: None,
+                    pane_id: "w1:p2".into(),
+                    args: vec!["--no-session".into()],
+                    slot: Some("work".into()),
+                    timeout_ms: Some(30_000),
+                }
+            })
+        }
     );
 
     let prompt = Request {

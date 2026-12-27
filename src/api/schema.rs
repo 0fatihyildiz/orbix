@@ -161,6 +161,7 @@ operations::define_operations! {
     TokenCreate(TokenCreateParams) => "token.create", false, false;
     TokenList(EmptyParams) => "token.list", false, false;
     TokenRevoke(TokenTarget) => "token.revoke", false, false;
+    AgentSlots(AgentSlotsParams) => "agent.slots", false, false;
 }
 
 #[cfg(test)]

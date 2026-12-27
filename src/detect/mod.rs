@@ -200,6 +200,37 @@ pub fn interactive_agent_model_flag(agent: Agent) -> Option<AgentModelFlag> {
     })
 }
 
+/// Environment variables that move the kind's configuration home (settings, credentials,
+/// sessions) to another directory. Only kinds whose own documentation names such a
+/// variable are listed; the others cannot use identity slots.
+pub fn agent_config_dir_envs(agent: Agent) -> Option<&'static [&'static str]> {
+    match agent {
+        Agent::Claude => Some(&["CLAUDE_CONFIG_DIR"]),
+        Agent::Codex => Some(&["CODEX_HOME"]),
+        Agent::Gemini => Some(&["GEMINI_CLI_HOME"]),
+        Agent::GithubCopilot => Some(&["COPILOT_HOME"]),
+        Agent::Pi => Some(&["PI_CODING_AGENT_DIR"]),
+        Agent::Kimi => Some(&["KIMI_SHARE_DIR"]),
+        Agent::Cline => Some(&["CLINE_DIR", "CLINE_DATA_DIR"]),
+        Agent::Kiro => Some(&["KIRO_HOME"]),
+        Agent::Qwen => Some(&["QWEN_HOME"]),
+        Agent::Letta => Some(&["LETTA_CONFIG_DIR"]),
+        Agent::Grok => Some(&["GROK_HOME"]),
+        Agent::Hermes => Some(&["HERMES_HOME"]),
+        Agent::Cursor
+        | Agent::Devin
+        | Agent::Antigravity
+        | Agent::Omp
+        | Agent::Mastracode
+        | Agent::OpenCode
+        | Agent::Droid
+        | Agent::Amp
+        | Agent::Kilo
+        | Agent::Qodercli
+        | Agent::Maki
+        | Agent::Muse => None,
+    }
+}
 pub fn interactive_agent_executable(agent: Agent) -> &'static str {
     match agent {
         Agent::Pi => "pi",
@@ -1191,6 +1222,30 @@ mod tests {
         assert_eq!(env(Agent::Codex), None);
         assert_eq!(env(Agent::Pi), None);
     }
+
+    #[test]
+    fn config_dir_variables_name_only_documented_configuration_homes() {
+        assert_eq!(
+            agent_config_dir_envs(Agent::Claude),
+            Some(&["CLAUDE_CONFIG_DIR"][..])
+        );
+        assert_eq!(
+            agent_config_dir_envs(Agent::Codex),
+            Some(&["CODEX_HOME"][..])
+        );
+        assert_eq!(
+            agent_config_dir_envs(Agent::Cline),
+            Some(&["CLINE_DIR", "CLINE_DATA_DIR"][..])
+        );
+        for agent in [Agent::Cursor, Agent::OpenCode, Agent::Kilo, Agent::Droid] {
+            assert_eq!(
+                agent_config_dir_envs(agent),
+                None,
+                "{agent:?} has no documented home variable"
+            );
+        }
+    }
+
     #[test]
     fn canonical_agent_labels_are_strict() {
         assert_eq!(parse_canonical_agent_label("claude-code"), None);

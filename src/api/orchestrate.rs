@@ -469,6 +469,7 @@ fn spawn_worker(
         model: worker.model.clone(),
         pane_id: String::new(),
         args: worker.args.clone(),
+        slot: None,
         timeout_ms: Some(startup_timeout_ms),
     };
     let (pane, workspace_id, worktree_path) = match &worker.worktree {
@@ -542,6 +543,7 @@ fn spawn_worker(
                     args: worker.args.clone(),
                     caller_pane_id,
                     team: team.clone(),
+                    slot: None,
                     prompt: None,
                     wait: false,
                 },

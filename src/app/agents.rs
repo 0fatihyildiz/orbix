@@ -13,6 +13,17 @@ const INVALID_AGENT_TIMEOUT_MESSAGE: &str =
 const INVALID_AGENT_NAME_MESSAGE: &str = "agent name must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
 
 pub(crate) const INVALID_AGENT_TEAM_MESSAGE: &str = "agent team must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
+const INVALID_AGENT_SLOT_MESSAGE: &str = "agent slot must be 1-64 characters of letters, digits, '-', '_' or '.' and must not start with '.'";
+
+/// An agent whose launch line was queued into its pane's shell.
+#[derive(Debug)]
+pub(crate) struct StartedAgent {
+    pub agent: crate::api::schema::AgentInfo,
+    /// The agent's own argv, without the environment Orbix types ahead of it.
+    pub argv: Vec<String>,
+    pub slot: Option<String>,
+    pub slot_dir: Option<String>,
+}
 
 /// Teams share the agent-name grammar so they are safe to type as `--team` values.
 pub(crate) fn valid_agent_team(name: &str) -> bool {
@@ -171,13 +182,17 @@ impl App {
     pub(super) fn start_agent(
         &mut self,
         params: AgentStartParams,
-    ) -> Result<(crate::api::schema::AgentInfo, Vec<String>), AgentStartError> {
+    ) -> Result<StartedAgent, AgentStartError> {
         let name = params.name;
         if !valid_agent_name(&name) {
             return Err(AgentStartError::InvalidName);
         }
         let Some(kind) = crate::detect::parse_agent_label(&params.kind) else {
             return Err(AgentStartError::UnsupportedKind(params.kind));
+        };
+        let slot = match params.slot.as_deref() {
+            Some(slot) => Some(self.prepare_agent_slot(kind, slot)?),
+            None => None,
         };
         let model_flag = match params.model.as_deref() {
             Some("") => return Err(AgentStartError::InvalidModel),
@@ -234,8 +249,22 @@ impl App {
             argv.extend([model_flag.flag.to_string(), model.to_string()]);
         }
         argv.extend(params.args);
-        let command = crate::platform::interactive_shell_command(&argv, &shell_name)
-            .ok_or(AgentStartError::InvalidArgument)?;
+        let env = match slot.as_ref() {
+            Some(slot) => crate::agent_env::LaunchEnv {
+                assignments: slot
+                    .envs
+                    .iter()
+                    .map(|name| ((*name).to_string(), slot.dir.display().to_string()))
+                    .collect(),
+            },
+            None => crate::agent_env::LaunchEnv::default(),
+        };
+        let command = crate::platform::interactive_shell_command(
+            &argv,
+            &shell_name,
+            slot.as_ref().map(|_| &env),
+        )
+        .ok_or(AgentStartError::InvalidArgument)?;
         let bytes = crate::app::api_helpers::encode_api_submission(runtime, &command);
         let timeout = Duration::from_millis(
             params
@@ -271,7 +300,42 @@ impl App {
         let agent = self
             .agent_info(ws_idx, pane_id)
             .ok_or(AgentStartError::TargetUnavailable(params.pane_id))?;
-        Ok((agent, argv))
+        Ok(StartedAgent {
+            agent,
+            argv,
+            slot: slot.as_ref().map(|slot| slot.name.clone()),
+            slot_dir: slot.map(|slot| slot.dir.display().to_string()),
+        })
+    }
+
+    /// Resolves `--slot`: the kind's configuration-home variable and a private directory
+    /// for it under `<config_dir>/slots/<kind>/<slot>/`.
+    fn prepare_agent_slot(
+        &self,
+        kind: crate::detect::Agent,
+        slot: &str,
+    ) -> Result<PreparedAgentSlot, AgentStartError> {
+        let Some(envs) = crate::detect::agent_config_dir_envs(kind) else {
+            return Err(AgentStartError::SlotUnsupported(
+                crate::detect::agent_label(kind).to_string(),
+            ));
+        };
+        let prepared = crate::agent_env::prepare_slot(
+            crate::detect::agent_label(kind),
+            slot,
+            &self.state.slots_directory,
+        )
+        .map_err(|err| match err {
+            crate::agent_env::SlotError::InvalidName => AgentStartError::InvalidSlot,
+            crate::agent_env::SlotError::Unavailable => {
+                AgentStartError::SlotUnavailable(slot.to_string())
+            }
+        })?;
+        Ok(PreparedAgentSlot {
+            name: prepared.name,
+            dir: prepared.dir,
+            envs,
+        })
     }
 
     pub(super) fn agent_start_error_body(
@@ -294,6 +358,20 @@ impl App {
             AgentStartError::InvalidModel => crate::api::schema::ErrorBody {
                 code: "invalid_agent_model".into(),
                 message: "agent model must not be empty".into(),
+            },
+            AgentStartError::InvalidSlot => crate::api::schema::ErrorBody {
+                code: "invalid_agent_slot".into(),
+                message: INVALID_AGENT_SLOT_MESSAGE.into(),
+            },
+            AgentStartError::SlotUnsupported(kind) => crate::api::schema::ErrorBody {
+                code: "agent_slot_unsupported".into(),
+                message: format!(
+                    "agent kind {kind} does not document a configuration directory variable; identity slots are unavailable"
+                ),
+            },
+            AgentStartError::SlotUnavailable(slot) => crate::api::schema::ErrorBody {
+                code: "agent_slot_unavailable".into(),
+                message: format!("agent slot directory for {slot} could not be created"),
             },
             AgentStartError::InvalidArgument => crate::api::schema::ErrorBody {
                 code: "invalid_agent_argument".into(),
@@ -500,11 +578,20 @@ fn live_runtime_agent(runtime: &crate::terminal::TerminalRuntime) -> Option<crat
         })
 }
 
+struct PreparedAgentSlot {
+    name: String,
+    dir: std::path::PathBuf,
+    envs: &'static [&'static str],
+}
+
 pub(super) enum AgentStartError {
     InvalidName,
     UnsupportedKind(String),
     ModelUnsupported(String),
     InvalidModel,
+    InvalidSlot,
+    SlotUnsupported(String),
+    SlotUnavailable(String),
     InvalidArgument,
     InvalidTimeout,
     TargetNotFound(String),
@@ -575,6 +662,7 @@ mod tests {
             model: model.map(str::to_owned),
             pane_id: pane_id.into(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            slot: None,
             timeout_ms: Some(10_000),
         }
     }
@@ -591,9 +679,10 @@ mod tests {
             ))
             .map_err(|err| app.agent_start_error_body(err))
             .unwrap_or_else(|err| panic!("codex accepts a model: {}", err.code));
-        assert_eq!(started.1, ["codex", "--model", "gpt-5.1", "--full-auto"]);
-        assert_eq!(started.0.model.as_deref(), Some("gpt-5.1"));
-        assert_eq!(started.0.team, None);
+        assert_eq!(started.argv, ["codex", "--model", "gpt-5.1", "--full-auto"]);
+        assert_eq!(started.agent.model.as_deref(), Some("gpt-5.1"));
+        assert_eq!(started.agent.team, None);
+        assert_eq!((started.slot, started.slot_dir), (None, None));
     }
 
     #[tokio::test]
@@ -603,8 +692,8 @@ mod tests {
             .start_agent(start_params(&pane_id, "pi", None, &["--no-session"]))
             .ok()
             .expect("pi starts without a model");
-        assert_eq!(started.1, ["pi", "--no-session"]);
-        assert_eq!((started.0.model, started.0.team), (None, None));
+        assert_eq!(started.argv, ["pi", "--no-session"]);
+        assert_eq!((started.agent.model, started.agent.team), (None, None));
     }
 
     #[tokio::test]
@@ -615,6 +704,70 @@ mod tests {
             .expect_err("mastracode has no model flag");
         let body = app.agent_start_error_body(err);
         assert_eq!(body.code, "agent_model_unsupported");
+    }
+
+    #[tokio::test]
+    async fn start_agent_with_a_slot_moves_the_configuration_home() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (mut app, pane_id, mut bytes) = app_with_shell_pane();
+        let base = std::env::temp_dir().join(format!("orbix-start-slot-{}", std::process::id()));
+        app.state.slots_directory = base.join("slots");
+        let mut params = start_params(&pane_id, "codex", Some("gpt-5.1"), &["resume"]);
+        params.slot = Some("work".into());
+        let started = app.start_agent(params).unwrap_or_else(|err| {
+            panic!(
+                "codex starts in a slot: {}",
+                app.agent_start_error_body(err).code
+            )
+        });
+        assert_eq!(started.argv, ["codex", "--model", "gpt-5.1", "resume"]);
+        assert_eq!(started.slot.as_deref(), Some("work"));
+        let expected_dir = crate::worktree::canonical_or_original(
+            &app.state.slots_directory.join("codex").join("work"),
+        );
+        assert_eq!(started.slot_dir, Some(expected_dir.display().to_string()));
+        let mode = std::fs::metadata(&expected_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+        let typed = String::from_utf8_lossy(&bytes.try_recv().unwrap()).into_owned();
+        assert!(
+            typed.contains(&format!(
+                "env CODEX_HOME={} codex --model gpt-5.1 resume\r",
+                expected_dir.display()
+            )),
+            "typed {typed:?}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn start_agent_rejects_slots_the_kind_or_name_cannot_serve() {
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
+        let mut params = start_params(&pane_id, "cursor", None, &[]);
+        params.slot = Some("work".into());
+        let err = app
+            .start_agent(params)
+            .expect_err("cursor documents no home variable");
+        let body = app.agent_start_error_body(err);
+        assert_eq!(body.code, "agent_slot_unsupported");
+        assert!(body.message.contains("cursor"));
+
+        let mut params = start_params(&pane_id, "codex", None, &[]);
+        params.slot = Some("../escape".into());
+        let err = app.start_agent(params).expect_err("path in slot");
+        assert_eq!(app.agent_start_error_body(err).code, "invalid_agent_slot");
+        assert_eq!(
+            app.state
+                .terminals
+                .values()
+                .filter(|t| t.agent_name.is_some())
+                .count(),
+            0
+        );
     }
 
     #[tokio::test]

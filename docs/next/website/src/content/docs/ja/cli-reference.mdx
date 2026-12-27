@@ -362,6 +362,7 @@ orbix pane report-metadata <pane_id> \
 ```bash
 orbix agent list
 orbix agent kinds [--json]
+orbix agent slots [--kind KIND] [--json]
 orbix agent get <target>
 orbix agent grants <target> [--json]
 orbix agent read <target> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi]
@@ -377,8 +378,8 @@ orbix agent rename <target> <name>|--clear
 orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
 orbix agent attach <target> [--takeover]
-orbix agent start <name> --kind KIND [--model MODEL] --pane ID [--timeout MS] [-- <agent-args...>]
-orbix agent spawn <name> --kind KIND [--model MODEL] [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
+orbix agent start <name> --kind KIND [--model MODEL] [--slot NAME] --pane ID [--timeout MS] [-- <agent-args...>]
+orbix agent spawn <name> --kind KIND [--model MODEL] [--slot NAME] [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
 orbix agent tag <target> --team TEAM|--clear
 orbix agent explain <target> [--json|--verbose]
 orbix agent explain --file PATH --agent LABEL [--json|--verbose]
@@ -393,7 +394,9 @@ orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--worksp
 
 `--model MODEL` は、kind 固有のモデルフラグと値を、`--` の後の引数より前にエージェントコマンドへ追加します: `claude --model sonnet`、`codex --model gpt-5.1`、`gemini --model gemini-3-pro`、`opencode --model anthropic/claude-sonnet-4-5`。Orbix は値をそのまま渡し、モデル ID は検証しません。起動したエージェントの `model` は `agent list`、`agent get`、`agent_started` レスポンスに現れます。`mastracode` にはモデルフラグがないため、`--model` を渡すと `agent_model_unsupported` を返します。
 
-`orbix agent kinds` は、対応する各 kind の実行ファイル、固有のモデルフラグ、その kind の CLI がデフォルトモデルとして読む環境変数（たとえば `claude` なら `ANTHROPIC_MODEL`）を一覧にします。`-` は該当しない kind を表します。`--json` は `agent.kinds` ソケットメソッドと同じカタログを返し、`kinds[].model_flag` と `kinds[].default_model_env` は存在しない場合 `null` です。
+`orbix agent kinds` は、対応する各 kind の実行ファイル、固有のモデルフラグ、その kind の CLI がデフォルトモデルとして読む環境変数（たとえば `claude` なら `ANTHROPIC_MODEL`）、そして設定ホームを移動させる環境変数（`claude` なら `CLAUDE_CONFIG_DIR`、`codex` なら `CODEX_HOME`、`pi` なら `PI_CODING_AGENT_DIR`。`cline` は 2 つ）を一覧にします。`-` は該当しない kind を表します。`--json` は `agent.kinds` ソケットメソッドと同じカタログを返し、`kinds[].model_flag` と `kinds[].default_model_env` は存在しない場合 `null`、`kinds[].config_dir_envs` は kind が持たない場合省略されます。
+
+`agent start --slot NAME`（および `agent spawn`）は、エージェントに専用の ID を与えます。Orbix は `<config_dir>/slots/<kind>/<NAME>/` をモード `0700` で作成し、その kind の設定ホーム用環境変数（`kinds[].config_dir_envs`）をこのディレクトリに向けてエージェントを起動するため、設定・資格情報・セッションがスロットごとに分かれます。スロット名は英数字・`-`・`_`・`.` の 1〜64 文字で、`.` で始まる名前は使えません。それ以外は `invalid_agent_slot` を返します。ホーム用変数が文書化されていない kind（`cursor`、`devin`、`agy`、`omp`、`mastracode`、`opencode`、`droid`、`amp`、`kilo`、`qodercli`、`maki`、`muse`）は `agent_slot_unsupported` を返します。`agent_started` と `agent_spawned` の結果は `slot` と `slot_dir` を報告します。`agent slots` は各スロットディレクトリを再帰的な合計サイズと最新ファイルの時刻（`last_used_ms`、Unix ミリ秒）とともに、最近使ったものから順に一覧します。`--kind` で 1 つの kind に絞り込み、テキスト出力はタブ区切りの `kind`、`name`、`bytes`、`last used`、`path` です。
 
 `agent spawn` は、調整役のエージェントが手で入力する分割 → 起動の手順を一発にしたものです。呼び出し元ペイン（`ORBIX_PANE_ID`）の隣、または `--pane ID` の隣、または `--tab ID` のフォーカスされたペインの隣に分割し、`--cwd DIR` の指定がない限りそのペインの作業ディレクトリを引き継ぎ、`--direction down` がなければ右に分割し、`--focus` を付けない限りフォーカスを移しません。続けて `agent start` と同じ規則（同じ `--model`、`--timeout`、`--` 引数の扱い）でエージェントを起動し、入力可能になるまで待って、`--prompt TEXT` があれば送信します。`--wait` を追加すると `agent prompt --wait` と同じ `agent_prompt_stalled`/`timeout` の結果でそのプロンプトが落ち着くまで待ちます。起動に失敗すると、作成したペインは再び閉じられます。レスポンスは `agent_spawned` で、新しい `pane`、起動した `agent`、起動した `argv` を含みます。
 

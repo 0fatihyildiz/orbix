@@ -93,6 +93,7 @@ fn start_request(pane_id: &str, argument: &str) -> Request {
             model: None,
             pane_id: pane_id.into(),
             args: vec!["resume".into(), argument.into()],
+            slot: None,
             timeout_ms: Some(10_000),
         }),
     }

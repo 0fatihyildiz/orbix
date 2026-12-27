@@ -1487,6 +1487,18 @@
           ],
           "type": "object"
         },
+        "AgentSlotsParams": {
+          "properties": {
+            "kind": {
+              "description": "Only slots of this kind; every kind when absent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "AgentSpawnParams": {
           "properties": {
             "args": {
@@ -1552,6 +1564,13 @@
                 "null"
               ]
             },
+            "slot": {
+              "description": "Identity slot, as for `agent.start`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "tab_id": {
               "description": "Split the focused pane of this tab instead of `pane_id`/`caller_pane_id`.",
               "type": [
@@ -1604,6 +1623,13 @@
             },
             "pane_id": {
               "type": "string"
+            },
+            "slot": {
+              "description": "Identity slot: the kind's configuration home is moved to `<config_dir>/slots/<kind>/<slot>/`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "timeout_ms": {
               "description": "Startup timeout in milliseconds. Values must be greater than 3000 and at most 300000.",
@@ -7073,6 +7099,22 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.slots",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentSlotsParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -7484,6 +7526,13 @@
         "AgentKindInfo": {
           "description": "One supported interactive agent kind and how it selects a model.",
           "properties": {
+            "config_dir_envs": {
+              "description": "Variables that move the kind's configuration home, which `--slot` sets. Empty for kinds\nthat document none; those reject `--slot` with `agent_slot_unsupported`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "default_model_env": {
               "description": "Environment variable the kind's own CLI reads for its default model, when it has one.",
               "type": [
@@ -7701,6 +7750,42 @@
             "path"
           ],
           "type": "string"
+        },
+        "AgentSlotInfo": {
+          "description": "One identity slot directory created by `agent start --slot`.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "last_used_ms": {
+              "description": "Modification time of the newest file inside the slot, in milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "size_bytes": {
+              "description": "Total size of the files inside the slot.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "path",
+            "size_bytes"
+          ],
+          "type": "object"
         },
         "AgentStatus": {
           "enum": [
@@ -10678,6 +10763,20 @@
                   },
                   "type": "array"
                 },
+                "slot": {
+                  "description": "Identity slot name, when the agent was started with `--slot`.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "slot_dir": {
+                  "description": "The slot's configuration home directory.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "type": {
                   "const": "agent_started",
                   "type": "string"
@@ -10703,6 +10802,18 @@
                 },
                 "pane": {
                   "$ref": "#/schemas/success_response/$defs/PaneInfo"
+                },
+                "slot": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "slot_dir": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "type": {
                   "const": "agent_spawned",
@@ -11012,6 +11123,25 @@
               "required": [
                 "type",
                 "token"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "slots": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/AgentSlotInfo"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "agent_slots",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "slots"
               ],
               "type": "object"
             },

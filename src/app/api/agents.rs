@@ -91,13 +91,21 @@ impl App {
     }
 
     pub(super) fn handle_agent_start(&mut self, id: String, params: AgentStartParams) -> String {
-        let (agent, argv) = match self.start_agent(params) {
+        let started = match self.start_agent(params) {
             Ok(started) => started,
             Err(err) => return encode_error_body(id, self.agent_start_error_body(err)),
         };
-        self.track_agent_name(&agent);
+        self.track_agent_name(&started.agent);
 
-        encode_success(id, ResponseResult::AgentStarted { agent, argv })
+        encode_success(
+            id,
+            ResponseResult::AgentStarted {
+                agent: started.agent,
+                argv: started.argv,
+                slot: started.slot,
+                slot_dir: started.slot_dir,
+            },
+        )
     }
 
     /// Keeps the grant registry's agent name for a pane in step, so the audit

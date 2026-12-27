@@ -1251,10 +1251,17 @@ fn raw_command_shell(comspec: Option<std::ffi::OsString>) -> std::ffi::OsString 
         .unwrap_or_else(|| r"C:\Windows\System32\cmd.exe".into())
 }
 
-pub(crate) fn interactive_shell_command(argv: &[String], shell_name: &str) -> Option<String> {
+pub(crate) fn interactive_shell_command(
+    argv: &[String],
+    shell_name: &str,
+    env: Option<&crate::agent_env::LaunchEnv>,
+) -> Option<String> {
     let shell_name = shell_name.to_ascii_lowercase();
     let powershell = shell_name.contains("powershell") || shell_name.contains("pwsh");
-    let script = powershell_agent_script(argv)?;
+    let script = match env {
+        None => powershell_agent_script(argv)?,
+        Some(env) => env.powershell_command(powershell_agent_script(argv)?),
+    };
     if powershell {
         Some(script)
     } else {
@@ -3905,7 +3912,7 @@ mod tests {
         let argv = vec!["opencode".into()];
 
         assert_eq!(
-            super::interactive_shell_command(&argv, "powershell.exe").as_deref(),
+            super::interactive_shell_command(&argv, "powershell.exe", None).as_deref(),
             Some("& opencode")
         );
     }
@@ -3924,7 +3931,7 @@ mod tests {
             "a'b".into(),
             "--model".into(),
         ];
-        let command = super::interactive_shell_command(&argv, "cmd.exe").unwrap();
+        let command = super::interactive_shell_command(&argv, "cmd.exe", None).unwrap();
         let encoded = command.split_whitespace().last().unwrap();
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(encoded)
@@ -3989,7 +3996,8 @@ mod tests {
 
         for shell in ["powershell.exe", "cmd.exe"] {
             let no_args_capture = base.join(format!("{shell}-no-args.txt"));
-            let no_args_command = super::interactive_shell_command(&["pi".into()], shell).unwrap();
+            let no_args_command =
+                super::interactive_shell_command(&["pi".into()], shell, None).unwrap();
             let status = run_command(shell, &no_args_command, &no_args_capture);
             assert!(status.success(), "{shell} argument-free command failed");
             assert_eq!(
@@ -4000,7 +4008,7 @@ mod tests {
             );
 
             let capture = base.join(format!("{shell}.txt"));
-            let command = super::interactive_shell_command(&argv, shell).unwrap();
+            let command = super::interactive_shell_command(&argv, shell, None).unwrap();
             let status = run_command(shell, &command, &capture);
             assert!(status.success(), "{shell} command failed");
             assert_eq!(
@@ -4017,7 +4025,7 @@ mod tests {
         .unwrap();
         for shell in ["powershell.exe", "cmd.exe"] {
             let capture = base.join(format!("{shell}-ps1.txt"));
-            let command = super::interactive_shell_command(&argv, shell).unwrap();
+            let command = super::interactive_shell_command(&argv, shell, None).unwrap();
             let status = run_command(shell, &command, &capture);
             assert!(status.success(), "{shell} PowerShell script command failed");
             assert_eq!(

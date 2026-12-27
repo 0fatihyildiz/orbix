@@ -362,6 +362,7 @@ orbix pane report-metadata <pane_id> \
 ```bash
 orbix agent list
 orbix agent kinds [--json]
+orbix agent slots [--kind KIND] [--json]
 orbix agent get <target>
 orbix agent grants <target> [--json]
 orbix agent read <target> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi]
@@ -377,8 +378,8 @@ orbix agent rename <target> <name>|--clear
 orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
 orbix agent attach <target> [--takeover]
-orbix agent start <name> --kind KIND [--model MODEL] --pane ID [--timeout MS] [-- <agent-args...>]
-orbix agent spawn <name> --kind KIND [--model MODEL] [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
+orbix agent start <name> --kind KIND [--model MODEL] [--slot NAME] --pane ID [--timeout MS] [-- <agent-args...>]
+orbix agent spawn <name> --kind KIND [--model MODEL] [--slot NAME] [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
 orbix agent tag <target> --team TEAM|--clear
 orbix agent explain <target> [--json|--verbose]
 orbix agent explain --file PATH --agent LABEL [--json|--verbose]
@@ -393,7 +394,9 @@ orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--worksp
 
 `--model MODEL` 会在 `--` 之后的参数之前，把该 kind 原生的模型标志和值加到智能体命令上：`claude --model sonnet`、`codex --model gpt-5.1`、`gemini --model gemini-3-pro`、`opencode --model anthropic/claude-sonnet-4-5`。Orbix 原样传递该值，不校验模型 ID。启动的智能体的 `model` 会出现在 `agent list`、`agent get` 和 `agent_started` 响应中。`mastracode` 没有模型标志；为它传递 `--model` 会返回 `agent_model_unsupported`。
 
-`orbix agent kinds` 列出每个受支持的 kind 及其可执行文件、原生模型标志，以及该 kind 自己的 CLI 读取默认模型所用的环境变量（例如 `claude` 的 `ANTHROPIC_MODEL`）；`-` 表示没有。`--json` 返回与 `agent.kinds` socket 方法相同的目录，其中 `kinds[].model_flag` 和 `kinds[].default_model_env` 在缺失时为 `null`。
+`orbix agent kinds` 列出每个受支持的 kind 及其可执行文件、原生模型标志，该 kind 自己的 CLI 读取默认模型所用的环境变量（例如 `claude` 的 `ANTHROPIC_MODEL`），以及迁移其配置主目录的环境变量（`claude` 的 `CLAUDE_CONFIG_DIR`、`codex` 的 `CODEX_HOME`、`pi` 的 `PI_CODING_AGENT_DIR`；`cline` 有两个）；`-` 表示没有。`--json` 返回与 `agent.kinds` socket 方法相同的目录，其中 `kinds[].model_flag` 和 `kinds[].default_model_env` 在缺失时为 `null`，`kinds[].config_dir_envs` 在 kind 没有时省略。
+
+`agent start --slot NAME`（以及 `agent spawn`）为 agent 提供独立身份：Orbix 以 `0700` 权限创建 `<config_dir>/slots/<kind>/<NAME>/`，并把该 kind 的配置主目录变量（`kinds[].config_dir_envs`）指向它来启动 agent，因此设置、凭据和会话按 slot 相互隔离。slot 名由字母、数字、`-`、`_`、`.` 组成，长度 1–64 个字符，且不能以 `.` 开头；否则返回 `invalid_agent_slot`。没有文档化主目录变量的 kind（`cursor`、`devin`、`agy`、`omp`、`mastracode`、`opencode`、`droid`、`amp`、`kilo`、`qodercli`、`maki`、`muse`）返回 `agent_slot_unsupported`。`agent_started` 和 `agent_spawned` 结果会报告 `slot` 和 `slot_dir`。`agent slots` 列出每个 slot 目录及其递归大小和最新文件时间（`last_used_ms`，Unix 毫秒），最近使用的排在前面；`--kind` 可限定为单个 kind，文本输出为制表符分隔的 `kind`、`name`、`bytes`、`last used`、`path`。
 
 `agent spawn` 是协调型智能体原本要手动执行的“分割 → 启动”序列的一步式写法。它在调用窗格（`ORBIX_PANE_ID`）旁边分割，或在 `--pane ID` 旁边，或在 `--tab ID` 的聚焦窗格旁边；除非 `--cwd DIR` 另有指定，否则继承该窗格的工作目录；除非 `--direction down`，否则向右分割；除非给出 `--focus`，否则不移动焦点。然后它完全按 `agent start` 的方式启动智能体（相同的 `--model`、`--timeout` 和 `--` 参数规则），等到智能体可以接受输入，并在给出 `--prompt TEXT` 时提交它；加上 `--wait` 还会等该提示落定，结果与 `agent prompt --wait` 的 `agent_prompt_stalled`/`timeout` 相同。如果启动失败，它创建的窗格会再次关闭。响应是 `agent_spawned`，带有新的 `pane`、启动的 `agent` 以及实际启动的 `argv`。
 

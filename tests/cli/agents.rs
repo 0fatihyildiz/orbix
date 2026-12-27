@@ -1137,6 +1137,15 @@ fn agent_kinds_lists_model_flags_in_json_and_text() {
     assert_eq!(kind("codex")["model_flag"], "--model");
     assert!(kind("codex").get("default_model_env").is_none());
     assert!(kind("mastracode").get("model_flag").is_none());
+    assert_eq!(
+        kind("claude")["config_dir_envs"],
+        serde_json::json!(["CLAUDE_CONFIG_DIR"])
+    );
+    assert_eq!(
+        kind("cline")["config_dir_envs"],
+        serde_json::json!(["CLINE_DIR", "CLINE_DATA_DIR"])
+    );
+    assert!(kind("mastracode").get("config_dir_envs").is_none());
 
     let text = run_cli(&socket_path, &["agent", "kinds"]);
     assert!(text.status.success());
@@ -1145,10 +1154,12 @@ fn agent_kinds_lists_model_flags_in_json_and_text() {
         .map(str::to_owned)
         .collect();
     assert_eq!(lines.len(), 24);
-    assert!(lines.iter().any(|line| line == "codex\tcodex\t--model\t-"));
     assert!(lines
         .iter()
-        .any(|line| line == "mastracode\tmastracode\t-\t-"));
+        .any(|line| line == "codex\tcodex\t--model\t-\tCODEX_HOME"));
+    assert!(lines
+        .iter()
+        .any(|line| line == "mastracode\tmastracode\t-\t-\t-"));
 
     cleanup_spawned_orbix(orbix, base);
 }
@@ -1240,6 +1251,131 @@ fn agent_start_passes_the_model_through_the_native_flag() {
     );
     let listed = run_cli_json(&socket_path, &["agent", "list"]);
     assert_eq!(listed["result"]["agents"][0]["model"], "pi/minimal-v2");
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
+fn agent_start_with_a_slot_lists_and_uses_identity_slot_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let bin = base.join("bin");
+    let captured_home = base.join("pi-home");
+    fs::create_dir_all(&bin).unwrap();
+    let fake_pi = bin.join("pi");
+    fs::write(
+        &fake_pi,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"${{PI_CODING_AGENT_DIR-unset}}\" > '{0}'\nexport ORBIX_AGENT=pi\n'{1}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-pi --agent pi --state idle >/dev/null\nwhile IFS= read -r _prompt; do :; done\n",
+            captured_home.display(),
+            env!("CARGO_BIN_EXE_orbix"),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        "onboarding = false\n",
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let pane_id = created["result"]["root_pane"]["pane_id"].as_str().unwrap();
+
+    let unsupported = run_cli(
+        &socket_path,
+        &[
+            "agent", "start", "worker", "--kind", "cursor", "--slot", "work", "--pane", pane_id,
+        ],
+    );
+    assert_eq!(unsupported.status.code(), Some(1));
+    let unsupported: serde_json::Value = serde_json::from_slice(&unsupported.stderr).unwrap();
+    assert_eq!(unsupported["error"]["code"], "agent_slot_unsupported");
+
+    let invalid = run_cli(
+        &socket_path,
+        &[
+            "agent", "start", "worker", "--kind", "pi", "--slot", "../x", "--pane", pane_id,
+        ],
+    );
+    assert_eq!(invalid.status.code(), Some(1));
+    let invalid: serde_json::Value = serde_json::from_slice(&invalid.stderr).unwrap();
+    assert_eq!(invalid["error"]["code"], "invalid_agent_slot");
+
+    let started = run_cli_json(
+        &socket_path,
+        &[
+            "agent",
+            "start",
+            "worker",
+            "--kind",
+            "pi",
+            "--slot",
+            "work",
+            "--pane",
+            pane_id,
+            "--timeout",
+            "8000",
+        ],
+    );
+    assert_eq!(started["result"]["type"], "agent_started");
+    assert_eq!(started["result"]["slot"], "work");
+    let slot_dir = config_home
+        .join(app_dir_name())
+        .join("slots")
+        .join("pi")
+        .join("work");
+    let slot_dir = slot_dir.canonicalize().unwrap();
+    assert_eq!(started["result"]["slot_dir"], slot_dir.to_str().unwrap());
+    assert_eq!(started["result"]["argv"], serde_json::json!(["pi"]));
+    assert!(
+        slot_dir.is_dir(),
+        "the slot directory exists before the agent starts"
+    );
+    let mode = fs::metadata(&slot_dir).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+    assert_eq!(
+        fs::read_to_string(&captured_home).unwrap(),
+        format!("{}\n", slot_dir.to_str().unwrap()),
+        "the agent sees its slot as its configuration home"
+    );
+
+    fs::write(slot_dir.join("settings.json"), "{}").unwrap();
+    let listed = run_cli_json(&socket_path, &["agent", "slots", "--json"]);
+    assert_eq!(listed["result"]["type"], "agent_slots");
+    let slots = listed["result"]["slots"].as_array().unwrap();
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0]["kind"], "pi");
+    assert_eq!(slots[0]["name"], "work");
+    assert_eq!(slots[0]["path"], slot_dir.to_str().unwrap());
+    assert_eq!(slots[0]["size_bytes"], 2);
+    assert!(slots[0]["last_used_ms"].as_u64().is_some());
+    let filtered = run_cli_json(
+        &socket_path,
+        &["agent", "slots", "--kind", "claude", "--json"],
+    );
+    assert_eq!(filtered["result"]["slots"], serde_json::json!([]));
+    let text = run_cli(&socket_path, &["agent", "slots"]);
+    assert!(text.status.success());
+    let line = String::from_utf8_lossy(&text.stdout)
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned();
+    let columns: Vec<&str> = line.split('\t').collect();
+    assert_eq!(columns[..3], ["pi", "work", "2"]);
+    assert_eq!(columns[4], slot_dir.to_str().unwrap());
+    assert_ne!(columns[3], "-");
 
     cleanup_spawned_orbix(orbix, base);
 }

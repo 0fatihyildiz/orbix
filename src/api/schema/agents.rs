@@ -194,10 +194,26 @@ cli_params! {
         pub pane_id: String => Field::new(String::new()).input(bindings::pane()),
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub args: Vec<String> => Field::new(Vec::new()).input(bindings::agent_args()),
+        /// Identity slot: the kind's configuration home is moved to `<config_dir>/slots/<kind>/<slot>/`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub slot: Option<String> => Field::new(None).input(bindings::slot()),
         /// Startup timeout in milliseconds. Values must be greater than 3000 and at most 300000.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub timeout_ms: Option<u64> => Field::new(None).input(bindings::timeout()
             .help("Wait for interactive readiness (default: 30000; max: 300000)")),
+    }
+}
+
+cli_params! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, Default)]
+    pub struct AgentSlotsParams => AgentSlotsProjection {
+        /// Only slots of this kind; every kind when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kind: Option<String> => Field::new(None).input(bindings::optional_kind()),
+        /// CLI-only: print the JSON response instead of text columns.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub json: bool => Field::new(false).input(crate::cli::projection::boolean("json", true)),
     }
 }
 
@@ -242,6 +258,9 @@ cli_params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub team: Option<String> => Field::new(None).input(optional_text("team", "TEAM")
             .configure(|arg| arg.help("Tag the started agent with a team"))),
+        /// Identity slot, as for `agent.start`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub slot: Option<String> => Field::new(None).input(bindings::slot()),
         /// CLI-only: prompt submitted once the agent is ready.
         #[serde(skip)]
         #[schemars(skip)]
@@ -464,6 +483,10 @@ pub struct AgentKindInfo {
     /// Environment variable the kind's own CLI reads for its default model, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model_env: Option<String>,
+    /// Variables that move the kind's configuration home, which `--slot` sets. Empty for kinds
+    /// that document none; those reject `--slot` with `agent_slot_unsupported`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub config_dir_envs: Vec<String>,
 }
 
 impl AgentKindInfo {
@@ -476,6 +499,9 @@ impl AgentKindInfo {
             default_model_env: model_flag
                 .and_then(|flag| flag.default_model_env)
                 .map(str::to_string),
+            config_dir_envs: crate::detect::agent_config_dir_envs(agent)
+                .map(|names| names.iter().map(|name| (*name).to_string()).collect())
+                .unwrap_or_default(),
         }
     }
 
@@ -486,6 +512,19 @@ impl AgentKindInfo {
             .map(Self::for_agent)
             .collect()
     }
+}
+
+/// One identity slot directory created by `agent start --slot`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentSlotInfo {
+    pub kind: String,
+    pub name: String,
+    pub path: String,
+    /// Total size of the files inside the slot.
+    pub size_bytes: u64,
+    /// Modification time of the newest file inside the slot, in milliseconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

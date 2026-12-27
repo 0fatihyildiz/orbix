@@ -1158,6 +1158,13 @@ impl App {
                     "agent.kinds is answered by the api server",
                 )
             }
+            Method::AgentSlots(_) => {
+                return responses::encode_error(
+                    request.id,
+                    "invalid_request",
+                    "agent.slots is answered by the api server",
+                )
+            }
             Method::AgentGet(target) => return self.handle_agent_get(request.id, target),
             Method::AgentFocus(target) => return self.handle_agent_focus(request.id, target),
             Method::AgentRename(params) => return self.handle_agent_rename(request.id, params),

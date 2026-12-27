@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use super::agents::{AgentDelivery, AgentInfo, AgentKindInfo, AgentMessage, AgentSendResult};
+use super::agents::{
+    AgentDelivery, AgentInfo, AgentKindInfo, AgentMessage, AgentSendResult, AgentSlotInfo,
+};
 use super::common::{ClientWindowTitleReason, NotificationShowReason};
 use super::events::EventEnvelope;
 use super::integrations::{
@@ -102,11 +104,21 @@ pub enum ResponseResult {
     AgentStarted {
         agent: AgentInfo,
         argv: Vec<String>,
+        /// Identity slot name, when the agent was started with `--slot`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<String>,
+        /// The slot's configuration home directory.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot_dir: Option<String>,
     },
     AgentSpawned {
         pane: PaneInfo,
         agent: AgentInfo,
         argv: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot_dir: Option<String>,
     },
     AgentPrompted {
         agent: AgentInfo,
@@ -161,6 +173,9 @@ pub enum ResponseResult {
     },
     TokenRevoked {
         token: TokenInfo,
+    },
+    AgentSlots {
+        slots: Vec<AgentSlotInfo>,
     },
     AgentView {
         active: bool,

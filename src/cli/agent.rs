@@ -2,9 +2,9 @@ use std::time::{Duration, Instant};
 
 use crate::api::schema::{
     AgentBroadcastParams, AgentInboxParams, AgentPromptParams, AgentPromptWaitOptions,
-    AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentSendParams, AgentSpawnParams,
-    AgentStartParams, AgentTagParams, AgentTarget, AgentWaitParams, EmptyParams, ErrorBody,
-    ErrorResponse, Method, PaneProcessInfoParams, PaneTarget, Request,
+    AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentSendParams, AgentSlotsParams,
+    AgentSpawnParams, AgentStartParams, AgentTagParams, AgentTarget, AgentWaitParams, EmptyParams,
+    ErrorBody, ErrorResponse, Method, PaneProcessInfoParams, PaneTarget, Request,
 };
 
 const AGENT_START_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -66,6 +66,7 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Broadcast(params) => agent_broadcast(params),
         Operation::Inbox(params) => agent_inbox(params),
         Operation::Start(params) => agent_start(params),
+        Operation::Slots(params) => agent_slots(params),
         Operation::Spawn(params) => agent_spawn(params),
         Operation::Attach(params) => agent_attach(params),
         Operation::Explain(params) => agent_explain(params),
@@ -265,6 +266,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
         model,
         pane_id,
         args: agent_args,
+        slot,
         timeout_ms,
     } = params;
     let Some(expected_kind) = crate::detect::parse_agent_label(&kind) else {
@@ -297,6 +299,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
                 model: model.clone(),
                 pane_id: pane_id.clone(),
                 args: agent_args.clone(),
+                slot: slot.clone(),
                 timeout_ms,
             }),
         })?;
@@ -465,11 +468,16 @@ fn agent_kinds(json: bool) -> std::io::Result<i32> {
     };
     for kind in kinds {
         println!(
-            "{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}",
             kind.kind,
             kind.executable,
             kind.model_flag.as_deref().unwrap_or("-"),
             kind.default_model_env.as_deref().unwrap_or("-"),
+            if kind.config_dir_envs.is_empty() {
+                "-".to_string()
+            } else {
+                kind.config_dir_envs.join(",")
+            },
         );
     }
     Ok(0)
@@ -520,6 +528,50 @@ fn agent_grants(params: bindings::Grants) -> std::io::Result<i32> {
         grants
     );
     Ok(0)
+}
+
+fn agent_slots(params: AgentSlotsParams) -> std::io::Result<i32> {
+    let json = params.json;
+    let response = super::send_request(&Request {
+        id: "cli:agent:slots".into(),
+        method: Method::AgentSlots(params),
+    })?;
+    if json || response.get("error").is_some() {
+        return super::print_response(&response);
+    }
+    let Ok(parsed) = serde_json::from_value::<crate::api::schema::SuccessResponse>(response) else {
+        return Err(std::io::Error::other(
+            "agent slots response was not a success response",
+        ));
+    };
+    let crate::api::schema::ResponseResult::AgentSlots { slots } = parsed.result else {
+        return Err(std::io::Error::other(
+            "agent slots response had an unexpected result",
+        ));
+    };
+    for slot in slots {
+        println!(
+            "{}\t{}\t{}\t{}\t{}",
+            slot.kind,
+            slot.name,
+            slot.size_bytes,
+            rfc3339_unix_ms(slot.last_used_ms),
+            slot.path,
+        );
+    }
+    Ok(0)
+}
+
+/// The instant as RFC 3339 in UTC, like `night status`; `-` when absent.
+fn rfc3339_unix_ms(unix_ms: Option<u64>) -> String {
+    let Some(at) = unix_ms
+        .and_then(|ms| i64::try_from(ms / 1000).ok())
+        .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
+    else {
+        return "-".into();
+    };
+    at.format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|_| "-".into())
 }
 
 fn agent_get(params: AgentTarget) -> std::io::Result<i32> {

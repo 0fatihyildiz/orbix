@@ -3,14 +3,14 @@ use clap::{ArgGroup, ArgMatches, Command};
 use crate::api::schema::agents::{
     AgentBroadcastProjection, AgentInboxProjection, AgentPromptProjection,
     AgentPromptWaitProjection, AgentReadProjection, AgentRenameProjection, AgentSendKeysProjection,
-    AgentSendProjection, AgentSpawnProjection, AgentStartProjection, AgentTagProjection,
-    AgentWaitProjection,
+    AgentSendProjection, AgentSlotsProjection, AgentSpawnProjection, AgentStartProjection,
+    AgentTagProjection, AgentWaitProjection,
 };
 use crate::api::schema::{
     AgentBroadcastParams, AgentInboxParams, AgentPromptParams, AgentReadParams, AgentRenameParams,
-    AgentSendKeysParams, AgentSendParams, AgentSpawnParams, AgentStartParams, AgentStatus,
-    AgentTagParams, AgentTarget, AgentWaitParams, ReadFormat, ReadSource, READ_FORMATS,
-    READ_SOURCES,
+    AgentSendKeysParams, AgentSendParams, AgentSlotsParams, AgentSpawnParams, AgentStartParams,
+    AgentStatus, AgentTagParams, AgentTarget, AgentWaitParams, ReadFormat, ReadSource,
+    READ_FORMATS, READ_SOURCES,
 };
 pub(crate) use crate::cli::projection::optional_text;
 use crate::cli::projection::{
@@ -166,6 +166,20 @@ pub(crate) fn model() -> Field<Option<String>> {
         })
 }
 
+/// Lists kinds for help and completion without requiring one.
+pub(crate) fn optional_kind() -> Input<Option<String>> {
+    optional_text("kind", "KIND").configure(|arg| {
+        arg.value_parser(AgentKindCodec)
+            .help("Only slots of this agent kind")
+    })
+}
+
+pub(crate) fn slot() -> Input<Option<String>> {
+    optional_text("slot", "NAME").configure(|arg| {
+        arg.help("Run the agent under its own configuration home, <config_dir>/slots/<kind>/NAME")
+    })
+}
+
 pub(crate) fn pane() -> Input<String> {
     Input::value("pane", "ID", |slot, value| {
         *slot = super::super::normalize_pane_id(value);
@@ -293,6 +307,7 @@ pub(crate) enum Operation {
     Inbox(AgentInboxParams),
     Start(AgentStartParams),
     Spawn(AgentSpawnParams),
+    Slots(AgentSlotsParams),
     Attach(Attach),
     Explain(Explain),
 }
@@ -307,7 +322,9 @@ pub(crate) fn command() -> Command {
         .subcommand_required(true)
         .subcommand(leaf("list", Vec::new(), "List agents"))
         .subcommand(leaf("kinds", KindsProjection::arguments(), "List supported agent kinds with their model flags")
-            .after_help("Text columns: kind, executable, model flag, default model environment."))
+            .after_help("Text columns: kind, executable, model flag, default model environment, config directory variable."))
+        .subcommand(leaf("slots", AgentSlotsProjection::arguments(), "List agent identity slot directories")
+            .after_help("Text columns: kind, name, size in bytes, last used (UTC), path. Newest use first."))
         .subcommand(leaf("get", TargetProjection::arguments(), "Show an agent"))
         .subcommand(leaf("grants", GrantsProjection::arguments(), "Show the api grants of an agent's pane")
             .override_usage("orbix agent grants <TARGET> [--json]")
@@ -381,6 +398,7 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
         }
         "start" => Operation::Start(AgentStartProjection::from_matches(matches)?),
         "spawn" => Operation::Spawn(AgentSpawnProjection::from_matches(matches)?),
+        "slots" => Operation::Slots(AgentSlotsProjection::from_matches(matches)?),
         "attach" => Operation::Attach(AttachProjection::from_matches(matches)?),
         "explain" => Operation::Explain(ExplainProjection::from_matches(matches)?),
         _ => return Err(ParseError::Usage(format!("unknown agent command: {name}"))),
