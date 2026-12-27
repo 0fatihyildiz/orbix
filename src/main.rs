@@ -141,7 +141,8 @@ const DEFAULT_CONFIG: &str = r##"# orbix configuration
 # manifest_check = true
 
 [keys]
-# Prefix key to enter prefix mode (default: "ctrl+b")
+# Prefix key to enter prefix mode (default: "ctrl+b", or "ctrl+a" when Orbix runs
+# inside tmux, whose own default prefix is ctrl+b)
 # Examples: "ctrl+b", "f12", "esc", "-"
 # Action bindings use explicit syntax: "prefix+n" requires the prefix;
 # "ctrl+alt+n" is a direct terminal-mode shortcut.
@@ -253,6 +254,20 @@ const DEFAULT_CONFIG: &str = r##"# orbix configuration
 # Unset means <state_dir>/recordings.
 # [recording]
 # dir = "~/casts"
+
+# Approvals inbox: auto_answer = true lets Orbix answer a blocked agent's approval
+# dialog itself when [approvals.policy.<kind>] gives a verdict; false (the default)
+# leaves every blocked agent for the inbox (prefix+a, or `orbix approvals`).
+# [approvals]
+# auto_answer = false
+
+# Per-kind policy tables keyed by agent kind. allow and deny list dialog classes such
+# as "bash:git" or a whole family like "bash"; default (ask, allow, or deny) decides a
+# class neither list names. `orbix approvals classes` lists the classes per kind.
+# [approvals.policy.claude]
+# allow = ["bash:git"]
+# deny = ["web"]
+# default = "ask"
 
 [ui]
 # Sidebar width (auto-scaled based on workspace names, this sets the default)
@@ -853,6 +868,16 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_config_parses_and_leaves_approvals_to_the_inbox() {
+        let printed: config::Config =
+            toml::from_str(DEFAULT_CONFIG).expect("the printed config must parse");
+        let defaults = config::Config::default();
+        assert_eq!(printed.approvals, defaults.approvals);
+        assert!(!printed.approvals.auto_answer);
+        assert!(printed.approvals.policy.is_empty());
+    }
 
     #[test]
     fn default_config_lists_ui_accent_before_nested_tables() {
