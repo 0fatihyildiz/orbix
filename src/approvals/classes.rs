@@ -95,6 +95,9 @@ const CODEX_ANSWER_KEYS: AnswerKeys = AnswerKeys {
     no: &[],
 };
 
+/// Every kind the catalog has classes and answer keys for.
+pub(crate) const CATALOG_KINDS: &[&str] = &["claude", "codex"];
+
 /// The kind a reported or detected agent label names, lowercased, when the
 /// catalog has classes for it.
 pub(crate) fn catalog_kind(kind: Option<&str>) -> Option<&'static str> {
@@ -153,7 +156,8 @@ const SHELL_SYNTAX: &[&str] = &["`", "$(", "<", ">", "\\", "⏎", "\n"];
 /// the same program, else `bash:mixed`, which no single-program rule matches.
 fn bash_class(command: &str) -> DialogClass {
     let segments = command.replace("&&", ";").replace("||", ";");
-    let plain = !SHELL_SYNTAX.iter().any(|syntax| command.contains(syntax)) && !segments.contains('&');
+    let plain =
+        !SHELL_SYNTAX.iter().any(|syntax| command.contains(syntax)) && !segments.contains('&');
     let programs: Vec<&str> = segments
         .split([';', '|', '\n'])
         .map(str::trim)
@@ -264,6 +268,15 @@ mod tests {
     use super::*;
 
     const CLAUDE_BASH_DIALOG: &str = "Bash(git status)\n  ⎿  Will run 1 command\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again for: git status\n  3. No, and tell Claude what to do differently (esc)";
+
+    #[test]
+    fn every_catalog_kind_has_classes_and_answer_keys() {
+        for kind in CATALOG_KINDS {
+            assert!(!classes(Some(kind)).is_empty(), "{kind}");
+            assert!(answer_keys(Some(kind)).is_some(), "{kind}");
+            assert_eq!(catalog_kind(Some(kind)), Some(*kind));
+        }
+    }
 
     #[test]
     fn claude_bash_dialogs_classify_by_program() {

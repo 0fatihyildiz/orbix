@@ -357,7 +357,7 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
 }
 
 fn known_kinds() -> String {
-    ["claude", "codex"].join(", ")
+    crate::approvals::classes::CATALOG_KINDS.join(", ")
 }
 
 /// `Err` carries the server's error envelope.
@@ -492,7 +492,7 @@ pub(crate) struct KindClasses<'a> {
 pub(crate) fn kind_classes(kind: Option<&str>) -> Vec<KindClasses<'static>> {
     let kinds: Vec<&'static str> = match catalog_kind(kind) {
         Some(kind) => vec![kind],
-        None => vec!["claude", "codex"],
+        None => crate::approvals::classes::CATALOG_KINDS.to_vec(),
     };
     kinds
         .into_iter()
