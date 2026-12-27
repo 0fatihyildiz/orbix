@@ -72,7 +72,7 @@ agent 会读取仓库、笔记、网页和其他 agent 发来的消息。其中�
 
 `--yes` 和 `--no` 发送 `approvals classes` 列出的该 kind 自身的回答键；`--class` 在对话框不再属于该类别时以 `approval_dialog_changed` 拒绝，因此从列表拼出的回答不会落到新的对话框上。TUI 的审批收件箱发送同样的 `approvals.answer` 请求，并像其他请求一样记入日志。
 
-`[approvals] auto_answer = true` 会让 Orbix 无需按键就向对话框输入。只有目录能从摘录中以高置信度分类的对话框才会被回答，而且只按 `[approvals.policy.<kind>]` 表的判定来回答；每次自动回答都是一行日志（`approvals.auto_answer`），写明所用的规则。Claude Code 的类别来自对话框的工具头：`Bash(...)` 有随附检测清单的支持，而 `Edit(...)`、`Write(...)`、`Read(...)`、`WebFetch(...)`、`WebSearch(...)` 和 `mcp__<server>__<tool>` 取自 Claude Code 的对话框格式，在本仓库中没有 fixture 支持；Codex 只识别文件夹信任对话框。其他所有对话框无论策略如何都保持阻塞。类别是从屏幕上读出来的，所以智能体打印的文本可能看起来像对话框；一条 `allow` 规则就等于对该类别的每个对话框都拥有按键权限。请从 `auto_answer = false` 开始，并优先使用窄类别（`bash:git`）而不是整个族（`bash`）。
+`[approvals] auto_answer = true` 会让 Orbix 无需按键就向对话框输入。只有目录能从摘录中以高置信度分类的对话框才会被回答，而且只按 `[approvals.policy.<kind>]` 表的判定来回答；每次自动回答都是一行日志（`approvals.auto_answer`），写明所用的规则。Claude Code 的类别来自对话框的工具头：`Bash(...)` 有随附检测清单的支持，而 `Edit(...)`、`Write(...)`、`Read(...)`、`WebFetch(...)`、`WebSearch(...)` 和 `mcp__<server>__<tool>` 取自 Claude Code 的对话框格式，在本仓库中没有 fixture 支持；Codex 只识别文件夹信任对话框。其他所有对话框无论策略如何都保持阻塞。类别是从屏幕上读出来的，所以智能体打印的文本可能看起来像对话框；一条 `allow` 规则就等于对该类别的每个对话框都拥有按键权限。请从 `auto_answer = false` 开始，并优先使用窄类别（`bash:git`）而不是整个族（`bash`）。`bash:<program>` 类别只覆盖普通命令：含有 shell 语法（命令替换、单独的 `&`、重定向、换行）的命令属于 `bash:mixed`，不会匹配任何单程序规则。
 
 ## 仓库信任是显式的
 

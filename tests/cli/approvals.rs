@@ -804,7 +804,7 @@ fn approvals_classes_list_the_catalog() {
     let stdout = String::from_utf8_lossy(&text.stdout);
     assert!(stdout.starts_with("claude  yes=1  no=3\n"), "{stdout}");
     assert!(
-        stdout.contains("  bash:<program>  Bash command whose every segment starts with <program>, like bash:git\n"),
+        stdout.contains("  bash:<program>  Bash command whose plain segments all start with <program>, like bash:git\n"),
         "{stdout}"
     );
     assert!(stdout.contains("  edit  File edit"), "{stdout}");
