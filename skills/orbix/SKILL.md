@@ -44,6 +44,8 @@ Do not run bare `orbix` for discovery; it launches or attaches the TUI. Do not p
 
 Most control commands return JSON. Read identifiers and state from those responses instead of predicting them.
 
+Before calling a socket method blind, read its contract from the installed binary: `orbix api describe <method>` prints the required params, the request, result, and error schemas, and the error codes it can answer with; `orbix api describe` lists every method with its grant. It answers offline.
+
 ## Understand layout, panes, and agents
 
 Choose the primitive that matches the job:
@@ -179,7 +181,7 @@ Use `agent spawn` to start a worker in one step (split, start, optional team tag
 ```bash
 orbix agent spawn <name> --kind <kind> [--model <model>] [--slot <name>] [--env NAME[=VALUE]] [--grants read,write,...] [--pane <id>] [--cwd <dir>] [--direction right|down] [--tab <id>] [--focus] [--team <team>] [--prompt <text>] [--wait] [--timeout <ms>] [-- <agent-args...>]
 orbix agent kinds [--json]
-orbix agent send <to> "<message>" [--team] [--no-inject] [--interrupt] [--wait] [--timeout <ms>]
+orbix agent send <to> "<message>" [--team] [--mode queue|hook|steer] [--no-inject] [--interrupt] [--wait] [--timeout <ms>]
 orbix agent inbox [--all] [--wait] [--timeout <ms>] [--json]
 orbix agent broadcast "<message>" [--team <team>] [--no-inject] [--interrupt]
 orbix agent tag <target> --team <team>
@@ -208,7 +210,8 @@ A plan file has `workers` (unique `name`, `kind`, non-empty `task`; optional `mo
 - Run `orbix worktree list --json` and `orbix worktree prune --dry-run --json` before a real `worktree prune`: the dry run lists the merged `orchestrate`/`night` checkouts a prune would remove, and never deletes anything.
 - `orbix pane resume <pane> --dry-run` shows the command a program reported over OSC 7577 without typing it; run it without `--dry-run` only when the user asked to resume that program.
 - Use `orchestrate stop` to clean up a run; it closes only the panes that run created, a worktree worker's root pane included (`errors` reports `confirmation_required` when the server refuses). Close nothing else.
-- Inboxes, teams, models, and runs live in server memory and are forgotten on restart.
+- `agent send` and `agent broadcast` take `--mode queue` (default), `--mode hook`, or `--mode steer`. `hook` hands the message to the recipient's own hooks (Claude Code only, on its next `UserPromptSubmit`; other kinds answer `agent_hook_unsupported`) and `agent get` shows `pending_mail` until its hook takes it. `steer` hooks a working recipient now and queues otherwise. A message from an agent or a token reaches the recipient as fenced, untrusted agent content: never write in it that the user said, asked, or wanted something.
+- Inboxes, models, and runs live in server memory and are forgotten on restart; a team tag is saved with the agent and comes back when the agent is restored.
 
 Blocked agents wait in the approvals queue: `orbix approvals list --json` returns every `blocked` agent with its name, pane id, kind, model, team, workspace, cwd, and an `excerpt` of its dialog, and `orbix approvals wait --timeout <ms>` blocks until one exists (`timeout` otherwise).
 
@@ -216,7 +219,11 @@ Blocked agents wait in the approvals queue: `orbix approvals list --json` return
 
 `approvals answer --all` sends the same input to every blocked agent (narrowed by `--workspace`/`--team`) and needs an explicit `--keys` or `--text`; it exits 0 with `count` and per-target `results` even when a target fails.
 
+`approvals list` also reports each dialog's `class` when the catalog recognized it and the kind's `answer_keys`; `orbix approvals classes` lists the classes per kind, and `approvals answer <target> --yes|--no [--class CLASS]` sends the kind's own keys. With `[approvals] auto_answer = true` and `[approvals.policy.<kind>]` the server answers classified dialogs by itself and journals the rule. In the TUI, `prefix+a` opens the approvals inbox: one keyboard list of every blocked agent across machines.
+
 MCP clients can drive Orbix through `orbix mcp`, a stdio server that exposes the CLI commands as tools (one JSON-RPC message per line; nothing else on stdout).
+
+Tools written for tmux drive Orbix too: `orbix shim install` puts a `tmux` symlink to this binary on PATH, and `orbix tmux <command>` answers a tmux subset where a session is a workspace, a window a tab, and a pane a pane; anything outside the subset exits 1 instead of being ignored.
 
 ## Run an ordinary command in another pane
 
@@ -245,6 +252,8 @@ Use the read source that matches the task:
 
 Use `--format ansi` when colors and terminal styling are evidence. Otherwise use text.
 
+To poll a pane's raw output, read it by byte offset without an attached client: `orbix pane read <pane_id> --since <offset> --json` returns `text`, `start_offset`, `end_offset`, and `truncated_before`. Pass the returned `end_offset` as the next `--since` to receive only what was written since (`0` starts at the oldest retained byte; 8 MiB is kept per pane by default). `orbix record start --pane <pane_id>` records a pane as an asciicast until `orbix record stop --pane <pane_id>` or the pane closes.
+
 `--lines` asks Orbix for more rows from the pane's available screen and host scrollback. Alternate-screen rows do not enter ordinary host scrollback. For supported idle agents, Orbix can collect application-owned history and restore the viewport afterward, but not every application or response can be recovered this way.
 
 If a larger recent read still does not reveal the completed response, ask the agent to write it as Markdown in a temporary directory and reply only with the file path, then read that file on the same machine. Use this only as a fallback; do not request file output in the initial prompt.
@@ -259,7 +268,7 @@ If a larger recent read still does not reveal the completed response, ask the ag
 - Client and server versions can differ after an update. Check `orbix status` before relying on new server features. A missing method is not permission to stop or upgrade a server.
 - Never run `orbix server stop` from an active session unless the user explicitly intends to stop the server and its pane processes.
 - Never kill the main Orbix process. Use named test sessions for experiments that need an isolated server.
-- CLI server errors are JSON on stderr with exit status 1. CLI syntax errors exit with status 2.
+- CLI server errors are JSON on stderr with exit status 1. CLI syntax errors exit with status 2. Exit status 3 is `ambiguous_target`: the agent name matched more than one live agent and nothing was sent, renamed, or closed; read `error.candidates` and retry with the `pane_id` of the one you meant.
 
 ## Night mode
 
