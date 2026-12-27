@@ -548,6 +548,12 @@
           "description": "Open the session navigator."
         },
         {
+          "key": "keys.approvals",
+          "type": "keybinding",
+          "default": "\"prefix+a\"",
+          "description": "Open the approvals inbox: every agent blocked on an approval dialog across all workspaces and connected machines, answered with one key."
+        },
+        {
           "key": "keys.navigate_workspace_up",
           "type": "keybinding",
           "default": "\"up\"",
@@ -1483,6 +1489,24 @@
           "type": "table",
           "default": "{}",
           "description": "Fixed KEY = \"value\" environment set for every started agent with agent start or agent spawn."
+        }
+      ]
+    },
+    {
+      "id": "approvals",
+      "title": "Approvals",
+      "keys": [
+        {
+          "key": "approvals.auto_answer",
+          "type": "boolean",
+          "default": "false",
+          "description": "Answer a blocked agent's approval dialog from [approvals.policy.<kind>] as soon as it appears, instead of leaving it for the approvals inbox. Only a dialog the catalog classifies with confidence is ever answered; everything else stays blocked. Every answer is one audit-journal line naming the rule."
+        },
+        {
+          "key": "approvals.policy",
+          "type": "table of agent kinds",
+          "default": "unset",
+          "description": "Per-kind policy tables keyed by agent kind, like `[approvals.policy.claude]`: `allow` (dialog classes answered with the kind's yes key), `deny` (classes answered with its no key; deny wins), and `default` (ask, allow, or deny for a class neither list names). A rule is a class such as \"bash:git\" or a family such as \"edit\"; `orbix approvals classes` lists them. Unknown kinds and malformed rules are reported as config diagnostics and ignored."
         }
       ]
     },

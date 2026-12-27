@@ -208,6 +208,10 @@ A team is a routing tag saved with its agents: `agent send --team`, `agent broad
 
 `agent list` and `agent get` show `team` only when the agent is tagged and `model` only when it was started with `--model`. Both are cleared with the agent's name when the agent exits, is released, or is replaced.
 
+## Approvals inbox
+
+Workers that hit a permission or question dialog turn `blocked` and wait. `orbix approvals list` shows every one of them with the dialog excerpt, and `orbix approvals answer <name> --yes` (or `--no`, `--keys 1`, `--text ...`) answers it. In the TUI, `prefix+a` opens the approvals inbox: one list of every blocked agent across all workspaces and connected machines, longest-blocked first. `y` and `n` answer the selected agent with its kind's own keys, `1`–`9` send that option key, and `A` repeats the last answer over every dialog of the same class, so five `bash:git` approvals are one `y` and one `A`, each a journaled `approvals.answer`. `enter` jumps to the pane, `r` refreshes, `esc` closes. `[approvals] auto_answer = true` with a `[approvals.policy.<kind>]` table lets Orbix answer the classes you allow before you see them; see [Configuration](/configuration#approvals). Messages never land on a `blocked` agent: a dialog is for the human, or for the policy, never for another agent's text.
+
 ## Run a plan
 
 ```bash

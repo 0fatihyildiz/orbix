@@ -118,12 +118,15 @@ orbix pane read w1:p2 --source recent --lines 50
 | ポップアップ | `popup.close` |
 | レイアウト | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
 | エージェント | `agent.list`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.wait`、`agent.rename`、`agent.focus`、`agent.start` |
+| 承認 | `approvals.list`、`approvals.answer` |
 | イベント | `events.subscribe`、`events.wait` |
 | インテグレーション | `integration.install`、`integration.uninstall` |
 | プラグイン | `plugin.link`、`plugin.list`、`plugin.unlink`、`plugin.enable`、`plugin.disable`、`plugin.action.list`、`plugin.action.invoke`、`plugin.log.list`、`plugin.pane.open`、`plugin.pane.focus`、`plugin.pane.close` |
 | トークン | `token.create`、`token.list`、`token.revoke` |
 
 `agent.wait` はサーバー所有でイベント駆動です。解決したペイン占有者に固定されるため、置換されたエージェントが待機を満たすことはありません。`agent.prompt` は `until` と `timeout_ms` を持つ省略可能な `wait` オブジェクトを受け付けます。これにより、プロンプト送信と待機開始を 1 つのリクエストで行い、別々の呼び出し間の競合を避けられます。解決したエージェントがすでに `blocked` の場合、`agent.prompt` は入力を送信せず、待機も開始せずに `agent_blocked` を返します。
+
+`approvals.list` (`workspace?`, `team?`) は、状態が `blocked` の全エージェントをブロックが長い順に `approvals`（`approvals[]` は `pane_id`、`name`、`kind`、`model`、`team`、`workspace_id`、`cwd`、`excerpt`、`class`、`blocked_for_ms`、`answer_keys`）として返します。`excerpt` は検出スナップショットのダイアログ末尾 12 行まで、`class` はカタログがダイアログを認識した場合のそのクラス（`bash:git`、`edit`、`web` など。認識しなければ省かれます）、`blocked_for_ms` はブロックされてからの時間、`answer_keys` はその kind 独自の `yes`/`no` キーです。`approvals.answer` (`target`、`answer?`、`keys?`、`class?`) は対象がまだブロックされていることを再確認してから（そうでなければ `agent_not_blocked`）回答を 1 件送ります。`answer` は `yes` か `no` で kind 独自のキーを使い、キーのない kind では `approval_answer_unsupported` で拒否されます。`keys` は `agent send-keys` の語彙で明示的なキーを指定し、`answer` と `keys` のどちらか一方だけが必須です。`class` は前提条件で、ダイアログがまだそのクラスでなければ `approval_dialog_changed` で拒否されます。`approval_answered`（`target`、`keys`、`class`）を返します。`approvals.list` には `read` 権限が必要でジャーナルには記録されず、`approvals.answer` には `write` 権限が必要で、CLI からでも TUI の承認インボックスからでも、呼び出しごとに監査ジャーナルへ 1 行記録されます。`[approvals] auto_answer` によるサーバーの自動回答は、適用されたルールとともに `approvals.auto_answer` としてジャーナルに記録されます。
 
 `workspace.move_block` は、順序付きの `workspace_ids` を `before_workspace_id` の前へアトミックに移動します。アンカーを省略するとブロックを末尾へ移動します。id は一意である必要があり、アンカーをブロックに含めることはできません。レスポンスにはサーバーが確定した順序付きワークスペース一覧が含まれます。
 

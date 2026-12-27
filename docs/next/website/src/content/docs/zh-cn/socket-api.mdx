@@ -118,12 +118,15 @@ orbix pane read w1:p2 --source recent --lines 50
 | 弹窗 | `popup.close` |
 | 布局 | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
 | 智能体 | `agent.list`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.wait`、`agent.rename`、`agent.focus`、`agent.start` |
+| 审批 | `approvals.list`、`approvals.answer` |
 | 事件 | `events.subscribe`、`events.wait` |
 | 集成 | `integration.install`、`integration.uninstall` |
 | 插件 | `plugin.link`、`plugin.list`、`plugin.unlink`、`plugin.enable`、`plugin.disable`、`plugin.action.list`、`plugin.action.invoke`、`plugin.log.list`、`plugin.pane.open`、`plugin.pane.focus`、`plugin.pane.close` |
 | 令牌 | `token.create`、`token.list`、`token.revoke` |
 
 `agent.wait` 由服务器拥有并由事件驱动。它会固定到已解析的窗格占用者,因此替换后的智能体不能满足该等待。`agent.prompt` 接受可选的 `wait` 对象,其中包含 `until` 和 `timeout_ms`;这样可在一个请求中提交提示并开始等待,避免两个独立调用之间的竞态。如果解析出的智能体已经是 `blocked`,`agent.prompt` 不会发送输入或开始等待,而是返回 `agent_blocked`。
+
+`approvals.list` (`workspace?`, `team?`) 把所有处于 `blocked` 状态的智能体按阻塞时长从长到短作为 `approvals` 返回（`approvals[]` 包含 `pane_id`、`name`、`kind`、`model`、`team`、`workspace_id`、`cwd`、`excerpt`、`class`、`blocked_for_ms`、`answer_keys`）：`excerpt` 是检测快照中对话框末尾最多 12 行，`class` 是目录识别出的对话框类别（`bash:git`、`edit`、`web` 等，识别不出则省略），`blocked_for_ms` 是已阻塞的时长，`answer_keys` 在该 kind 有自己的 `yes`/`no` 键时给出它们。`approvals.answer` (`target`, `answer?`, `keys?`, `class?`) 会先重新确认目标仍处于阻塞状态（否则返回 `agent_not_blocked`），再发送一条回答：`answer` 取 `yes` 或 `no` 并使用该 kind 自身的键，对没有这些键的 kind 以 `approval_answer_unsupported` 拒绝；`keys` 是 `agent send-keys` 词汇中的显式按键；`answer` 与 `keys` 必须恰好给出一个；`class` 是前置条件，对话框不再属于该类别时以 `approval_dialog_changed` 拒绝。它返回 `approval_answered`（`target`、`keys`、`class`）。`approvals.list` 需要 `read` 权限且不记入日志；`approvals.answer` 需要 `write` 权限，无论来自 CLI 还是 TUI 的审批收件箱，每次调用都是审计日志中的一行。服务器在 `[approvals] auto_answer` 下的自动回答以 `approvals.auto_answer` 连同产生它的规则记入日志。
 
 `workspace.move_block` 会将有序的 `workspace_ids` 原子地移动到 `before_workspace_id` 之前;省略锚点则将该块移动到末尾。id 必须唯一,且锚点不能属于被移动的块。响应包含服务器确认的有序工作区列表。
 

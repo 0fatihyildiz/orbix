@@ -208,6 +208,10 @@ orbix agent tag <TARGET> --clear
 
 `agent list` 和 `agent get` 只在智能体带标签时显示 `team`，只在以 `--model` 启动时显示 `model`。智能体退出、释放或被替换时，两者会随其名字一起清除。
 
+## 审批收件箱
+
+遇到权限或提问对话框的工作进程会进入 `blocked` 并等待。`orbix approvals list` 会列出所有这类智能体及其对话框摘录，`orbix approvals answer <name> --yes`（或 `--no`、`--keys 1`、`--text ...`）用于回答。在 TUI 中，`prefix+a` 打开审批收件箱：把所有工作空间和已连接机器上处于阻塞状态的智能体按阻塞时长排成一个列表。`y` 和 `n` 用该 kind 自身的键回答所选智能体，`1`–`9` 发送对应的选项键，`A` 把上一次回答重复到同类的所有对话框，因此 5 个 `bash:git` 审批只需按一次 `y` 和一次 `A`，每一次都是写入日志的 `approvals.answer`。`enter` 跳到窗格，`r` 刷新，`esc` 关闭。`[approvals] auto_answer = true` 配合 `[approvals.policy.<kind>]` 表，可以让 Orbix 在你看到之前就回答你允许的类别；参见[配置](/zh-cn/configuration#审批)。消息永远不会送到 `blocked` 的智能体上：对话框是给人的，或是给策略的，绝不是给另一个智能体的文字的。
+
 ## 运行计划
 
 ```bash

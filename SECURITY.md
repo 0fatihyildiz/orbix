@@ -105,6 +105,12 @@ Agents read repositories, notes, web pages, and messages from other agents. Any 
 
 `approvals answer <target> --keys <keys>` sends keys to a `blocked` agent after re-checking that it is still blocked, and `--text <text>` types the text and presses `enter`. Detection reports that an agent is blocked, never which key approves, so there is no default answer. Run it only on an explicit request, after reading the `excerpt` that `approvals list` prints, and treat `--all` as typing the same answer into every blocked agent that matches the filter.
 
+`--yes` and `--no` send the agent kind's own answer keys that `approvals classes` lists, and `--class` refuses with `approval_dialog_changed` unless the dialog still has that class. The TUI's approvals inbox (`prefix+a`) sends the same `approvals.answer` requests, and every answer from either path is one audit-journal line.
+
+### `auto_answer` types into dialogs without a keypress
+
+`[approvals] auto_answer = true` answers a blocked agent's dialog as soon as it appears, but only when the catalog classifies the dialog with confidence from its excerpt and only with the verdict of a `[approvals.policy.<kind>]` table; each automatic answer is one journal line (`approvals.auto_answer`) naming the rule. For Claude Code the classes come from the dialog's tool headers: `Bash(...)` is backed by the bundled detection manifest, while `Edit(...)`, `Write(...)`, `Read(...)`, `WebFetch(...)`, `WebSearch(...)`, and `mcp__<server>__<tool>` are taken from Claude Code's dialog format and are not backed by fixtures in this repository. For Codex only the folder-trust dialog is known. Every other dialog stays blocked whatever the policy says. The class is read from the screen, so text an agent prints can look like a dialog; an `allow` rule is keystroke access to every dialog of that class. Start with `auto_answer = false` and prefer a narrow class (`bash:git`) over a family (`bash`).
+
 ### Repository trust is explicit
 
 Git refuses to operate in a repository owned by another user. Orbix honors that: the `orbix worktree` commands reject such a repository until you pass `--trust-repository`, which trusts the resolved path for that one command only. Orbix never edits your Git configuration. Pass the flag only after you have verified the repository.

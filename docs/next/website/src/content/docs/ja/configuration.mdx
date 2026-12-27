@@ -132,6 +132,25 @@ OTEL_SERVICE_NAME = "orbix"
 
 `strip_env = true`（既定）は空の環境からエージェントを起動し、`PATH`、`HOME`、`SHELL`、`TERM`、`TERM_PROGRAM`、`COLORTERM`、`LANG`、`LC_*`、`TZ`、`TMPDIR`、`TEMP`、`TMP`、`USER`、`LOGNAME`、`PWD`、`OLDPWD`、`XDG_*`、`SSH_AUTH_SOCK`、`SSH_AGENT_PID`、`DISPLAY`、`WAYLAND_DISPLAY`、`EDITOR`、`VISUAL`、`PAGER`、`LESS`、`MANPAGER`、`NO_COLOR`、`FORCE_COLOR`、`DO_NOT_TRACK`、`ORBIX_*`、`OTEL_*`、その kind 固有の設定ホーム用変数、そして Windows では `SystemRoot`、`PATHEXT`、`APPDATA`、`LOCALAPPDATA` などのプロセス基本変数だけを再設定します。それ以外（`*_API_KEY`、`*_TOKEN`、`*_SECRET`、`ANTHROPIC_*`、`OPENAI_*`、`GEMINI_*`、`GOOGLE_*`、`AWS_*`、`GITHUB_TOKEN`）はすべて取り除かれます。`env_passthrough` は完全一致の名前、または末尾が `*` のプレフィックスグロブを追加します。どちらでもない項目は設定の診断として報告され、無視されます。`[agents.env]` は起動するすべてのエージェントに固定の `KEY = "value"` を設定します。1 回の起動だけなら、`agent start --env NAME=VALUE` で変数を設定し、`--env NAME` でペインのシェルの値を渡します。`strip_env = false` にすると完全な継承に戻ります。変更を適用するにはサーバー設定をリロードします。セッションのリストアで再開されるエージェントも、起動時と同じ ID スロットで同じ許可リストを通して起動します。
 
+## 承認
+
+承認インボックス（`prefix+a`、ターミナル上では `orbix approvals`）は承認ダイアログでブロック中の全エージェントを一覧し、`[approvals]` は Orbix 自身がそれらに回答するかどうかを決めます。
+
+```toml
+[approvals]
+auto_answer = true
+
+[approvals.policy.claude]
+allow = ["bash:git", "edit"]
+deny = ["web"]
+default = "ask"
+
+[approvals.policy.codex]
+allow = ["trust-folder"]
+```
+
+`auto_answer = false`（既定）はブロック中のエージェントをすべてインボックスに残します。`auto_answer = true` にすると、エージェントがブロックした時点で `[approvals.policy.<kind>]` が判定を下すダイアログに Orbix が回答します。`allow` はその kind 独自の「yes」キー、`deny` は「no」キーで回答し（両方に含まれるクラスは deny が優先）、どちらのリストにもないクラスは `default`（`ask`、`allow`、`deny`）が決めます。ルールはクラス（`bash:git`）またはファミリー（`bash`、`edit`）で、`orbix approvals classes` が kind ごとのクラスとキーを一覧します。カタログが信頼度高く認識したダイアログ（その kind の検出マニフェストが記述する形のもの）だけが自動回答され、それ以外のダイアログはテーブルに関係なくブロックされたままになります。ポリシーが読み込まれる前にブロックしたエージェントも同様です。自動回答ごとに、適用されたルールを示す監査ジャーナルの 1 行（`approvals.auto_answer`）が記録されます。ダイアログのクラスをまだ持たない kind や、クラスではないルールは `orbix config check` が報告し、無視されます。ポリシーの変更は `orbix server reload-config` で適用されます。
+
 ## リモートアタッチ
 
 リモートアタッチは、デフォルトで一時的なキープアライブと、対応する環境では接続再利用を使って SSH 接続を管理します。
@@ -155,6 +174,7 @@ Orbix には tmux に似たプレフィックスモードがあります。デ�
 [keys]
 prefix = "ctrl+b"
 goto = "prefix+g"
+approvals = "prefix+a"
 new_tab = "prefix+c"
 next_tab = "prefix+n"
 previous_tab = "prefix+p"
