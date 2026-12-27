@@ -41,7 +41,7 @@ Orbix 的安全边界是你的操作系统用户账户。以该用户身份运�
 
 `orbix token create --grants … [--workspace ID] [--team TEAM] [--ttl DURATION]` 只打印一次令牌，并只保留其摘要。以 `ORBIX_TOKEN` 发送时，每个请求都会像窗格一样对照令牌的权限以及它的工作区或团队范围进行检查。未知、过期或已撤销的令牌返回 `invalid_token`；超出权限或范围的请求返回 `permission_denied`。创建和撤销令牌需要 `manage`，因此不持有 `manage` 的令牌无法铸造令牌。
 
-令牌是你账户内的持有者凭据：任何能读取你环境的东西都能使用它。补救办法是 `token revoke <id>`。除非远端环境也设置了 `ORBIX_TOKEN`，令牌不会到达 `--machine` 目标。
+令牌是你账户内的持有者凭据：任何能读取你环境的东西都能使用它。补救办法是 `token revoke <id>`。窗格永远不会继承令牌：`ORBIX_TOKEN` 会从每个窗格环境中剥离，仍在窗格内持有令牌的 CLI 会以 `token_in_pane_context` 退出而不发送它。不要指望在 profile 里导出 `ORBIX_TOKEN` 来供窗格内运行的 CLI 使用。除非远端环境也设置了 `ORBIX_TOKEN`，令牌不会到达 `--machine` 目标。
 
 ## `orbix mcp` 是 stdio 上的 CLI
 

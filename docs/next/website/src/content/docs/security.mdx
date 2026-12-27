@@ -41,7 +41,7 @@ Grants are not a sandbox. The caller is whoever sets `ORBIX_PANE_ID`: a process 
 
 `orbix token create --grants … [--workspace ID] [--team TEAM] [--ttl DURATION]` prints a token once and keeps only its digest. Send it as `ORBIX_TOKEN`; every request is checked against the token's grants, like a pane's, and against its workspace or team scope. Unknown, expired, or revoked tokens answer `invalid_token`; requests outside the grants or scope answer `permission_denied`. Creating or revoking tokens needs `manage`, so a token cannot mint tokens unless it holds it.
 
-A token is a bearer credential inside your account: anything that can read your environment can use it. `token revoke <id>` is the remedy. Tokens never reach a `--machine` target unless the remote environment sets `ORBIX_TOKEN` too.
+A token is a bearer credential inside your account: anything that can read your environment can use it. `token revoke <id>` is the remedy. Panes never inherit one: `ORBIX_TOKEN` is stripped from every pane environment, and a CLI run inside a pane that still holds a token exits with `token_in_pane_context` instead of sending it. Do not rely on exporting `ORBIX_TOKEN` in a profile for CLIs run from panes. Tokens never reach a `--machine` target unless the remote environment sets `ORBIX_TOKEN` too.
 
 ## `orbix mcp` is the CLI over stdio
 

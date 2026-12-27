@@ -76,7 +76,7 @@ Every pane carries a grant set — `read`, `write`, `spawn`, `orchestrate`, `man
 
 - An unknown, expired, or revoked token answers `invalid_token` before any method runs. Otherwise every request is checked against the token's grants exactly like a pane's, then against its scope: a workspace token cannot name another workspace or create workspaces, tabs, or worktrees outside it, and a team token cannot name another team and may only `agent.send` to its own.
 - Creating, listing, and revoking tokens needs the `manage` grant, so a token without `manage` cannot mint tokens. Tokens are created by the user, who already has every grant; a token is a credential you hand out, not a privilege you gain.
-- A token is a bearer credential inside your account: anything that can read your shell's environment or the token store can use it. `token revoke <id>` is the remedy. The store holds digests, never secrets, and is unreadable to other users on Unix; on Windows it inherits the profile's access control.
+- A token is a bearer credential inside your account: anything that can read your shell's environment or the token store can use it. `token revoke <id>` is the remedy. A token exported where the server starts never reaches a pane: Orbix strips `ORBIX_TOKEN` from every pane environment, and the CLI refuses to send a token from a process inside a pane (`token_in_pane_context`). Do not rely on exporting `ORBIX_TOKEN` in a profile for CLIs run from panes. The store holds digests, never secrets, and is unreadable to other users on Unix; on Windows it inherits the profile's access control.
 - Every request a token makes is journaled with `actor: {kind: "token", token_id}`.
 
 ### `orbix mcp` is the CLI over stdio
