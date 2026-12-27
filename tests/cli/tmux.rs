@@ -555,6 +555,96 @@ fn tmux_shim_addresses_panes_past_nine_and_keeps_pane_ids_across_reorders() {
     cleanup_spawned_orbix(orbix, base);
 }
 
+/// The shim refuses what tmux would not silently do either: a key name it has no Orbix
+/// key for, a session name that is taken, and a name no target could spell back.
+#[test]
+fn tmux_shim_refuses_unmapped_keys_taken_sessions_and_untargetable_names() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let orbix = spawn_orbix(&config_home, &runtime_dir, &socket_path);
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    tmux_ok(
+        &socket_path,
+        &[
+            "new-session",
+            "-d",
+            "-s",
+            "proj",
+            "-c",
+            base.to_str().unwrap(),
+        ],
+    );
+    let pane = tmux_ok(
+        &socket_path,
+        &["list-panes", "-t", "proj", "-F", "#{pane_id}"],
+    )
+    .trim()
+    .to_string();
+
+    for key in ["C-Up", "M-Enter", "S-Left", "F13", "C-S-a"] {
+        tmux_err(
+            &socket_path,
+            &["send-keys", "-t", &pane, key],
+            &format!("orbix tmux shim: unsupported send-keys {key}"),
+        );
+    }
+    let screen = tmux_ok(&socket_path, &["capture-pane", "-p", "-t", &pane]);
+    assert!(
+        !screen.contains("C-Up") && !screen.contains("F13"),
+        "a refused key name was typed: {screen:?}"
+    );
+    // `-l` asks for the words as text, which still works.
+    tmux_ok(&socket_path, &["send-keys", "-t", &pane, "-l", "echo C-Up"]);
+    tmux_ok(&socket_path, &["send-keys", "-t", &pane, "Enter"]);
+    assert!(wait_until(
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        || tmux_ok(&socket_path, &["capture-pane", "-p", "-t", &pane]).contains("C-Up")
+    ));
+
+    tmux_err(
+        &socket_path,
+        &["new-session", "-d", "-s", "proj"],
+        "duplicate session: proj",
+    );
+    for name in ["a:b", "a.b", "%p"] {
+        tmux_err(
+            &socket_path,
+            &["new-session", "-d", "-s", name],
+            &format!("orbix tmux shim: unsupported new-session -s {name:?}"),
+        );
+    }
+    tmux_err(
+        &socket_path,
+        &["new-window", "-t", "proj", "-n", "a.b"],
+        "orbix tmux shim: unsupported new-window -n \"a.b\"",
+    );
+    tmux_err(
+        &socket_path,
+        &["rename-window", "-t", "proj:1", "-n", "x:y"],
+        "orbix tmux shim: unsupported rename-window -n \"x:y\"",
+    );
+    assert_eq!(
+        tmux_ok(&socket_path, &["list-sessions", "-F", "#{session_name}"])
+            .lines()
+            .count(),
+        1
+    );
+    assert_eq!(
+        tmux_ok(
+            &socket_path,
+            &["list-windows", "-t", "proj", "-F", "#{window_name}"]
+        )
+        .lines()
+        .count(),
+        1
+    );
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
 /// `orbix shim` manages the one symlink it owns, and a `tmux` on PATH that is this binary
 /// runs the shim from argv[0].
 #[test]

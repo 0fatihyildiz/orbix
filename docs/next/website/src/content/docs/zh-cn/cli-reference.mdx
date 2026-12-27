@@ -216,10 +216,10 @@ orbix --session work tmux list-sessions
 
 | tmux 命令 | 在 Orbix 中的行为 |
 | --- | --- |
-| `new-session -d -s NAME [-c DIR] [cmd]` | 创建标签为 `NAME` 的 workspace（不聚焦），并在其第一个窗格的 shell 中运行 `cmd`（输入后发送 Enter） |
+| `new-session -d -s NAME [-c DIR] [cmd]` | 创建标签为 `NAME` 的 workspace（不聚焦），并在其第一个窗格的 shell 中运行 `cmd`（输入后发送 Enter）；`NAME` 已被占用时返回 `duplicate session: NAME` |
 | `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | 在目标 workspace 中创建 tab，除非有 `-d` 否则聚焦，并在其第一个窗格中运行 `cmd`；输出 `session:window` |
 | `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [-c DIR] [cmd]` | 把目标窗格向右（`-h`，默认）或向下（`-v`）按 `PCT` 百分比分割，并在新窗格中运行 `cmd`；输出新的 `%N` 窗格 ID |
-| `send-keys [-t TARGET] [-l] KEYS…` | tmux 键名作为按键发送，其余单词作为字面文本发送；`-l` 让所有单词都是字面文本 |
+| `send-keys [-t TARGET] [-l] KEYS…` | tmux 键名作为按键发送，其余单词作为字面文本发送；`-l` 让所有单词都是字面文本；无法映射的键名会被拒绝，绝不当作文本输入 |
 | `capture-pane -p [-t TARGET] [-S -N]` | 打印可见屏幕，或用 `-S -N` 打印最近 `N` 行 |
 | `list-panes [-t TARGET] [-a] [-F FMT]` | 列出一个 window 的窗格、当前 window 的窗格，或加 `-a` 时所有 workspace 的窗格 |
 | `list-windows [-t TARGET] [-F FMT]` | 列出一个 session 的 tab |
@@ -228,7 +228,7 @@ orbix --session work tmux list-sessions
 | `display-message -p [-t TARGET] [-F FMT]` | 为目标窗格打印一行 |
 | `kill-pane -t TARGET`、`kill-window -t TARGET`、`rename-window -t TARGET -n NAME` | 关闭窗格、关闭 tab、重命名 tab |
 
-键名有 `Enter`、`Escape`、`Space`、`Tab`、`BSpace`、`Up`、`Down`、`Left`、`Right`、`DC`、`Home`、`End`、`PPage`、`NPage`、`IC`、`C-a`…`C-z`、`M-a`…`M-z` 和 `F1`…`F12`；其他任何单词都是字面文本。
+键名有 `Enter`、`Escape`、`Space`、`Tab`、`BSpace`、`Up`、`Down`、`Left`、`Right`、`DC`、`Home`、`End`、`PPage`、`NPage`、`IC`、`C-a`…`C-z`、`M-a`…`M-z` 和 `F1`…`F12`；其他任何单词都是字面文本。但此列表之外的修饰键组合和功能键（`C-Up`、`M-Enter`、`S-Left`、`C-S-a`、`F13`）没有对应的 Orbix 按键，因此 `send-keys` 会以 `unsupported send-keys KEY` 拒绝并以退出码 1 结束，而不是把名字当文本输入；要输入它请加 `-l`。目标无法指回的 session 名和 window 名（为空、以 `%` 开头、或含有 `:` 或 `.`）也会被 `new-session -s`、`new-window -n` 和 `rename-window -n` 同样拒绝。
 
 目标遵循 tmux：`-t session`、`session:window`、`session:window.pane`、`%N` 窗格 ID，或 Orbix ID（`w1`、`w1:t1`、`w1:p1`）。session 是 workspace 的标签或 ID，window 是 tab 的标签或其 Orbix 编号，pane 是其 Orbix 窗格编号——既可以写成 `#{pane_index}` 打印的形式（`10`），也可以写成其 ID 中的拼写（`A`，如 `w1:pA`；Orbix 在 9 之后依次用 `A`、`B`、…）。`%N` 把 Orbix 窗格 ID `w{ws}:p{pane}` 编码为 `ws * 100000 + pane`，两者都是该 ID 中的公开编号；只要 workspace 和窗格存在，这些编号就不会变，因此重新排列或关闭其他 workspace 后，`%N` 仍指向同一个窗格。没有 `-t` 时，命令作用于聚焦 workspace 的活动 tab。指向空无的目标会在 stderr 打印 `can't find session: TARGET`、`can't find window: TARGET` 或 `can't find pane: TARGET` 并以退出码 1 结束。
 

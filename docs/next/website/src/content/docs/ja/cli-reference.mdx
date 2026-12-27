@@ -216,10 +216,10 @@ orbix --session work tmux list-sessions
 
 | tmux コマンド | Orbix での動作 |
 | --- | --- |
-| `new-session -d -s NAME [-c DIR] [cmd]` | `NAME` というラベルのワークスペースをフォーカスせずに作成し、`cmd` を最初のペインのシェルで実行します（入力して Enter） |
+| `new-session -d -s NAME [-c DIR] [cmd]` | `NAME` というラベルのワークスペースをフォーカスせずに作成し、`cmd` を最初のペインのシェルで実行します（入力して Enter）。`NAME` が既に使われていると `duplicate session: NAME` を返します |
 | `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | 対象ワークスペースにタブを作成します（`-d` がなければフォーカス）。`cmd` はその最初のペインで実行されます。`session:window` を出力します |
 | `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [-c DIR] [cmd]` | 対象ペインを右（`-h`、既定）または下（`-v`）に `PCT` パーセントで分割し、`cmd` を新しいペインで実行します。新しい `%N` ペイン ID を出力します |
-| `send-keys [-t TARGET] [-l] KEYS…` | tmux のキー名はキーとして、それ以外の単語はリテラルテキストとして送ります。`-l` ですべての単語をリテラルにします |
+| `send-keys [-t TARGET] [-l] KEYS…` | tmux のキー名はキーとして、それ以外の単語はリテラルテキストとして送ります。`-l` ですべての単語をリテラルにします。マップできないキー名はタイプせずに拒否します |
 | `capture-pane -p [-t TARGET] [-S -N]` | 可視画面、または `-S -N` で直近 `N` 行を出力します |
 | `list-panes [-t TARGET] [-a] [-F FMT]` | ウィンドウのペイン、現在のウィンドウのペイン、`-a` で全ワークスペースのペインを一覧表示します |
 | `list-windows [-t TARGET] [-F FMT]` | セッションのタブを一覧表示します |
@@ -228,7 +228,7 @@ orbix --session work tmux list-sessions
 | `display-message -p [-t TARGET] [-F FMT]` | 対象ペインの 1 行を出力します |
 | `kill-pane -t TARGET`、`kill-window -t TARGET`、`rename-window -t TARGET -n NAME` | ペインを閉じる、タブを閉じる、タブの名前を変更する |
 
-キー名は `Enter`、`Escape`、`Space`、`Tab`、`BSpace`、`Up`、`Down`、`Left`、`Right`、`DC`、`Home`、`End`、`PPage`、`NPage`、`IC`、`C-a`…`C-z`、`M-a`…`M-z`、`F1`…`F12` です。それ以外の単語はリテラルテキストです。
+キー名は `Enter`、`Escape`、`Space`、`Tab`、`BSpace`、`Up`、`Down`、`Left`、`Right`、`DC`、`Home`、`End`、`PPage`、`NPage`、`IC`、`C-a`…`C-z`、`M-a`…`M-z`、`F1`…`F12` です。それ以外の単語はリテラルテキストです。ただし、この一覧にない修飾キーの組み合わせやファンクションキー（`C-Up`、`M-Enter`、`S-Left`、`C-S-a`、`F13`）には Orbix のキーがないため、`send-keys` はその名前をテキストとしてタイプせず `unsupported send-keys KEY` で拒否して終了コード 1 になります。タイプしたい場合は `-l` を渡してください。ターゲットが指せないセッション名・ウィンドウ名（空、`%` で始まる、`:` や `.` を含む）も、`new-session -s`、`new-window -n`、`rename-window -n` は同じように拒否します。
 
 ターゲットは tmux に従います: `-t session`、`session:window`、`session:window.pane`、`%N` ペイン ID、または Orbix の ID（`w1`、`w1:t1`、`w1:p1`）。セッションはワークスペースのラベルまたは ID、ウィンドウはタブのラベルまたは Orbix の番号、ペインは Orbix のペイン番号です。ペイン番号は `#{pane_index}` が印字する表記（`10`）でも、ID の綴り（`w1:pA` の `A`。Orbix は 9 の次を `A`、`B`、… と数えます）でも指定できます。`%N` は Orbix ペイン ID `w{ws}:p{pane}` を `ws * 100000 + pane` としてエンコードし、`ws` も `pane` もその ID に書かれた公開番号です。これらはワークスペースとペインが存在する間変わらないため、ワークスペースを並べ替えたり閉じたりしても、`%N` は同じペインを指し続けます。`-t` がなければ、コマンドはフォーカス中のワークスペースのアクティブなタブに作用します。何も指さないターゲットは stderr に `can't find session: TARGET`、`can't find window: TARGET`、または `can't find pane: TARGET` を出力して終了コード 1 になります。
 

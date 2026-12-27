@@ -50,6 +50,7 @@ fn report(error: TmuxError) -> std::io::Result<i32> {
     match error {
         TmuxError::Unsupported(what) => eprintln!("orbix tmux shim: unsupported {what}"),
         TmuxError::CantFind(kind, target) => eprintln!("can't find {kind}: {target}"),
+        TmuxError::Duplicate(kind, name) => eprintln!("duplicate {kind}: {name}"),
         TmuxError::Api(response) => {
             eprintln!("{}", serde_json::to_string(&response).unwrap_or_default());
         }
@@ -65,6 +66,8 @@ enum TmuxError {
     Unsupported(String),
     /// tmux's own wording for a target that names nothing.
     CantFind(&'static str, String),
+    /// tmux's own wording for a name that is taken: `duplicate session: NAME`.
+    Duplicate(&'static str, String),
     /// The server's error envelope, printed as every CLI command prints it.
     Api(Value),
     Io(std::io::Error),
@@ -848,6 +851,18 @@ fn run_command_words(pane_id: &str, words: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// tmux refuses a session or window name no target could spell back: the target
+/// syntax splits names on `:` and `.`, and `%` starts a pane id. An empty name is
+/// no name either.
+fn check_name(command: &str, flag: &str, name: &str) -> Result<()> {
+    if name.is_empty() || name.contains([':', '.']) || name.starts_with('%') {
+        return Err(TmuxError::Unsupported(format!(
+            "{command} {flag} {name:?}: a session or window name cannot be empty, start with '%', or contain ':' or '.'"
+        )));
+    }
+    Ok(())
+}
+
 /// The `pane_id` of a `workspace.create` or `tab.create` result.
 fn created_root_pane(created: &Value, what: &str) -> Result<String> {
     created["root_pane"]["pane_id"]
@@ -856,7 +871,7 @@ fn created_root_pane(created: &Value, what: &str) -> Result<String> {
         .ok_or_else(|| TmuxError::Unexpected(format!("{what} answered without a root pane")))
 }
 
-fn new_session(args: &[String], _session: &Session, out: &mut String) -> Result<()> {
+fn new_session(args: &[String], session: &Session, out: &mut String) -> Result<()> {
     let args = Args::parse(args, &["-s", "-c", "-x", "-y"])?;
     args.check("new-session", &["-d", "-s", "-c", "-x", "-y"])?;
     if !args.flag("-d") {
@@ -874,6 +889,15 @@ fn new_session(args: &[String], _session: &Session, out: &mut String) -> Result<
     let Some(name) = args.value("-s") else {
         return Err(TmuxError::Unsupported("new-session without -s NAME".into()));
     };
+    check_name("new-session", "-s", name)?;
+    // tmux refuses a second session with a taken name: `-t NAME` would otherwise hit the first.
+    if session
+        .workspaces
+        .iter()
+        .any(|workspace| workspace.label == name)
+    {
+        return Err(TmuxError::Duplicate("session", name.to_owned()));
+    }
     let created = send(&Request {
         id: "cli:tmux:new-session".into(),
         method: Method::WorkspaceCreate(WorkspaceCreateParams {
@@ -897,6 +921,9 @@ fn new_session(args: &[String], _session: &Session, out: &mut String) -> Result<
 fn new_window(args: &[String], session: &Session, out: &mut String) -> Result<()> {
     let args = Args::parse(args, &["-n", "-t", "-c"])?;
     args.check("new-window", &["-d", "-n", "-t", "-c"])?;
+    if let Some(name) = args.value("-n") {
+        check_name("new-window", "-n", name)?;
+    }
     let workspace = resolve_one(session, &Target::parse(args.value("-t")))?.workspace;
     let created = send(&Request {
         id: "cli:tmux:new-window".into(),
@@ -959,6 +986,25 @@ fn split_window(args: &[String], session: &Session, out: &mut String) -> Result<
     Ok(())
 }
 
+/// A tmux key name with no Orbix key: a modifier chord the shim does not map (`C-Up`,
+/// `M-Enter`, `S-Left`, `C-S-a`) or a function key past `F12`. `orbix_key` answers `None`
+/// for it as for any literal word, so `send-keys` refuses it rather than typing the name,
+/// which would run a command called `C-Up`.
+fn unmapped_key_name(word: &str) -> bool {
+    if orbix_key(word).is_some() {
+        return false;
+    }
+    let modifier_chord = word
+        .as_bytes()
+        .first()
+        .is_some_and(|first| matches!(first, b'C' | b'M' | b'A' | b'S'))
+        && word[1..].starts_with('-');
+    let function_key = word
+        .strip_prefix('F')
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+    modifier_chord || function_key
+}
+
 /// A tmux key name in Orbix's `pane send-keys` vocabulary; `None` for a literal word.
 fn orbix_key(name: &str) -> Option<String> {
     let named = match name {
@@ -1007,6 +1053,11 @@ fn send_keys(args: &[String], session: &Session) -> Result<()> {
     let mut text = String::new();
     let mut keys: Vec<String> = Vec::new();
     for word in &args.words {
+        if !literal && unmapped_key_name(word) {
+            return Err(TmuxError::Unsupported(format!(
+                "send-keys {word}: no Orbix key maps this tmux key name; -l sends it as literal text"
+            )));
+        }
         match if literal { None } else { orbix_key(word) } {
             Some(key) => {
                 send_text(&pane.pane_id, &std::mem::take(&mut text))?;
@@ -1207,6 +1258,7 @@ fn rename_window(args: &[String], session: &Session) -> Result<()> {
             "rename-window without -n NAME".into(),
         ));
     };
+    check_name("rename-window", "-n", new_name)?;
     let tab = window_target(session, &Target::parse(args.value("-t")), "rename-window")?;
     send(&Request {
         id: "cli:tmux:rename-window".into(),
@@ -1311,10 +1363,35 @@ mod tests {
             ("F5", "f5"),
         ] {
             assert_eq!(orbix_key(tmux).as_deref(), Some(orbix), "{tmux}");
+            assert!(!unmapped_key_name(tmux), "{tmux} maps");
         }
-        for literal in ["ls", "-la", "C-", "hello world", "Enter "] {
+        for literal in ["ls", "-la", "hello world", "Enter ", "CAFÉ", "F", "Fx"] {
             assert_eq!(orbix_key(literal), None, "{literal}");
+            assert!(!unmapped_key_name(literal), "{literal} is text");
         }
+        for unmapped in [
+            "C-Up", "M-Enter", "S-Left", "F13", "C-S-a", "C-", "A-1", "F0", "M-A", "C-1",
+        ] {
+            assert_eq!(orbix_key(unmapped), None, "{unmapped}");
+            assert!(
+                unmapped_key_name(unmapped),
+                "{unmapped} is an unmapped key name"
+            );
+        }
+    }
+
+    #[test]
+    fn names_a_target_could_not_spell_back_are_refused() {
+        for name in ["", "a:b", "a.b", "%pane", ":"] {
+            match check_name("new-session", "-s", name) {
+                Err(TmuxError::Unsupported(what)) => {
+                    assert!(what.starts_with("new-session -s "), "{what}")
+                }
+                other => panic!("{name:?} was accepted: {other:?}"),
+            }
+        }
+        assert!(check_name("new-window", "-n", "build").is_ok());
+        assert!(check_name("new-session", "-s", "w1").is_ok());
     }
 
     fn info<T: serde::de::DeserializeOwned>(fields: serde_json::Value) -> T {
