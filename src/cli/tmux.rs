@@ -531,6 +531,22 @@ fn tab_matches(tab: &TabInfo, workspace_id: &str, window: &str) -> bool {
 /// The pane a tmux pane target names: by label, by its public number in decimal (what
 /// `#{pane_index}` prints), or by that number as its id writes it (`A` for 10). A
 /// decimal number wins when both spellings fit different panes, as in tmux.
+/// The pane a target names among `panes`: a decimal pane number wins over a
+/// label and over an alphabet-encoded public number, whatever the list order,
+/// so `11` is pane 11 and never pane 33, whose public number is also `11`.
+fn find_pane<'a>(panes: &[&'a PaneInfo], wanted: &str) -> Option<&'a PaneInfo> {
+    panes
+        .iter()
+        .copied()
+        .find(|pane| pane_number(pane).is_some_and(|number| number.to_string() == wanted))
+        .or_else(|| {
+            panes
+                .iter()
+                .copied()
+                .find(|pane| pane_matches(pane, wanted))
+        })
+}
+
 fn pane_matches(pane: &PaneInfo, wanted: &str) -> bool {
     let Some(number) = pane_number(pane) else {
         return pane.label.as_deref() == Some(wanted);
@@ -621,9 +637,7 @@ fn resolve_one<'a>(session: &'a Session, target: &Target) -> Result<Resolved<'a>
             let tab =
                 tab.ok_or_else(|| TmuxError::CantFind("window", "the current window".into()))?;
             Some(
-                session
-                    .panes_of_tab(&tab.tab_id)
-                    .find(|candidate| pane_matches(candidate, pane))
+                find_pane(&session.panes_of_tab(&tab.tab_id).collect::<Vec<_>>(), pane)
                     .ok_or_else(|| TmuxError::CantFind("pane", pane.clone()))?,
             )
         }
@@ -1406,11 +1420,11 @@ mod tests {
 
     /// A session with twelve panes in `w1` (`w1:p1`…`w1:p9`, `pA`, `pB`, `pC`) and one in
     /// `w2`; `reordered` puts `w2` first.
-    fn session_with_twelve_panes(reordered: bool) -> Session {
+    fn session_with_thirteen_panes(reordered: bool) -> Session {
         let mut workspaces: Vec<WorkspaceInfo> = vec![
             info(serde_json::json!({
                 "workspace_id": "w1", "number": 1, "label": "wide", "focused": true,
-                "pane_count": 12, "tab_count": 1, "active_tab_id": "w1:t1", "agent_status": "unknown",
+                "pane_count": 13, "tab_count": 1, "active_tab_id": "w1:t1", "agent_status": "unknown",
             })),
             info(serde_json::json!({
                 "workspace_id": "w2", "number": 2, "label": "other", "focused": false,
@@ -1426,7 +1440,7 @@ mod tests {
         let tabs = vec![
             info(serde_json::json!({
                 "tab_id": "w1:t1", "workspace_id": "w1", "number": 1, "label": "main",
-                "focused": true, "pane_count": 12, "agent_status": "unknown",
+                "focused": true, "pane_count": 13, "agent_status": "unknown",
             })),
             info(serde_json::json!({
                 "tab_id": "w2:t1", "workspace_id": "w2", "number": 1, "label": "main",
@@ -1440,10 +1454,27 @@ mod tests {
                 "agent_status": "unknown", "revision": 0,
             }))
         };
-        let mut panes: Vec<PaneInfo> = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C"]
-            .iter()
-            .map(|suffix| pane("w1", suffix))
-            .collect();
+        // Pane 33 (`X`, public number `11`) is listed first: a decimal target must
+        // still find pane 11.
+        let thirty_three = crate::workspace::encode_public_number(33);
+        let mut panes: Vec<PaneInfo> = [
+            thirty_three.as_str(),
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "A",
+            "B",
+            "C",
+        ]
+        .iter()
+        .map(|suffix| pane("w1", suffix))
+        .collect();
         panes.push(pane("w2", "1"));
         Session {
             workspaces,
@@ -1454,7 +1485,7 @@ mod tests {
 
     #[test]
     fn pane_ids_carry_public_numbers_and_survive_workspace_reordering() {
-        let session = session_with_twelve_panes(false);
+        let session = session_with_thirteen_panes(false);
         let ids: Vec<String> = session
             .panes
             .iter()
@@ -1463,15 +1494,15 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "%100001", "%100002", "%100003", "%100004", "%100005", "%100006", "%100007",
-                "%100008", "%100009", "%100010", "%100011", "%100012", "%200001"
+                "%100033", "%100001", "%100002", "%100003", "%100004", "%100005", "%100006",
+                "%100007", "%100008", "%100009", "%100010", "%100011", "%100012", "%200001"
             ]
             .map(String::from),
             "every pane has its own %N, spelled with its public number"
         );
         // The public number is what `#{pane_index}` prints, so `A` is pane 10.
-        assert_eq!(pane_number(&session.panes[9]), Some(10));
-        assert_eq!(pane_number(&session.panes[11]), Some(12));
+        assert_eq!(pane_number(&session.panes[10]), Some(10));
+        assert_eq!(pane_number(&session.panes[12]), Some(12));
         // Targeting the 10th pane by every spelling.
         for target in [
             "%100010",
@@ -1486,7 +1517,8 @@ mod tests {
             assert_eq!(resolved.pane.unwrap().pane_id, "w1:pA", "{target}");
             assert_eq!(resolved.tab.unwrap().tab_id, "w1:t1", "{target}");
         }
-        // Decimal wins over the alphabet when both fit: `11` is pane 11, not pane 33.
+        // Decimal wins over the alphabet when both fit: `11` is pane 11, not pane 33,
+        // although pane 33 is listed first.
         assert_eq!(
             resolve_one(&session, &Target::parse(Some("wide:main.11")))
                 .unwrap()
@@ -1502,7 +1534,7 @@ mod tests {
         );
 
         // `w2` moves to the front: nothing about `w1`'s panes changes.
-        let reordered = session_with_twelve_panes(true);
+        let reordered = session_with_thirteen_panes(true);
         assert_eq!(reordered.workspaces[0].workspace_id, "w2");
         let reordered_ids: Vec<String> = reordered
             .panes
@@ -1520,7 +1552,7 @@ mod tests {
 
         // A pane numbered past the stride would share an id with the next workspace.
         let far = crate::workspace::encode_public_number(PANE_ID_STRIDE as usize);
-        let mut crowded = session_with_twelve_panes(false);
+        let mut crowded = session_with_thirteen_panes(false);
         crowded.panes[11].pane_id = format!("w1:p{far}");
         assert!(matches!(
             crowded.tmux_pane_id(&crowded.panes[11]),
