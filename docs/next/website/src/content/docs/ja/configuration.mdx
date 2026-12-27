@@ -579,7 +579,7 @@ max_bytes = 8388608
 dir = "~/casts"
 ```
 
-`dir` は `record start` を `--path` なしで実行したときの出力先です。未設定なら `<state_dir>/recordings` になります。ファイル名は `<UTC タイムスタンプ>-<ペイン ID>.cast` で、`0600` で作成され、上書きされません。
+`dir` は `record start` を `--path` なしで実行したときの出力先です。未設定なら `<state_dir>/recordings` になります。ファイル名は `<UTC タイムスタンプ>-<ペイン ID>.cast` で、非公開で作成され（Linux と macOS ではモード `0600`、Windows ではフォルダーのアクセス権を継承）、上書きされません。
 
 ## Kitty graphics
 

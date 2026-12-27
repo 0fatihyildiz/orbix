@@ -579,7 +579,7 @@ max_bytes = 8388608
 dir = "~/casts"
 ```
 
-`dir` 是 `record start` 不带 `--path` 运行时的输出目录;未设置时为 `<state_dir>/recordings`。文件名为 `<UTC 时间戳>-<窗格 ID>.cast`，以 `0600` 创建且绝不覆盖。
+`dir` 是 `record start` 不带 `--path` 运行时的输出目录;未设置时为 `<state_dir>/recordings`。文件名为 `<UTC 时间戳>-<窗格 ID>.cast`，以私有权限创建（Linux 和 macOS 上为 `0600`;Windows 上继承所在文件夹的权限）且绝不覆盖。
 
 ## Kitty graphics
 

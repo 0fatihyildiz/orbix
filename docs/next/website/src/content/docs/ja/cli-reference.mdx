@@ -242,7 +242,7 @@ orbix shim uninstall [--dir DIR] [--json]
 orbix shim status [--dir DIR] [--json]
 ```
 
-`orbix shim install` は `<dir>/tmux` をこの Orbix バイナリへのシンボリックリンクとして作成します（既定の `<dir>`: `<config_dir>/bin`）。これによりシェルは argv[0] 経由で tmux シムを実行し、`tmux -L NAME …` は Orbix のセッション `NAME` に作用します。追加する PATH 行（`export PATH="<dir>:$PATH"`）と、PATH 上の `tmux` がシムか、別の `tmux` か、何もないかを出力します。シムが書き込むのはこの 1 つのシンボリックリンクだけです。自分のシンボリックリンクでない既存の `tmux` は置き換えも削除もされません（`shim_refused`、終了コード 1）。`status` はシンボリックリンクがこのバイナリを指していれば終了コード 0、そうでなければ 1 です。`uninstall` はシンボリックリンクを削除し、すでに無ければ成功します。`--json` は `{"installed", "dir", "link", "target", "tmux_on_path", "shim_on_path"}` を出力します。
+`orbix shim install` は `<dir>/tmux`（Windows では `tmux.exe`。cmd.exe と PowerShell は `PATHEXT` 拡張子を持つ名前しか実行しません）をこの Orbix バイナリへのシンボリックリンクとして作成します（既定の `<dir>`: `<config_dir>/bin`）。Windows でシンボリックリンクを作成できるのは昇格したシェルか、開発者モード（設定 → プライバシーとセキュリティ → 開発者向け）が有効な場合だけです。どちらでもなければ `orbix shim install` はその旨を出力して終了コード 1 になります。これによりシェルは argv[0] 経由で tmux シムを実行し、`tmux -L NAME …` は Orbix のセッション `NAME` に作用します。追加する PATH 行（`export PATH="<dir>:$PATH"`）と、PATH 上の `tmux` がシムか、別の `tmux` か、何もないかを出力します。シムが書き込むのはこの 1 つのシンボリックリンクだけです。自分のシンボリックリンクでない既存の `tmux` は置き換えも削除もされません（`shim_refused`、終了コード 1）。`status` はシンボリックリンクがこのバイナリを指していれば終了コード 0、そうでなければ 1 です。`uninstall` はシンボリックリンクを削除し、すでに無ければ成功します。`--json` は `{"installed", "dir", "link", "target", "tmux_on_path", "shim_on_path"}` を出力します。
 
 ## ワークスペース
 
@@ -540,7 +540,7 @@ orbix record stop [--pane <pane_id>|--all] [--json]
 orbix record status [--json]
 ```
 
-`record start` はペイン（`--pane` 省略時はフォーカス中のペイン）にレコーダーを付け、cast のパスを出力します。`--path` を省略すると `[recording] dir/<UTC タイムスタンプ>-<ペイン ID>.cast` に書き込みます（デフォルトは `<state_dir>/recordings` 配下）。相対 `--path` は CLI の作業ディレクトリ基準で解決し、`~` は展開されます。`--machine` 配下では相対 `--path` は拒否されます（終了コード 2）。ローカルで解決したパスがサーバーで書き込まれることになるためです。ファイルはモード `0600` で作成され、既存のファイルは上書きしません（既存のパスには `recording_path_exists` を返します）。ヘッダーにはペインのサイズ、開始時刻、`SHELL` と `TERM`、ペインが実行しているコマンドが入り、それ以降の書き込みは単調増加のタイムスタンプ付き `o` イベントになります。入力は `--input` を付けたときだけ `i` イベントとして記録されます。レコーダーはサーバーに属するため、クライアントが接続していなくても録画は続き、ペインの終了やサーバーの停止できれいに終わります。書き込みが追いつかないレコーダーは失敗 (`state: failed`) しますが、ペインには影響しません。`record status` はレコーダーを持つすべてのペインを状態とバイト数とともに一覧表示し、`record stop` は 1 つのペインまたはすべての録画を終了します（録画がなければ `recording_not_active`）。開始と終了には `manage` グラントが必要でジャーナルに記録され、`record status` には `read` が必要です。
+`record start` はペイン（`--pane` 省略時はフォーカス中のペイン）にレコーダーを付け、cast のパスを出力します。`--path` を省略すると `[recording] dir/<UTC タイムスタンプ>-<ペイン ID>.cast` に書き込みます（デフォルトは `<state_dir>/recordings` 配下）。相対 `--path` は CLI の作業ディレクトリ基準で解決し、`~` は展開されます。`--machine` 配下では相対 `--path` は拒否されます（終了コード 2）。ローカルで解決したパスがサーバーで書き込まれることになるためです。ファイルは非公開で作成され（Linux と macOS ではモード `0600`。Windows ではフォルダーのアクセス権を継承します）、既存のファイルは上書きしません（既存のパスには `recording_path_exists` を返します）。ヘッダーにはペインのサイズ、開始時刻、`SHELL` と `TERM`、ペインが実行しているコマンドが入り、それ以降の書き込みは単調増加のタイムスタンプ付き `o` イベントになります。入力は `--input` を付けたときだけ `i` イベントとして記録されます。レコーダーはサーバーに属するため、クライアントが接続していなくても録画は続き、ペインの終了やサーバーの停止できれいに終わります。書き込みが追いつかないレコーダーは失敗 (`state: failed`) しますが、ペインには影響しません。`record status` はレコーダーを持つすべてのペインを状態とバイト数とともに一覧表示し、`record stop` は 1 つのペインまたはすべての録画を終了します（録画がなければ `recording_not_active`）。開始と終了には `manage` グラントが必要でジャーナルに記録され、`record status` には `read` が必要です。
 
 ## ダイレクトターミナルアタッチ
 

@@ -583,7 +583,7 @@ max_bytes = 8388608
 dir = "~/casts"
 ```
 
-`dir` is where casts go when `record start` runs without `--path`; unset means `<state_dir>/recordings`. Files are named `<utc timestamp>-<pane id>.cast`, created `0600`, and never overwritten.
+`dir` is where casts go when `record start` runs without `--path`; unset means `<state_dir>/recordings`. Files are named `<utc timestamp>-<pane id>.cast`, created private (`0600` on Linux and macOS; on Windows they inherit the folder's permissions), and never overwritten.
 
 ## Kitty graphics
 

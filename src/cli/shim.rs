@@ -1,13 +1,19 @@
 //! `orbix shim install|uninstall|status [--dir DIR] [--json]`: a `tmux` symlink to
-//! this binary, so a shell (and every tool that runs `tmux`) reaches the tmux shim
-//! in [`super::tmux`]. The shim writes that one symlink inside `--dir` (default
-//! `<config_dir>/bin`) and nothing else; the PATH hint it prints is for the user.
+//! this binary (`tmux.exe` on Windows), so a shell (and every tool that runs `tmux`)
+//! reaches the tmux shim in [`super::tmux`]. The shim writes that one symlink inside
+//! `--dir` (default `<config_dir>/bin`) and nothing else; the PATH hint it prints is
+//! for the user.
 
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
 const USAGE: &str = "usage: orbix shim install|uninstall|status [--dir DIR] [--json]";
+/// The link's file name: `tmux.exe` on Windows, where cmd.exe and PowerShell run
+/// only names with a `PATHEXT` extension; `tmux` elsewhere.
+#[cfg(windows)]
+pub(crate) const SHIM_NAME: &str = "tmux.exe";
+#[cfg(not(windows))]
 pub(crate) const SHIM_NAME: &str = "tmux";
 
 pub(super) fn run_shim_command(args: &[String]) -> std::io::Result<i32> {
@@ -158,8 +164,20 @@ fn install(options: &Options) -> std::io::Result<i32> {
             );
         }
         LinkState::Missing => {
-            std::fs::create_dir_all(&options.dir)?;
-            symlink(&exe, &link)?;
+            if let Err(error) = std::fs::create_dir_all(&options.dir) {
+                return fail(
+                    options,
+                    "shim_install_failed",
+                    &format!("could not create {}: {error}", options.dir.display()),
+                );
+            }
+            if let Err(error) = symlink(&exe, &link) {
+                return fail(
+                    options,
+                    "shim_install_failed",
+                    &format!("could not create {}: {error}", link.display()),
+                );
+            }
         }
     }
     let report = report(&options.dir, &exe)?;
@@ -226,10 +244,15 @@ fn status(options: &Options) -> std::io::Result<i32> {
 }
 
 fn refuse(options: &Options, message: &str) -> std::io::Result<i32> {
+    fail(options, "shim_refused", message)
+}
+
+/// Exit 1 with the error envelope every CLI command prints, or the message on stderr.
+fn fail(options: &Options, code: &str, message: &str) -> std::io::Result<i32> {
     if options.json {
         println!(
             "{}",
-            serde_json::json!({ "error": { "code": "shim_refused", "message": message } })
+            serde_json::json!({ "error": { "code": code, "message": message } })
         );
     } else {
         eprintln!("orbix shim: {message}");
@@ -302,12 +325,29 @@ fn tmux_on_path() -> Option<PathBuf> {
 
 #[cfg(unix)]
 fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
+    std::os::unix::fs::symlink(target, link).map_err(explain_symlink_error)
 }
 
 #[cfg(windows)]
 fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_file(target, link)
+    std::os::windows::fs::symlink_file(target, link).map_err(explain_symlink_error)
+}
+
+/// `symlink_file` on Windows fails with `PermissionDenied` unless the shell is
+/// elevated or Developer Mode is on, and the bare OS error does not say so.
+fn explain_symlink_error(error: std::io::Error) -> std::io::Error {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        std::io::Error::new(
+            error.kind(),
+            format!(
+                "{error}; creating a symlink needs write access to the directory, and on \
+                 Windows Developer Mode (Settings > Privacy & security > For developers) \
+                 or an elevated shell"
+            ),
+        )
+    } else {
+        error
+    }
 }
 
 /// Two paths name the same file when both exist and their canonical forms agree.
@@ -370,6 +410,9 @@ mod tests {
         for (argv0, invoked) in [
             ("/usr/local/bin/tmux", true),
             ("tmux", true),
+            // The Windows link's name; `/` separates on every platform (`\` only on Windows,
+            // where `the_windows_link_is_tmux_exe` covers the real path).
+            ("/usr/local/bin/tmux.exe", true),
             ("/usr/local/bin/orbix", false),
             ("/usr/local/bin/tmuxinator", false),
         ] {
@@ -397,6 +440,34 @@ mod tests {
             args(&["orbix", "tmux", "-L", "proj"]),
             "an explicit `orbix tmux` is left alone"
         );
+    }
+
+    #[test]
+    fn a_refused_symlink_says_what_it_needs() {
+        let refused =
+            explain_symlink_error(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        let message = refused.to_string();
+        assert!(message.starts_with("permission denied"), "{message}");
+        assert!(message.contains("Developer Mode"), "{message}");
+
+        let other = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        assert_eq!(explain_symlink_error(other).to_string(), "gone");
+    }
+
+    /// Windows-only: this runs on the Windows CI target, not on the Unix maintainers'
+    /// machines, so a Unix test run cannot show it failing.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_link_is_tmux_exe() {
+        assert_eq!(SHIM_NAME, "tmux.exe");
+        assert_eq!(
+            Path::new(SHIM_NAME)
+                .file_stem()
+                .and_then(|stem| stem.to_str()),
+            Some("tmux")
+        );
+        assert!(invoked_as_tmux(Some(SHIM_NAME)));
     }
 
     #[test]

@@ -47,7 +47,7 @@ pub(crate) fn command() -> Command {
                 RecordStartProjection::arguments,
             )
             .after_help(
-                "The file is created private (0600) and never overwritten. Typed input is recorded only with --input.",
+                "The file is created private (0600 on Linux and macOS; the folder's permissions on Windows) and never overwritten. Typed input is recorded only with --input.",
             ),
         )
         .subcommand(

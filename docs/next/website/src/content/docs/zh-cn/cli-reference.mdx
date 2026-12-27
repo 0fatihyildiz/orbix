@@ -242,7 +242,7 @@ orbix shim uninstall [--dir DIR] [--json]
 orbix shim status [--dir DIR] [--json]
 ```
 
-`orbix shim install` 创建 `<dir>/tmux` 作为指向本 Orbix 二进制的符号链接（默认 `<dir>`：`<config_dir>/bin`），这样 shell 会通过 argv[0] 运行 tmux shim，而 `tmux -L NAME …` 作用于 Orbix 的 session `NAME`。它打印要添加的 PATH 行（`export PATH="<dir>:$PATH"`），以及 PATH 上的 `tmux` 解析到 shim、另一个 `tmux` 还是什么都没有。shim 只写入这一个符号链接：不是它自己符号链接的既有 `tmux` 永远不会被替换或删除（`shim_refused`，退出码 1）。符号链接指向本二进制时 `status` 退出码 0，否则 1；`uninstall` 删除符号链接，不存在时也成功。`--json` 打印 `{"installed", "dir", "link", "target", "tmux_on_path", "shim_on_path"}`。
+`orbix shim install` 创建 `<dir>/tmux`（Windows 上是 `tmux.exe`，因为 cmd.exe 和 PowerShell 只运行带 `PATHEXT` 扩展名的名字）作为指向本 Orbix 二进制的符号链接（默认 `<dir>`：`<config_dir>/bin`），Windows 只有在提升权限的 shell 或启用开发者模式（设置 → 隐私和安全性 → 开发者选项）时才能创建符号链接；两者都没有时，`orbix shim install` 会说明原因并以退出码 1 结束。这样 shell 会通过 argv[0] 运行 tmux shim，而 `tmux -L NAME …` 作用于 Orbix 的 session `NAME`。它打印要添加的 PATH 行（`export PATH="<dir>:$PATH"`），以及 PATH 上的 `tmux` 解析到 shim、另一个 `tmux` 还是什么都没有。shim 只写入这一个符号链接：不是它自己符号链接的既有 `tmux` 永远不会被替换或删除（`shim_refused`，退出码 1）。符号链接指向本二进制时 `status` 退出码 0，否则 1；`uninstall` 删除符号链接，不存在时也成功。`--json` 打印 `{"installed", "dir", "link", "target", "tmux_on_path", "shim_on_path"}`。
 
 ## 工作区
 
@@ -540,7 +540,7 @@ orbix record stop [--pane <pane_id>|--all] [--json]
 orbix record status [--json]
 ```
 
-`record start` 把录制器挂到窗格上（省略 `--pane` 时为焦点窗格）并打印 cast 路径。不带 `--path` 时写入 `[recording] dir/<UTC 时间戳>-<窗格 ID>.cast`（默认位于 `<state_dir>/recordings` 下）;相对 `--path` 相对于 CLI 的工作目录解析，`~` 会被展开；在 `--machine` 下相对 `--path` 会被拒绝（退出码 2），因为它会在这里解析却由服务器写入。文件以 `0600` 模式创建且绝不覆盖（路径已存在时返回 `recording_path_exists`）。头部记录窗格尺寸、开始时间、`SHELL` 与 `TERM` 以及窗格运行的命令;此后每次写入都成为带单调时间戳的 `o` 事件，键入的输入仅在使用 `--input` 时记录为 `i` 事件。录制器属于服务器，因此没有客户端连接也会继续录制，并在窗格关闭或服务器停止时干净地结束;跟不上的录制器会失败（`state: failed`）而不影响窗格。`record status` 列出仍持有录制器的每个窗格及其状态和字节数，`record stop` 结束一个窗格或全部窗格的录制（没有录制时返回 `recording_not_active`）。开始和停止需要 `manage` 授权并写入审计日志;`record status` 需要 `read`。
+`record start` 把录制器挂到窗格上（省略 `--pane` 时为焦点窗格）并打印 cast 路径。不带 `--path` 时写入 `[recording] dir/<UTC 时间戳>-<窗格 ID>.cast`（默认位于 `<state_dir>/recordings` 下）;相对 `--path` 相对于 CLI 的工作目录解析，`~` 会被展开；在 `--machine` 下相对 `--path` 会被拒绝（退出码 2），因为它会在这里解析却由服务器写入。文件以私有权限创建（Linux 和 macOS 上为 `0600` 模式;Windows 上继承所在文件夹的权限）且绝不覆盖（路径已存在时返回 `recording_path_exists`）。头部记录窗格尺寸、开始时间、`SHELL` 与 `TERM` 以及窗格运行的命令;此后每次写入都成为带单调时间戳的 `o` 事件，键入的输入仅在使用 `--input` 时记录为 `i` 事件。录制器属于服务器，因此没有客户端连接也会继续录制，并在窗格关闭或服务器停止时干净地结束;跟不上的录制器会失败（`state: failed`）而不影响窗格。`record status` 列出仍持有录制器的每个窗格及其状态和字节数，`record stop` 结束一个窗格或全部窗格的录制（没有录制时返回 `recording_not_active`）。开始和停止需要 `manage` 授权并写入审计日志;`record status` 需要 `read`。
 
 ## 直接终端附加
 
