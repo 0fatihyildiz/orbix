@@ -574,7 +574,7 @@ Orbix keeps every byte a pane's program writes in a server-side ring, so `orbix 
 max_bytes = 8388608
 ```
 
-`max_bytes` bounds the ring per pane. Once the bound is reached the oldest bytes are dropped while the byte offsets keep growing, so a reader's cursor stays valid and learns from `truncated_before` that older output is gone. `0` disables the ring; offsets still advance. This is separate from `advanced.scrollback_limit_bytes`, which bounds the rendered rows you can scroll back through in the pane. Offsets restart after a server restart or live handoff.
+`max_bytes` bounds the ring per pane. Once the bound is reached the oldest bytes are dropped while the byte offsets keep growing, so a reader's cursor stays valid and learns from `truncated_before` that older output is gone. `0` disables the ring; offsets still advance. This is separate from `advanced.scrollback_limit_bytes`, which bounds the rendered rows you can scroll back through in the pane. Offsets restart after a server restart or live handoff; a cursor kept across one is answered with the real end and `truncated_before: true`.
 
 `orbix record start` writes asciinema v2 casts; recording is opt-in per pane and nothing is written until you ask.
 

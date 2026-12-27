@@ -8,8 +8,11 @@
 //! be attached: the PTY reader thread appends.
 //!
 //! Offsets restart at 0 for a pane created after a server restart or handoff;
-//! they are a property of this server's view of the pane.
+//! they are a property of this server's view of the pane. A cursor kept across
+//! the restart therefore points past the end; a read answers with the real end
+//! so the reader resyncs instead of waiting for output that never reaches it.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -32,11 +35,14 @@ pub(crate) fn max_bytes() -> usize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScrollbackRead {
     pub text: String,
-    /// Offset of the first returned byte.
+    /// Offset of the first returned byte; with no text, the cursor to read from next.
     pub start_offset: u64,
     /// Cursor for the next read: every retained byte before it is in `text`.
     pub end_offset: u64,
-    /// Output older than `start_offset` existed but is not in `text`.
+    /// Output the caller's cursor does not account for is not in `text`: output
+    /// older than `start_offset` that existed but is no longer retained, lines
+    /// dropped by `lines`, or a `since` past the real end, which means the
+    /// offsets restarted under a cursor kept from an earlier server.
     pub truncated_before: bool,
 }
 
@@ -117,8 +123,12 @@ impl ScrollbackRing {
     /// only its last `lines` lines. Text starts on a character boundary and
     /// ends before an incomplete trailing character, so consecutive reads with
     /// the returned cursor reassemble exactly what the pane wrote.
+    ///
+    /// A `since` past the real end — a cursor kept across a restart or handoff,
+    /// or another pane's — returns no text and the real end as the cursor, with
+    /// `truncated_before` set so the caller sees that it resynced.
     pub(crate) fn read(&self, since: Option<u64>, lines: Option<u32>) -> ScrollbackRead {
-        let mut inner = self
+        let inner = self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -128,38 +138,70 @@ impl ScrollbackRing {
         let stop = inner.end_offset - tail as u64;
         let mut start = requested.max(oldest);
         if start >= stop {
-            let cursor = start.max(stop);
             return ScrollbackRead {
                 text: String::new(),
-                start_offset: cursor,
-                end_offset: cursor,
-                truncated_before: cursor > requested,
+                start_offset: stop,
+                end_offset: stop,
+                truncated_before: requested != stop,
             };
         }
-        let data = inner.buf.make_contiguous();
         let from = (start - oldest) as usize;
         let until = (stop - oldest) as usize;
+        let data = slice_range(inner.buf.as_slices(), from, until);
         if let Some(lines) = lines {
             start = if lines == 0 {
                 stop
             } else {
-                start + last_lines_start(&data[from..until], lines as usize) as u64
+                start + last_lines_start(&data, lines as usize) as u64
             };
         }
-        let data = &data[(start - oldest) as usize..until];
         // A dropped or misaligned start can land inside a multi-byte sequence.
-        let mut lead = 0;
-        while lead < data.len() && data[lead] & 0xC0 == 0x80 {
-            lead += 1;
-        }
+        let skipped = (start - oldest) as usize - from;
+        let lead = data[skipped..]
+            .iter()
+            .take_while(|byte| *byte & 0xC0 == 0x80)
+            .count();
         start += lead as u64;
-        let text = String::from_utf8_lossy(&data[lead..]).into_owned();
+        let text = match data {
+            // The unwrapped ring (one slice) is decoded straight from the ring.
+            Cow::Borrowed(bytes) => String::from_utf8_lossy(&bytes[skipped + lead..]).into_owned(),
+            // A wrapped ring was joined into this buffer; valid UTF-8 becomes the
+            // string without a second copy.
+            Cow::Owned(mut bytes) => {
+                bytes.drain(..skipped + lead);
+                String::from_utf8(bytes)
+                    .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+            }
+        };
         ScrollbackRead {
             text,
             start_offset: start,
             end_offset: stop,
             truncated_before: start > requested,
         }
+    }
+}
+
+/// The ring's logical bytes `from..until` as they lie in its one or two slices.
+/// Once a ring has dropped bytes its deque is wrapped, and reading through
+/// `as_slices` leaves it where it is instead of relocating every retained byte
+/// into one slice on each read, as `make_contiguous` would.
+fn slice_range<'a>(slices: (&'a [u8], &'a [u8]), from: usize, until: usize) -> Cow<'a, [u8]> {
+    let (front, back) = slices;
+    let back_from = from.saturating_sub(front.len());
+    let back_until = until.saturating_sub(front.len());
+    if until <= front.len() {
+        Cow::Borrowed(&front[from..until])
+    } else if from >= front.len() {
+        Cow::Borrowed(&back[back_from..back_until])
+    } else {
+        Cow::Owned(
+            front[from..]
+                .iter()
+                .chain(&back[..back_until])
+                .copied()
+                .collect(),
+        )
     }
 }
 
@@ -325,12 +367,76 @@ mod tests {
     }
 
     #[test]
-    fn a_cursor_beyond_the_end_never_moves_backwards() {
+    fn a_cursor_beyond_the_end_resyncs_to_the_real_end() {
+        // Offsets restarted under a cursor kept from before a restart or handoff.
         let ring = filled_ring(16, &[b"abc"]);
-        let read = ring.read(Some(100), None);
-        assert_eq!(read.text, "");
-        assert_eq!(read.start_offset, 100);
-        assert_eq!(read.end_offset, 100);
+        let stale = ring.read(Some(100), None);
+        assert_eq!(stale.text, "");
+        assert_eq!((stale.start_offset, stale.end_offset), (3, 3));
+        assert!(
+            stale.truncated_before,
+            "the reader learns that its cursor named nothing"
+        );
+        // Reading on from the returned cursor behaves like any other read.
+        let idle = ring.read(Some(stale.end_offset), None);
+        assert_eq!((idle.start_offset, idle.end_offset), (3, 3));
+        assert!(!idle.truncated_before);
+        ring.append(b"def");
+        let next = ring.read(Some(stale.end_offset), None);
+        assert_eq!(next.text, "def");
+        assert_eq!(next.end_offset, 6);
+        assert!(!next.truncated_before);
+        // A `lines` limit changes nothing about that, nor does an empty ring.
+        let limited = ring.read(Some(500), Some(2));
+        assert_eq!((limited.text.as_str(), limited.end_offset), ("", 6));
+        assert!(limited.truncated_before);
+        let ahead = ScrollbackRing::new(16).read(Some(7), None);
+        assert_eq!(
+            (ahead.start_offset, ahead.end_offset, ahead.truncated_before),
+            (0, 0, true)
+        );
+    }
+
+    #[test]
+    fn a_wrapped_ring_is_read_in_place_across_both_slices() {
+        // 16 bytes fill the ring; the next 7 drop its first 7 and wrap the deque, with
+        // the two-byte "é" split over the two slices.
+        let ring = ScrollbackRing::new(16);
+        ring.append(b"aaaa\nbbbb\nccccc\xc3");
+        ring.append(b"\xa9\ndone\n");
+        let layout = |ring: &ScrollbackRing| {
+            let inner = ring.inner.lock().unwrap();
+            let (front, back) = inner.buf.as_slices();
+            (front.len(), back.len())
+        };
+        let wrapped = layout(&ring);
+        assert!(
+            wrapped.0 > 0 && wrapped.1 > 0,
+            "the ring wrapped into two slices: {wrapped:?}"
+        );
+
+        let whole = ring.read(None, None);
+        assert_eq!(whole.text, "bb\ncccccé\ndone\n");
+        assert_eq!((whole.start_offset, whole.end_offset), (7, 23));
+        assert!(whole.truncated_before);
+        assert_eq!(ring.read(None, Some(2)).text, "cccccé\ndone\n");
+        // A window that straddles the two slices, and one inside the second.
+        let straddling = ring.read(Some(14), None);
+        assert_eq!(straddling.text, "cé\ndone\n");
+        assert_eq!(straddling.start_offset, 14);
+        let second = ring.read(Some(16), None);
+        assert_eq!(second.text, "\ndone\n");
+        assert_eq!(second.start_offset, 17);
+        // The cursor named the second byte of "é": the read resynchronized to the next
+        // character and says that a byte before `start_offset` is not in the text.
+        assert!(second.truncated_before);
+        assert_eq!(
+            ring.read(Some(8), Some(1)).text,
+            "done\n",
+            "the `lines` window spans the slices too"
+        );
+        // No read relocated the ring, as `make_contiguous` would have on each one.
+        assert_eq!(layout(&ring), wrapped);
     }
 
     #[test]
