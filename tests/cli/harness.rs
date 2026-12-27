@@ -283,6 +283,26 @@ pub(super) fn spawn_orbix_with_config(
     path_override: Option<&Path>,
     config_toml: &str,
 ) -> SpawnedOrbix {
+    spawn_orbix_with_env(
+        config_home,
+        runtime_dir,
+        socket_path,
+        path_override,
+        config_toml,
+        &[],
+    )
+}
+
+/// `spawn_orbix_with_config` with extra environment for the server process, such
+/// as a `XDG_STATE_HOME` under the test directory.
+pub(super) fn spawn_orbix_with_env(
+    config_home: &Path,
+    runtime_dir: &Path,
+    socket_path: &Path,
+    path_override: Option<&Path>,
+    config_toml: &str,
+    envs: &[(&str, &str)],
+) -> SpawnedOrbix {
     fs::create_dir_all(config_home.join(app_dir_name())).unwrap();
     fs::create_dir_all(runtime_dir).unwrap();
     register_runtime_dir(runtime_dir);
@@ -310,6 +330,13 @@ pub(super) fn spawn_orbix_with_config(
     cmd.env_remove("ORBIX_CLIENT_SOCKET_PATH");
     cmd.env("SHELL", "/bin/sh");
     cmd.env_remove("ORBIX_ENV");
+    // Caller identity and credentials are explicit in tests: a host running inside
+    // Orbix must not leak its pane or token into the server process.
+    cmd.env_remove("ORBIX_PANE_ID");
+    cmd.env_remove("ORBIX_TOKEN");
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
     if let Some(path) = path_override {
         cmd.env("PATH", path);
     }
@@ -326,6 +353,7 @@ pub(super) fn run_cli(socket_path: &Path, args: &[&str]) -> std::process::Output
     let mut command = Command::new(env!("CARGO_BIN_EXE_orbix"));
     command.args(args);
     command.env("ORBIX_SOCKET_PATH", socket_path);
+    command.env_remove("ORBIX_TOKEN");
     command.output().unwrap()
 }
 
@@ -337,8 +365,10 @@ pub(super) fn run_cli_with_env(
     let mut command = Command::new(env!("CARGO_BIN_EXE_orbix"));
     command.args(args);
     command.env("ORBIX_SOCKET_PATH", socket_path);
-    // Caller context is explicit: a test host running inside Orbix must not leak its pane.
+    // Caller context is explicit: a test host running inside Orbix must not leak
+    // its pane or token.
     command.env_remove("ORBIX_PANE_ID");
+    command.env_remove("ORBIX_TOKEN");
     for (key, value) in envs {
         command.env(key, value);
     }
@@ -362,6 +392,7 @@ pub(super) fn run_cli_in_dir(
     command.args(args);
     command.current_dir(current_dir);
     command.env("ORBIX_SOCKET_PATH", socket_path);
+    command.env_remove("ORBIX_TOKEN");
     command.output().unwrap()
 }
 

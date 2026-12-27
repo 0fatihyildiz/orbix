@@ -1,12 +1,16 @@
-//! Secret redaction for mined text. Everything that goes into a prompt, the
-//! ideas list, the queue, or the morning report passes through `redact`
-//! first: keys, tokens, passwords, and email addresses become `[redacted]`,
-//! while paths, versions, and ordinary words stay readable.
+//! Secret redaction shared by night mode and the audit journal. Everything that
+//! goes into a prompt, the ideas list, the queue, or the morning report passes
+//! through `redact` first: keys, tokens, passwords, and email addresses become
+//! `[redacted]`, while paths, versions, and ordinary words stay readable. The
+//! journal additionally summarizes free text with [`free_text_summary`] and
+//! walks request parameters with [`redact_value`].
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
@@ -59,6 +63,98 @@ static SCALE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r"(?i)@[0-9]+(?:\.[0-9]+)?x\.(?:png|jpe?g|webp|gif|svg|avif|heic|ico|bmp|tiff?)$")
         .ok()
 });
+
+pub(crate) const REDACTED: &str = "[redacted]";
+
+/// Longest free-text preview kept anywhere, in characters.
+const FREE_TEXT_PREVIEW_CHARS: usize = 120;
+
+/// A prompt, message, or command body is never stored whole: only a redacted
+/// preview, its byte length, and a digest that lets two records be compared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct FreeTextSummary {
+    pub redacted_preview: String,
+    /// Length of the original text in bytes.
+    pub length: usize,
+    pub sha256: String,
+}
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub(crate) fn free_text_summary(text: &str) -> FreeTextSummary {
+    let preview: String = text.chars().take(FREE_TEXT_PREVIEW_CHARS).collect();
+    FreeTextSummary {
+        redacted_preview: redact(&preview),
+        length: text.len(),
+        sha256: sha256_hex(text.as_bytes()),
+    }
+}
+
+/// Fields whose value is prose or a command typed into a terminal: prompts,
+/// messages, tasks, and anything a user or agent wrote.
+pub(crate) fn is_free_text_key(key: &str) -> bool {
+    matches!(
+        key,
+        "text" | "message" | "body" | "prompt" | "command" | "task" | "query" | "title"
+    )
+}
+
+/// Fields that name a secret by their key, whatever the value looks like.
+pub(crate) fn is_secret_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    [
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "passphrase",
+        "credential",
+        "apikey",
+        "api_key",
+        "private_key",
+        "authorization",
+    ]
+    .iter()
+    .any(|needle| key.contains(needle))
+        || key.ends_with("_key")
+}
+
+/// A string parameter value as the journal may store it: free text and long
+/// values become a summary, a secret-named field is hidden, and anything else is
+/// pattern-redacted in place.
+pub(crate) fn redact_string(key: &str, value: &str) -> serde_json::Value {
+    if is_free_text_key(key) || value.chars().count() > FREE_TEXT_PREVIEW_CHARS {
+        serde_json::to_value(free_text_summary(value)).unwrap_or(serde_json::Value::Null)
+    } else if is_secret_key(key) {
+        serde_json::Value::String(REDACTED.to_string())
+    } else {
+        serde_json::Value::String(redact(value))
+    }
+}
+
+/// `value` with every string under it redacted by its key, recursively.
+pub(crate) fn redact_value(key: &str, value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(text) => redact_string(key, text),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(|item| redact_value(key, item)).collect())
+        }
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.iter()
+                .map(|(name, item)| (name.clone(), redact_value(name, item)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
 
 /// `text` with keys, tokens, passwords, and email addresses replaced by `[redacted]`.
 pub(crate) fn redact(text: &str) -> String {
@@ -183,6 +279,58 @@ fn names_a_value(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn free_text_is_summarized_never_stored() {
+        let summary =
+            free_text_summary("deploy with password: hunter2 and sk-abcdefghijklmnopqrstuvwx");
+        assert_eq!(summary.length, 61);
+        assert_eq!(
+            summary.redacted_preview,
+            "deploy with [redacted] and [redacted]"
+        );
+        assert_eq!(summary.sha256.len(), 64);
+        assert_eq!(
+            summary.sha256,
+            sha256_hex("deploy with password: hunter2 and sk-abcdefghijklmnopqrstuvwx".as_bytes())
+        );
+        assert_ne!(summary.sha256, sha256_hex(b"other"));
+
+        let long = "a".repeat(200);
+        let summary = free_text_summary(&long);
+        assert_eq!(
+            summary.redacted_preview.chars().count(),
+            FREE_TEXT_PREVIEW_CHARS
+        );
+        assert_eq!(summary.length, 200);
+    }
+
+    #[test]
+    fn redact_value_hides_by_key_and_shape() {
+        let params = json!({
+            "target": "w1-2",
+            "text": "please review token=abc123def and mail a@b.co",
+            "keys": ["enter", "ctrl+c"],
+            "env": {"API_TOKEN": "short", "PATH": "/usr/bin", "NOTE": "sk-abcdefghijklmnopqrstuv"},
+            "count": 3,
+            "argv": ["git", "push"]
+        });
+        let redacted = redact_value("", &params);
+        assert_eq!(redacted["target"], "w1-2");
+        assert_eq!(redacted["text"]["length"], 45);
+        assert!(redacted["text"]["redacted_preview"]
+            .as_str()
+            .unwrap()
+            .starts_with("please review [redacted]"));
+        assert_eq!(redacted["keys"], json!(["enter", "ctrl+c"]));
+        assert_eq!(redacted["env"]["API_TOKEN"], REDACTED);
+        assert_eq!(redacted["env"]["PATH"], "/usr/bin");
+        assert_eq!(redacted["env"]["NOTE"], REDACTED);
+        assert_eq!(redacted["count"], 3);
+        assert_eq!(redacted["argv"], json!(["git", "push"]));
+        assert_eq!(redacted["target"], params["target"]);
+    }
 
     #[test]
     fn keys_tokens_and_passwords_are_hidden() {

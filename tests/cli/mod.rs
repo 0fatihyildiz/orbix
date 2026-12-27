@@ -3,6 +3,7 @@ mod agent_transport;
 mod agent_wait;
 mod agents;
 mod approvals;
+mod audit;
 mod contracts;
 mod harness;
 mod hooks;

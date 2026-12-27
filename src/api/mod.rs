@@ -9,6 +9,7 @@ mod status;
 mod subscriptions;
 mod wait;
 
+pub use crate::security::Security;
 pub use event_hub::EventHub;
 pub use server::ServerHandle;
 pub(crate) use server::{api_method_name, start_server_with_stop_control};

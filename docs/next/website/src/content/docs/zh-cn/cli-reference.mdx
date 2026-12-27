@@ -154,6 +154,23 @@ orbix server reload-agent-manifests
 
 `orbix server` 显式运行无界面服务器,适合被监管或服务式的部署。`reload-config` 在不重启窗格的情况下应用可重载设置。`agent-manifests` 显示生效的智能体检测清单来源、缓存的远程版本和最近的远程更新结果。`update-agent-manifests` 立即拉取远程清单更新,重载到运行中的服务器,并打印更新后的清单状态;要原始状态响应就加 `--json`。`reload-agent-manifests` 在编辑本地覆盖后,把智能体检测清单重载到运行中的服务器。
 
+## 审计日志
+
+```bash
+orbix audit tail [-n N] [--json]
+orbix audit status [--json]
+```
+
+每一个会改变状态的 socket 方法——窗格、智能体、按键、布局、工作区、标签页、Worktree、插件、集成、令牌、`server.stop`——都会追加到状态目录下的 `audit.jsonl`（Linux 和 macOS 上是 `~/.local/state/orbix`，设置了 `XDG_STATE_HOME` 时是 `$XDG_STATE_HOME/orbix`，Windows 上是 `%LOCALAPPDATA%\orbix`）。文件以 `0600` 权限创建在 `0700` 目录内，每行一条 JSON 记录：
+
+```json
+{"seq":7,"ts":1761810000000,"actor":{"kind":"pane","pane_id":"w1-2","agent":"reviewer"},"method":"agent.send","params":{"to":"worker","text":{"redacted_preview":"review the login flow","length":21,"sha256":"…"}},"outcome":"ok","prev_hash":"…","hash":"…"}
+```
+
+`seq` 从 1 开始计数。`actor` 是 `user`、发起调用的窗格（`ORBIX_PANE_ID`，服务器已知时附带智能体名）或令牌。`params` 经过脱敏：密钥变成 `[redacted]`，提示词、消息和命令以 `{redacted_preview, length, sha256}` 保存，绝不保存全文。`outcome` 是 `ok` 或 `error`，失败时附带错误 `code`。`hash` 是 `sha256(prev_hash || canonical_json(不含 hash 的记录))`，因此记录构成一条链。
+
+`audit tail` 打印最后 N 条记录（默认 20）为文本，加 `--json` 则输出 JSON 数组。`audit status` 显示路径、大小、记录数和最后一条记录。这些命令读取运行机器上的文件，并拒绝 `--machine`。读取、等待以及窗格发送的 `pane report-*` 不会被记录；追加失败只会写日志，不会让请求失败。
+
 ## 通知
 
 ```bash

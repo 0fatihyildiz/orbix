@@ -38,12 +38,14 @@ pub fn run_server() -> io::Result<()> {
     }
     let (api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
     let event_hub = api::EventHub::default();
+    let security = api::Security::open(config::state_dir());
     let server_stop = crate::server::shutdown::ServerStop::default();
 
     // Start the JSON API socket server.
     let _api_server = match api::start_server_with_stop_control(
         api_tx.clone(),
         event_hub.clone(),
+        security.clone(),
         server_stop.clone(),
     ) {
         Ok(server) => server,
@@ -77,6 +79,7 @@ pub fn run_server() -> io::Result<()> {
             &loaded_config.diagnostics,
             Some(api_tx.clone()),
             Some(_api_server),
+            security,
             server_stop,
         ) {
             Ok(server) => server,
@@ -178,9 +181,11 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
         }
         wait_for_old_public_sockets_to_close(Duration::from_secs(5))?;
 
+        let security = api::Security::open(config::state_dir());
         let api_server = api::start_server_with_stop_control(
             api_tx.clone(),
             event_hub.clone(),
+            security.clone(),
             server_stop.clone(),
         )?;
         let mut server = HeadlessServer::new(
@@ -188,6 +193,7 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
             &loaded_config.diagnostics,
             Some(api_tx.clone()),
             Some(api_server),
+            security,
             server_stop,
         )?;
         // Carried across before any client attaches, so the first title sent is

@@ -22,6 +22,8 @@ use crate::ipc::{
     poll_local_stream_read, remove_socket_file_if_owned, set_local_stream_polling,
     socket_file_identity, LocalStream, LocalStreamRead, SocketFileIdentity,
 };
+use crate::security::audit::{Actor, Outcome, PendingRecord};
+use crate::security::{param_caller_pane_id, Security};
 use crate::server::shutdown::{ServerStop, ShutdownReason};
 
 #[cfg(test)]
@@ -63,9 +65,16 @@ impl ServerHandle {
 pub(crate) fn start_server_with_stop_control(
     api_tx: ApiRequestSender,
     event_hub: EventHub,
+    security: Security,
     server_stop: ServerStop,
 ) -> std::io::Result<ServerHandle> {
-    start_server_inner(api_tx, event_hub, default_capabilities(), Some(server_stop))
+    start_server_inner(
+        api_tx,
+        event_hub,
+        security,
+        default_capabilities(),
+        Some(server_stop),
+    )
 }
 
 fn default_capabilities() -> Option<ServerCapabilities> {
@@ -82,6 +91,7 @@ fn default_capabilities() -> Option<ServerCapabilities> {
 fn start_server_inner(
     api_tx: ApiRequestSender,
     event_hub: EventHub,
+    security: Security,
     mut capabilities: Option<ServerCapabilities>,
     server_stop: Option<ServerStop>,
 ) -> std::io::Result<ServerHandle> {
@@ -128,6 +138,7 @@ fn start_server_inner(
             |stream| {
                 let api_tx = api_tx.clone();
                 let event_hub = event_hub.clone();
+                let security = security.clone();
                 let capabilities = capabilities.clone();
                 let server_stop = server_stop.clone();
                 let connection_running = Arc::clone(&listener_running);
@@ -138,6 +149,7 @@ fn start_server_inner(
                         stream,
                         &api_tx,
                         &event_hub,
+                        &security,
                         &connection_running,
                         capabilities,
                         server_stop.as_ref(),
@@ -318,6 +330,7 @@ fn handle_connection(
         stream,
         api_tx,
         event_hub,
+        &Security::detached(),
         running,
         capabilities,
         None,
@@ -330,6 +343,7 @@ fn handle_connection_with_stop(
     mut stream: LocalStream,
     api_tx: &ApiRequestSender,
     event_hub: &EventHub,
+    security: &Security,
     running: &Arc<AtomicBool>,
     capabilities: Option<ServerCapabilities>,
     server_stop: Option<&ServerStop>,
@@ -381,6 +395,10 @@ fn handle_connection_with_stop(
     let method = api_method_name(&request.method);
     let changes_ui = request_changes_ui(&request);
     crate::logging::api_request_started(&request_id, method, changes_ui);
+    // The journal entry is prepared before dispatch consumes the request and
+    // written once the response exists.
+    let mut audit = security.audit().begin(&request.method);
+    let caller = param_caller_pane_id(&request.method).map(str::to_owned);
 
     match request.method {
         #[cfg(unix)]
@@ -468,6 +486,7 @@ fn handle_connection_with_stop(
                 event_hub,
                 running,
             )?;
+            record_audit(audit.take(), caller.as_deref(), response.as_deref());
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
         Method::AgentWait(params) => {
@@ -490,6 +509,7 @@ fn handle_connection_with_stop(
                 event_hub,
                 running,
             )?;
+            record_audit(audit.take(), caller.as_deref(), response.as_deref());
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
         Method::AgentInbox(params) if params.wait => {
@@ -523,6 +543,9 @@ fn handle_connection_with_stop(
                 stop_caller,
                 Some(response_write_rx),
             );
+            // Before the write: `server.stop` can end the process as soon as the
+            // client has its answer.
+            record_audit(audit.take(), caller.as_deref(), Some(&response));
             let result = write_text_line_allow_disconnect(&mut stream, &response);
             let _ = response_write_tx.send(());
             match &result {
@@ -538,6 +561,31 @@ fn handle_connection_with_stop(
             }
             result
         }
+    }
+}
+
+/// Writes the journal entry for a request whose `response` is known, or that
+/// ended without one because the client disconnected first.
+fn record_audit(audit: Option<PendingRecord>, caller: Option<&str>, response: Option<&str>) {
+    let Some(audit) = audit else {
+        return;
+    };
+    let actor = caller.map_or(Actor::User, |pane_id| Actor::Pane {
+        pane_id: pane_id.to_owned(),
+        agent: None,
+    });
+    match response {
+        Some(response) => {
+            let result = api_response_result(response);
+            let error = (result.outcome != "ok").then_some(result.code).flatten();
+            let outcome = if result.outcome == "ok" {
+                Outcome::Ok
+            } else {
+                Outcome::Error
+            };
+            audit.finish(actor, outcome, error.as_deref());
+        }
+        None => audit.finish(actor, Outcome::Error, Some("client_disconnected")),
     }
 }
 
@@ -654,9 +702,18 @@ pub(crate) fn api_method_name(method: &Method) -> &'static str {
     method.operation().name
 }
 
-fn api_response_outcome(response: &str) -> &'static str {
+/// A response's outcome for the log and the journal, parsed once.
+struct ApiResponseResult {
+    outcome: &'static str,
+    code: Option<String>,
+}
+
+fn api_response_result(response: &str) -> ApiResponseResult {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(response) else {
-        return "error";
+        return ApiResponseResult {
+            outcome: "error",
+            code: None,
+        };
     };
 
     match value
@@ -664,10 +721,23 @@ fn api_response_outcome(response: &str) -> &'static str {
         .and_then(|error| error.get("code"))
         .and_then(|code| code.as_str())
     {
-        Some("timeout") => "timeout",
-        Some(_) => "error",
-        None => "ok",
+        Some(code @ "timeout") => ApiResponseResult {
+            outcome: "timeout",
+            code: Some(code.to_owned()),
+        },
+        Some(code) => ApiResponseResult {
+            outcome: "error",
+            code: Some(code.to_owned()),
+        },
+        None => ApiResponseResult {
+            outcome: "ok",
+            code: None,
+        },
     }
+}
+
+fn api_response_outcome(response: &str) -> &'static str {
+    api_response_result(response).outcome
 }
 
 fn read_initial_request_line(stream: &mut LocalStream) -> std::io::Result<Option<String>> {
@@ -1150,6 +1220,7 @@ mod tests {
                 server,
                 &tx,
                 &EventHub::default(),
+                &Security::detached(),
                 &Arc::new(AtomicBool::new(true)),
                 None,
                 None,
@@ -1252,7 +1323,13 @@ mod tests {
         let (api_tx, _api_rx) = mpsc::unbounded_channel();
 
         crate::thread_spawn::test_hook::fail_next_spawns(1);
-        let result = start_server_inner(api_tx, EventHub::default(), None, None);
+        let result = start_server_inner(
+            api_tx,
+            EventHub::default(),
+            Security::detached(),
+            None,
+            None,
+        );
         std::env::remove_var(crate::api::SOCKET_PATH_ENV_VAR);
 
         assert!(result.is_err());

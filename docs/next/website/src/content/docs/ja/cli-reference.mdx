@@ -154,6 +154,23 @@ orbix server reload-agent-manifests
 
 `orbix server` はヘッドレスサーバーを明示的に起動します。監視下やサービス的な構成で使ってください。`reload-config` はペインを再起動せずにリロード可能な設定を適用します。`agent-manifests` は、アクティブなエージェント検出マニフェストのソース、キャッシュされたリモートバージョン、直近のリモート更新結果を表示します。`update-agent-manifests` はリモートマニフェストの更新を即座に取得し、実行中のサーバーにリロードして、更新後のマニフェスト状態を表示します。生のステータスレスポンスが欲しいときは `--json` を渡してください。`reload-agent-manifests` は、ローカルオーバーライドの編集後にエージェント検出マニフェストを実行中のサーバーにリロードします。
 
+## 監査ジャーナル
+
+```bash
+orbix audit tail [-n N] [--json]
+orbix audit status [--json]
+```
+
+ペイン、エージェント、キー入力、レイアウト、ワークスペース、タブ、Worktree、プラグイン、インテグレーション、トークン、`server.stop` など、状態を変更するすべてのソケットメソッドは、状態ディレクトリ（Linux と macOS では `~/.local/state/orbix`、`XDG_STATE_HOME` が設定されていれば `$XDG_STATE_HOME/orbix`、Windows では `%LOCALAPPDATA%\orbix`）配下の `audit.jsonl` に追記されます。ファイルは `0700` のディレクトリ内にモード `0600` で作成され、1 行に 1 つの JSON レコードが入ります。
+
+```json
+{"seq":7,"ts":1761810000000,"actor":{"kind":"pane","pane_id":"w1-2","agent":"reviewer"},"method":"agent.send","params":{"to":"worker","text":{"redacted_preview":"review the login flow","length":21,"sha256":"…"}},"outcome":"ok","prev_hash":"…","hash":"…"}
+```
+
+`seq` は 1 から数えます。`actor` は `user`、呼び出し元のペイン（`ORBIX_PANE_ID`、サーバーが知っていればエージェント名付き）、またはトークンです。`params` はマスキング済みで、シークレットは `[redacted]` になり、プロンプト・メッセージ・コマンドは `{redacted_preview, length, sha256}` として保存され、全文は保存されません。`outcome` は `ok` か `error` で、失敗時はエラーの `code` を含みます。`hash` は `sha256(prev_hash || canonical_json(hash を除くレコード))` なので、レコードはチェーンを形成します。
+
+`audit tail` は最後の N 件（デフォルト 20）をテキストで、`--json` では JSON 配列で出力します。`audit status` はパス、サイズ、レコード数、最後のレコードを表示します。これらのコマンドは実行したマシン上のファイルを読むため、`--machine` は拒否されます。読み取り、待機、ペインが送る `pane report-*` は記録されず、追記の失敗はログに残るだけでリクエストを失敗させません。
+
 ## 通知
 
 ```bash

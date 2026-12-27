@@ -55,13 +55,43 @@ pub(crate) fn client_shell_method_names() -> &'static [&'static str] {
     &NAMES
 }
 
+/// Test support: a minimally valid request for a method name, built from the
+/// generated schema so a test can visit every method without hand-writing
+/// parameters for each.
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
+pub(crate) mod samples {
+    use std::sync::LazyLock;
 
-    use super::super::{Method, Request};
+    use super::super::Request;
 
-    fn sample_value(
+    static SCHEMA: LazyLock<serde_json::Value> =
+        LazyLock::new(|| serde_json::to_value(schemars::schema_for!(Request)).unwrap());
+
+    pub(crate) fn sample_request(name: &str) -> Request {
+        let schema = &*SCHEMA;
+        let branch = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|branch| branch["properties"]["method"]["const"] == name)
+            .unwrap_or_else(|| panic!("no schema branch for {name}"));
+        serde_json::from_value(serde_json::json!({
+            "id": "sample",
+            "method": name,
+            "params": sample_value(&branch["properties"]["params"], &schema["$defs"]),
+        }))
+        .unwrap_or_else(|error| panic!("sample for {name}: {error}"))
+    }
+
+    pub(crate) fn schema_branches() -> &'static [serde_json::Value] {
+        SCHEMA["oneOf"].as_array().unwrap()
+    }
+
+    pub(crate) fn definitions() -> &'static serde_json::Value {
+        &SCHEMA["$defs"]
+    }
+
+    pub(crate) fn sample_value(
         schema: &serde_json::Value,
         definitions: &serde_json::Value,
     ) -> serde_json::Value {
@@ -104,11 +134,18 @@ mod tests {
             _ => serde_json::Value::Null,
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::super::{Method, Request};
 
     #[test]
     fn operation_catalog_matches_every_wire_method() {
-        let schema = serde_json::to_value(schemars::schema_for!(Request)).unwrap();
-        let branches = schema["oneOf"].as_array().unwrap();
+        let branches = super::samples::schema_branches();
+        let definitions = super::samples::definitions();
         let names: BTreeSet<_> = Method::OPERATIONS
             .iter()
             .map(|operation| operation.name)
@@ -125,7 +162,7 @@ mod tests {
             let request: Request = serde_json::from_value(serde_json::json!({
                 "id": "catalog",
                 "method": name,
-                "params": sample_value(&branch["properties"]["params"], &schema["$defs"]),
+                "params": super::samples::sample_value(&branch["properties"]["params"], definitions),
             }))
             .unwrap_or_else(|error| panic!("sample for {name}: {error}"));
             let operation = request.method.operation();

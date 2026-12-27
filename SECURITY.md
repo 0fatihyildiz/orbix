@@ -53,6 +53,15 @@ The local socket API can send input to every pane, including panes running an ag
 
 Never run one Orbix server for multiple users. Each user should run their own server, as with `tmux` or `ssh`.
 
+### The audit journal records every mutating request
+
+Every api method that changes what runs or where (panes, agents, keystrokes, layout, workspaces, tabs, worktrees, plugins, integrations, tokens, `server.stop`) is appended to `audit.jsonl` in the state directory (`~/.local/state/orbix` on Linux and macOS, `%LOCALAPPDATA%\orbix` on Windows; `XDG_STATE_HOME` is honored) as one JSON line: `seq`, `ts`, `actor` (`user`, the calling pane's `pane_id` with its agent name when known, or a `token_id`), `method`, a redacted `params` summary, `outcome`, the error `code` when it failed, `prev_hash`, and `hash`. The file is created with mode `0600` inside a `0700` directory.
+
+- Each record's `hash` is `sha256(prev_hash || canonical_json(record without hash))`, and the first record follows 64 zeros, so an edited, inserted, reordered, or deleted middle record breaks the chain at a known `seq`.
+- Secrets are redacted before a line is written. Values shaped like keys, tokens, passwords, or email addresses become `[redacted]`, as does every field whose name says it holds a token, secret, or password. Prompts, messages, and commands are never stored whole: they become `{redacted_preview, length, sha256}`. The match is pattern-based and does not catch everything.
+- Writing is best-effort: a failed append is logged to the server log and never fails the request. A journal that ends before the session did is incomplete, not clean.
+- Reads, waits, and the agent state reports panes send (`pane.report_*`) are not recorded, so the journal stays small and the hot paths stay hot.
+
 ### `orbix mcp` is the CLI over stdio
 
 `orbix mcp` exposes the Orbix CLI as tools to whichever MCP client starts it: one JSON-RPC message per line on stdin and stdout, with no network listener. It runs as your user against the same socket, so anyone who can start it under your account can run every CLI command, including `agent send-keys` and `approvals answer`. Register it only with clients you trust: the client configuration is keystroke access. Tool calls run one at a time, and closing stdin cancels the running call.

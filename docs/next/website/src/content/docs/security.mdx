@@ -22,6 +22,15 @@ The local socket API can send input to every pane, including panes running an ag
 
 Never run one Orbix server for several users. Each user runs their own server, as with `tmux` or `ssh`. Anything that inherits your socket path, such as a plugin, a mod, or an agent, is you for this purpose.
 
+## The audit journal
+
+Every api request that changes what runs or where — panes, agents, keystrokes, layout, workspaces, tabs, worktrees, plugins, integrations, tokens, `server.stop` — is appended to `audit.jsonl` in the state directory as one hash-chained line: who asked (`user`, the calling pane and its agent, or a token), the method, a redacted summary of the parameters, and the outcome.
+
+- Each record's `hash` is `sha256(prev_hash || record)`, so an edited, inserted, or reordered record breaks the chain at a known point.
+- Secrets are redacted before anything is written, and prompts, messages, and commands are stored only as a short preview, a length, and a digest. The match is pattern-based and does not catch everything.
+- A failed write is logged and never fails the request, so a journal that stops early means records are missing, not that nothing happened.
+- Reads, waits, and the agent state reports panes send are not recorded.
+
 ## `orbix mcp` is the CLI over stdio
 
 `orbix mcp` exposes the Orbix CLI as tools to whichever MCP client starts it: one JSON-RPC message per line on stdin and stdout, with no network listener. It runs as your user against the same socket, so anyone who can start it under your account can run every CLI command, including `agent send-keys` and `approvals answer`. Register it only with clients you trust: the client configuration is keystroke access. Tool calls run one at a time, and closing stdin cancels the running call.

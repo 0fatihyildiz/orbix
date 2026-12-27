@@ -196,6 +196,8 @@ pub struct HeadlessServer {
     // Kept on every platform so dropping HeadlessServer owns API server shutdown.
     #[cfg_attr(windows, allow(dead_code))]
     api_server: Option<api::ServerHandle>,
+    /// The journal, grant registry, and token store the api layer and the app share.
+    security: api::Security,
     #[cfg(unix)]
     client_listener: LocalListener,
     client_socket_path: PathBuf,
@@ -322,6 +324,7 @@ impl HeadlessServer {
         config_diagnostics: &[String],
         api_tx: Option<api::ApiRequestSender>,
         api_server: Option<api::ServerHandle>,
+        security: api::Security,
         server_stop: ServerStop,
     ) -> io::Result<Self> {
         let should_quit = server_stop.flag().clone();
@@ -353,6 +356,7 @@ impl HeadlessServer {
             #[cfg(unix)]
             api_tx,
             api_server,
+            security,
             #[cfg(unix)]
             client_listener: listener,
             client_socket_path: client_path,
