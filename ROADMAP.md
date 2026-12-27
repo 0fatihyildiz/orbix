@@ -30,6 +30,11 @@ These are on `master` and ship with the next release; preview builds already car
 - **`orbix mcp` server** — a stdio MCP server that exposes the CLI as tools, so any MCP client can drive Orbix instead of typing: [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx#mcp-server)
 - **night mode** — `orbix night status|ideas|run|pin|queue|report|replay|serve|schedule`: quota-aware overnight building that works only from pinned ideas, only on branches, and inside budgets: [night mode](docs/next/website/src/content/docs/night.mdx)
 - **trust pack** — `SECURITY.md`, attested and SBOM-carrying releases, and a release-integrity guide: [security](docs/next/website/src/content/docs/security.mdx), [verify a release](docs/next/website/src/content/docs/release-integrity.mdx)
+- **per-pane grants and scoped tokens** — every pane carries a grant set (`read`, `write`, `spawn`, `orchestrate`, `manage`), every api method needs exactly one, and `agent spawn --grants` starts a worker with a subset of its caller's grants; `orbix token create|list|revoke` issues scoped bearer tokens sent as `ORBIX_TOKEN`: [security](docs/next/website/src/content/docs/security.mdx)
+- **audit journal** — a hash-chained record of every spawn, message, approval, and close, with secrets masked before they are written; `orbix audit tail|status|verify`, and `verify` fails after any single-byte edit
+- **identity slots and env allow-list** — `agent start|spawn --slot NAME` gives an agent its own configuration home (`agent slots` lists them), and started agents get an allow-listed environment instead of the pane shell's: keys are stripped, `--env` and the `[agents]` config pass variables on purpose: [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx#agents)
+- **worktree lifecycle** — Orbix records who created each worktree and caps automation checkouts; `worktree list` reports them and `worktree prune [--dry-run]` removes merged `orchestrate`/`night` checkouts only
+- **program resume (OSC 7577)** — panes capture the resume command a program reports, and `pane resume [--dry-run] [--trust-program]` types it back once the pane is at its shell prompt: [socket API](docs/next/website/src/content/docs/socket-api.mdx)
 
 ## in progress
 
@@ -43,11 +48,6 @@ Sizes: **S** small, **M** medium, **L** large. Order is the intended order; item
 
 | item | what it gives you | done when | size |
 | --- | --- | --- | --- |
-| grants, scoped API tokens, injection lock | the socket refuses what the caller is not allowed to do; a spawned worker can never hold more permission than the agent that started it; panes running an agent with permissions skipped refuse typed input unless forced, and the attempt is recorded | every mutating `agent.*` and `pane.*` call is checked against grants, and tokens carry `readonly`, `operate`, or `admin` scope with an expiry | M |
-| append-only journal and `audit verify` | a hash-chained record of every spawn, message, approval, and kill, with secrets masked before they are written | `orbix audit verify` fails after any single-byte edit of the journal, and a seeded API key never appears in it | M |
-| worktree lifecycle | a per-workspace setup script, linked ignored dependencies, a cap on active worktrees, and cleanup of merged or stale checkouts | `worktree gc` removes a merged checkout after confirmation and never deletes an unmerged branch | M |
-| account slots and env allow-list | run panes under named agent accounts without leaking the parent's keys | a key exported in the parent shell is absent from the child pane's environment | M |
-| program resume (OSC 7577) with trust rules | agents resume after a machine reboot, only where you trust the program to | a resume record is replayed only when its program is trusted, and unsafe flags are dropped by default | M |
 | agent-facing contract | unambiguous targets, documented exit codes, and a self-describing API so agents stop guessing | an ambiguous target exits with a distinct code and changes nothing, and `orbix api describe <method>` prints the schema from the binary | M |
 | scrollback by bytes, offset capture, recording | bounded history per pane, `pane read --since <offset>`, and opt-in asciinema recording | reading a pane from an API client needs no attached client and returns a cursor for the next read | M |
 | input and PTY hardening | sane defaults inside tmux or Zellij, no keybinding clashes with agent TUIs, per-pane mouse modes, and clean reset after full-screen apps | a conformance test proves the default keybindings contain no Ctrl-letter, Shift+Enter, or Ctrl+J conflicts | M |
