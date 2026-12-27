@@ -544,11 +544,14 @@ impl ClientShellState {
                 | PendingEndpointKind::PaneLinkActivate { .. }
                 | PendingEndpointKind::PaneLinkResolve { .. }
                 | PendingEndpointKind::CopyMotion { .. }
-                | PendingEndpointKind::CopySearch { .. }
-                | PendingEndpointKind::ApprovalsList
-                | PendingEndpointKind::ApprovalsAnswer { .. },
+                | PendingEndpointKind::CopySearch { .. },
                 Err(_),
             ) => true,
+            // Answered in actions.rs before this runs; listed so the match stays total.
+            (
+                PendingEndpointKind::ApprovalsList | PendingEndpointKind::ApprovalsAnswer { .. },
+                _,
+            ) => false,
         }
     }
 }

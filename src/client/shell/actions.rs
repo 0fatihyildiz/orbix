@@ -538,16 +538,18 @@ impl ClientShellState {
                 self.pending_workspace_highlight = None;
             }
             let code = error.code.as_deref().unwrap_or("invalid_response");
-            // The inbox reports these in its own footer while it is open.
-            if !matches!(
+            // The inbox reports its own refusals in its footer while it is open; an
+            // answer that fails after it closed is a notice like any other.
+            let inbox_open = matches!(self.overlay, Some(ClientShellOverlay::Approvals(_)));
+            let reported_elsewhere = matches!(
                 code,
-                "confirmation_required"
-                    | "stale_content"
-                    | "stale_target"
-                    | "agent_not_blocked"
-                    | "approval_dialog_changed"
-                    | "approval_answer_unsupported"
-            ) {
+                "confirmation_required" | "stale_content" | "stale_target"
+            ) || (inbox_open
+                && matches!(
+                    code,
+                    "agent_not_blocked" | "approval_dialog_changed" | "approval_answer_unsupported"
+                ));
+            if !reported_elsewhere {
                 let (kind, notice_code, title, body) = match code {
                     "endpoint_timeout" => (
                         ClientEndpointNoticeKind::Timeout,

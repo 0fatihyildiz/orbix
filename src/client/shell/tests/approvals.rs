@@ -571,3 +571,54 @@ fn orbix_approvals_opens_the_inbox_once_the_first_snapshot_arrives() {
     assert!(state.overlay.is_none());
     assert!(state.take_deferred_actions().is_empty());
 }
+
+#[test]
+fn a_refused_answer_is_a_notice_only_once_the_inbox_is_closed() {
+    let details = || {
+        vec![detail(
+            "pane_1",
+            "reviewer",
+            "claude",
+            Some("bash:git"),
+            &["1"],
+            &["3"],
+        )]
+    };
+    let refused = || {
+        Err(ClientShellEndpointError {
+            code: Some("agent_not_blocked".to_owned()),
+            message: "agent reviewer is not blocked".to_owned(),
+        })
+    };
+    // While the inbox is open its footer carries the refusal: no notice is raised.
+    let mut state = state_with(vec![agent(
+        "pane_1",
+        "reviewer",
+        "claude",
+        AgentStatus::Blocked,
+    )]);
+    inbox_with(&mut state, details());
+    press(&mut state, b'y');
+    settle(&mut state, refused());
+    assert!(state.visible_endpoint_notice.is_none());
+
+    // An answer that fails after the inbox closed is a notice like any other.
+    let mut state = state_with(vec![agent(
+        "pane_1",
+        "reviewer",
+        "claude",
+        AgentStatus::Blocked,
+    )]);
+    inbox_with(&mut state, details());
+    press(&mut state, b'y');
+    press(&mut state, b'\x1b');
+    assert!(state.overlay.is_none());
+    settle(&mut state, refused());
+    let notice = state.visible_endpoint_notice.as_ref().expect("a notice");
+    assert!(
+        notice.key.code.ends_with("agent_not_blocked"),
+        "{}",
+        notice.key.code
+    );
+    assert!(notice.body.contains("not blocked"), "{}", notice.body);
+}

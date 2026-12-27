@@ -662,6 +662,11 @@ impl ClientShellState {
                 self.hits.global_menu_rows = rendered.menu_rows;
                 None
             } else {
+                // Only the inbox reads the approval rows; other overlays skip the walk.
+                let approval_rows = match overlay {
+                    ClientShellOverlay::Approvals(_) => self.approval_rows(),
+                    _ => Vec::new(),
+                };
                 let rendered = render::render_client_overlay(
                     &mut composed,
                     overlay,
@@ -670,7 +675,7 @@ impl ClientShellState {
                     &self.active_endpoint_id,
                     &self.config.keybinds,
                     &self.config.palette,
-                    &self.approval_rows(),
+                    &approval_rows,
                 )?;
                 occlusion.cover(rendered.area);
                 self.hits.overlay_primary = rendered.primary;
