@@ -208,11 +208,19 @@ pub(crate) fn check(caller: &Caller, method: &Method) -> Result<(), String> {
 /// A request that names neither is allowed unless it would create a workspace,
 /// tab, or worktree outside the scope; `agent.send` to an agent by name is
 /// refused for a team-scoped token because the recipient's team is unknown here.
+/// A token has no pane, so the per-pane mail spool and inbox, which are read by
+/// the caller's pane, are refused to it whatever it states as that pane.
 fn check_scope(caller: &Caller, method: &Method) -> Result<(), String> {
     let Caller::Token(token) = caller else {
         return Ok(());
     };
     let name = crate::api::api_method_name(method);
+    if matches!(name, "agent.mail_take" | "agent.inbox") {
+        return Err(format!(
+            "token {} has no pane; {name} reads the mail of the caller's pane",
+            token.id
+        ));
+    }
     let params = params_of(method);
     if let Some(workspace) = &token.workspace_id {
         match named_workspace(&params) {
@@ -519,6 +527,33 @@ mod tests {
             None
         );
         assert_eq!(workspace_of_id("reviewer"), None);
+    }
+
+    #[test]
+    fn a_token_has_no_pane_and_cannot_read_a_pane_inbox_or_spool() {
+        let reader = token(&[Grant::Read], None, None);
+        let mut inbox = sample_request("agent.inbox");
+        if let Method::AgentInbox(params) = &mut inbox.method {
+            params.caller_pane_id = Some("w1:p2".into());
+        }
+        assert!(check(&reader, &inbox.method)
+            .unwrap_err()
+            .contains("token tabc has no pane; agent.inbox reads the mail of the caller's pane"));
+        let mut take = sample_request("agent.mail_take");
+        if let Method::AgentMailTake(params) = &mut take.method {
+            params.caller_pane_id = Some("w1:p2".into());
+            params.ack = true;
+        }
+        assert!(check(&reader, &take.method)
+            .unwrap_err()
+            .contains("agent.mail_take reads the mail of the caller's pane"));
+        // A pane caller reads its own.
+        let pane = Caller::Pane {
+            pane_id: "w1:p2".into(),
+            grants: Grants::from_iter([Grant::Read]),
+        };
+        assert!(check(&pane, &inbox.method).is_ok());
+        assert!(check(&pane, &take.method).is_ok());
     }
 
     #[test]
