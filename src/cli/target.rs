@@ -348,6 +348,24 @@ pub(super) fn resolve_machine<'a>(
 fn validate_machine_command(args: &[String]) -> Result<(), String> {
     let command = args.get(1).map(String::as_str).unwrap_or_default();
     let subcommand = args.get(2).map(String::as_str).unwrap_or_default();
+    // A relative `--path` is made absolute against this machine's working
+    // directory and then written on the server: it would not mean what it says.
+    if command == "record" && subcommand == "start" {
+        let path = args.iter().enumerate().find_map(|(at, arg)| {
+            if arg == "--path" {
+                args.get(at + 1).map(String::as_str)
+            } else {
+                arg.strip_prefix("--path=")
+            }
+        });
+        if let Some(path) =
+            path.filter(|path| !path.starts_with('~') && !std::path::Path::new(path).is_absolute())
+        {
+            return Err(format!(
+                "record start --path must be absolute under --machine; `{path}` is relative to this machine, not the server"
+            ));
+        }
+    }
     let supported = match command {
         "workspace" | "worktree" | "tab" | "pane" | "notification" | "approvals" | "token"
         | "record" => true,
@@ -512,6 +530,8 @@ mod tests {
             &["plugin", "install", "./plugin"],
             &["integration", "install", "pi"],
             &["api", "schema", "--output", "schema.json"],
+            &["record", "start", "--path", "rel.cast"],
+            &["record", "start", "--path=casts/rel.cast"],
             &["status", "client"],
             &["status", "--json", "server"],
             &["mcp", "--version"],
@@ -537,5 +557,19 @@ mod tests {
             input.extend(args(command));
             assert!(validate_machine_command(&input).is_ok(), "{input:?}");
         }
+        for command in [
+            &["record", "start", "--path", "/tmp/abs.cast"][..],
+            &["record", "start", "--path", "~/casts/abs.cast"],
+            &["record", "stop", "--all"],
+        ] {
+            let mut input = args(&["orbix"]);
+            input.extend(args(command));
+            assert_eq!(validate_machine_command(&input), Ok(()), "{input:?}");
+        }
+        let mut relative = args(&["orbix"]);
+        relative.extend(args(&["record", "start", "--path", "rel.cast"]));
+        assert!(validate_machine_command(&relative)
+            .unwrap_err()
+            .contains("`rel.cast` is relative to this machine, not the server"));
     }
 }

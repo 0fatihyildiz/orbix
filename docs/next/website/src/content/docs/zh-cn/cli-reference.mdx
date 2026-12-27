@@ -540,7 +540,7 @@ orbix record stop [--pane <pane_id>|--all] [--json]
 orbix record status [--json]
 ```
 
-`record start` 把录制器挂到窗格上（省略 `--pane` 时为焦点窗格）并打印 cast 路径。不带 `--path` 时写入 `[recording] dir/<UTC 时间戳>-<窗格 ID>.cast`（默认位于 `<state_dir>/recordings` 下）;相对 `--path` 相对于 CLI 的工作目录解析，`~` 会被展开。文件以 `0600` 模式创建且绝不覆盖（路径已存在时返回 `recording_path_exists`）。头部记录窗格尺寸、开始时间、`SHELL` 与 `TERM` 以及窗格运行的命令;此后每次写入都成为带单调时间戳的 `o` 事件，键入的输入仅在使用 `--input` 时记录为 `i` 事件。录制器属于服务器，因此没有客户端连接也会继续录制，并在窗格关闭或服务器停止时干净地结束;跟不上的录制器会失败（`state: failed`）而不影响窗格。`record status` 列出仍持有录制器的每个窗格及其状态和字节数，`record stop` 结束一个窗格或全部窗格的录制（没有录制时返回 `recording_not_active`）。开始和停止需要 `manage` 授权并写入审计日志;`record status` 需要 `read`。
+`record start` 把录制器挂到窗格上（省略 `--pane` 时为焦点窗格）并打印 cast 路径。不带 `--path` 时写入 `[recording] dir/<UTC 时间戳>-<窗格 ID>.cast`（默认位于 `<state_dir>/recordings` 下）;相对 `--path` 相对于 CLI 的工作目录解析，`~` 会被展开；在 `--machine` 下相对 `--path` 会被拒绝（退出码 2），因为它会在这里解析却由服务器写入。文件以 `0600` 模式创建且绝不覆盖（路径已存在时返回 `recording_path_exists`）。头部记录窗格尺寸、开始时间、`SHELL` 与 `TERM` 以及窗格运行的命令;此后每次写入都成为带单调时间戳的 `o` 事件，键入的输入仅在使用 `--input` 时记录为 `i` 事件。录制器属于服务器，因此没有客户端连接也会继续录制，并在窗格关闭或服务器停止时干净地结束;跟不上的录制器会失败（`state: failed`）而不影响窗格。`record status` 列出仍持有录制器的每个窗格及其状态和字节数，`record stop` 结束一个窗格或全部窗格的录制（没有录制时返回 `recording_not_active`）。开始和停止需要 `manage` 授权并写入审计日志;`record status` 需要 `read`。
 
 ## 直接终端附加
 
