@@ -92,6 +92,10 @@ build:
 bench-render-scale:
     cargo test --release --locked --bin orbix render_scale_profile -- --ignored --nocapture --test-threads=1
 
+# Measure a release build on this machine and write the performance page (EN, ja, zh-cn)
+bench-publish:
+    {{python}} scripts/bench/publish.py
+
 # Profile terminal target name resolution at increasing pane counts.
 bench-terminal-targets:
     cargo test --release --locked --bin orbix terminal_target_lookup_profile -- --ignored --nocapture --test-threads=1

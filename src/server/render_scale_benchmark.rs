@@ -603,6 +603,28 @@ fn print_surface_reuse_profiles() {
     }
 }
 
+/// `just bench-publish` renders the performance page from this line: the
+/// synthetic full-frame time (server pane surface plus client composition)
+/// with 1, 4, and 16 panes, as one JSON object.
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "manual: scripts/bench/publish.py renders the performance page from this"]
+async fn bench_publish_render_scaling() {
+    let frames = [1usize, 4, 16]
+        .map(|count| {
+            let stats = profile(active_panes, count);
+            serde_json::json!({
+                "panes": count,
+                "median_us": stats.total.median_us,
+                "p95_us": stats.total.p95_us,
+            })
+        })
+        .to_vec();
+    println!(
+        "RENDER_SCALING_JSON={}",
+        serde_json::json!({ "frames": frames })
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "manual client-rendered pipeline scaling profile"]
 async fn render_scale_profile() {

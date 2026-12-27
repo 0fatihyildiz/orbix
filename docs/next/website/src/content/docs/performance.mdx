@@ -1,0 +1,40 @@
+---
+title: Performance
+description: Render scaling, API latency, and idle CPU of Orbix, measured on this machine.
+---
+
+The numbers on this page come from `just bench-publish`, which measures a release build on the machine it runs on. Each stable release refreshes them. Re-measuring on the same hardware gives comparable results; absolute values differ on other machines.
+
+## Measurement environment
+
+| Item | Value |
+| --- | --- |
+| CPU | Intel Core Processor (Broadwell, IBRS) |
+| Cores | 4 |
+| RAM | 7.7 GB |
+| OS | Ubuntu 24.04.5 LTS Linux 6.8.0-155-generic |
+| Orbix | orbix 1.0.0 |
+
+The measurements ran on a shared virtual machine with four cores that other builds were using at the same time, so they are a noisy lower bound rather than a best case.
+
+## Render scaling
+
+The time to draw one synthetic frame, server pane-surface rendering plus client composition, with 1, 4, and 16 panes. Every pane carries 2,000 lines of history; the table shows the median and p95 of 40 frames. This is a full repaint and heavier than the incremental updates that make up most frames in practice. The time is flat across pane counts because fixed per-frame work dominates; differences under a millisecond are noise.
+
+| Panes | Median | p95 |
+| --- | --- | --- |
+| 1 | 1.67 ms | 1.80 ms |
+| 4 | 1.76 ms | 1.87 ms |
+| 16 | 1.93 ms | 2.01 ms |
+
+## API latency
+
+Round-trip time of 200 `pane list` calls over the unix socket, each on a fresh connection the way the CLI does it.
+
+| Calls | p50 | p95 |
+| --- | --- | --- |
+| 200 | 0.92 ms | 2.07 ms |
+
+## Idle CPU
+
+The share of one core (100% = one core) a server with 10 idle panes used over 10 seconds with no requests and no pane output: **0.40%**.
