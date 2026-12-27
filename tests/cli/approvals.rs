@@ -839,10 +839,12 @@ fn approvals_classes_list_the_catalog() {
         .contains("no dialog classes are known for kind \"pi\""));
 }
 
-/// A fake Claude Code with two timings the policy has to keep up with. `late`
+/// A fake Claude Code with three timings the policy has to keep up with. `late`
 /// prints the dialog's header, reports blocked, and renders the question and
 /// numbered options a second later; `again` clears the dialog on the first key,
-/// stays idle longer than the answer memory, and shows the same dialog again.
+/// stays idle longer than the answer memory, and shows the same dialog again;
+/// `spinner` redraws the dialog with a changing line ten times a second for
+/// six seconds, then leaves it on screen unchanged.
 fn write_timing_claude(bin: &Path, answers: &Path, dialogs: &Path) {
     use std::os::unix::fs::PermissionsExt;
 
@@ -853,7 +855,7 @@ fn write_timing_claude(bin: &Path, answers: &Path, dialogs: &Path) {
     fs::write(
         &fake,
         format!(
-            "#!/bin/bash\nexport ORBIX_AGENT=claude\nreport() {{ '{orbix}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-claude --agent claude --state \"$1\" >/dev/null 2>&1; }}\nshow() {{ printf '\\033[2J\\033[H'; cat '{dialogs}'/\"$1\"; }}\nreport idle\nif [ \"$2\" = late ]; then printf '\\033[2J\\033[H'; head -n 3 '{dialogs}'/\"$1\"; report blocked; sleep 1; tail -n +4 '{dialogs}'/\"$1\"; else show \"$1\"; fi\nwhile IFS= read -r -n 1 key; do\n  case \"$key\" in ''|$'\\r'|$'\\n') continue ;; esac\n  printf '%s' \"$key\" >> '{answers}'/\"$ORBIX_PANE_ID\"\n  printf '\\033[2J\\033[H'\n  if [ \"$2\" = again ]; then report idle; sleep 2.5; show \"$1\"; report blocked; else report idle; fi\ndone\n",
+            "#!/bin/bash\nexport ORBIX_AGENT=claude\nreport() {{ '{orbix}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-claude --agent claude --state \"$1\" >/dev/null 2>&1; }}\nshow() {{ printf '\\033[2J\\033[H'; cat '{dialogs}'/\"$1\"; }}\nreport idle\nif [ \"$2\" = late ]; then printf '\\033[2J\\033[H'; head -n 3 '{dialogs}'/\"$1\"; report blocked; sleep 1; tail -n +4 '{dialogs}'/\"$1\"; else show \"$1\"; fi\nif [ \"$2\" = spinner ]; then i=0; while [ $i -lt 60 ]; do printf '\\033[2J\\033[H'; cat '{dialogs}'/\"$1\"; printf 'elapsed %s\\n' \"$i\"; i=$((i+1)); sleep 0.1; done; show \"$1\"; fi\nwhile IFS= read -r -n 1 key; do\n  case \"$key\" in ''|$'\\r'|$'\\n') continue ;; esac\n  printf '%s' \"$key\" >> '{answers}'/\"$ORBIX_PANE_ID\"\n  printf '\\033[2J\\033[H'\n  if [ \"$2\" = again ]; then report idle; sleep 2.5; show \"$1\"; report blocked; else report idle; fi\ndone\n",
             orbix = env!("CARGO_BIN_EXE_orbix"),
             dialogs = dialogs.display(),
             answers = answers.display(),
@@ -922,6 +924,39 @@ fn approvals_policy_answers_a_dialog_whose_options_render_late() {
         }),
         "the dialog was never answered; answers: {:?}",
         fs::read_to_string(rig.answers.join(&pane)).unwrap_or_default()
+    );
+    assert_eq!(rig.journal("approvals.auto_answer").len(), 1);
+    rig.cleanup();
+}
+
+/// A dialog that keeps changing is never answered: the policy acts only on a
+/// screen two reads in a row saw unchanged, and answers one blocked episode once.
+#[test]
+fn approvals_policy_waits_for_a_stable_dialog_and_answers_it_once() {
+    let rig = timing_rig(
+        "[approvals]\nauto_answer = true\n[approvals.policy.claude]\nallow = [\"bash:git\"]\n",
+    );
+    let pane = timing_spawn(&rig, "spinner-worker", "spinner");
+    // The dialog redraws a changing line for six seconds after the agent spawned.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(
+        !rig.answers.join(&pane).exists(),
+        "a dialog that changes with every read was answered: {:?}",
+        fs::read_to_string(rig.answers.join(&pane)).unwrap_or_default()
+    );
+    // Then it settles and is answered, once.
+    assert!(wait_until(
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || fs::read_to_string(rig.answers.join(&pane))
+            .map(|a| a == "1")
+            .unwrap_or(false)
+    ));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        fs::read_to_string(rig.answers.join(&pane)).unwrap_or_default(),
+        "1",
+        "a settled dialog is answered once per episode"
     );
     assert_eq!(rig.journal("approvals.auto_answer").len(), 1);
     rig.cleanup();

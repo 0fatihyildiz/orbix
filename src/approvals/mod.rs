@@ -60,6 +60,9 @@ pub(crate) fn format_age(ms: u64) -> String {
 /// that a retry after a deny is answered on its own merits.
 const UNBLOCKED_GRACE_MS: u64 = 2_000;
 
+/// Automatic answers one blocked episode gets at most.
+pub(crate) const ANSWERS_PER_EPISODE: usize = 1;
+
 /// How often a blocked agent's dialog is read again for the policy while the
 /// agent stays blocked: a dialog whose options render after detection fired is
 /// answered on the next read instead of never.
@@ -88,6 +91,14 @@ pub(crate) struct BlockedEpisode {
     /// Digest of the dialog the policy last evaluated in this episode: the
     /// policy skips a screen it has already read.
     evaluated_digest: Option<String>,
+    /// The dialog as last read, whatever the policy did with it: its digest and
+    /// when. A dialog is only answered once two reads at least a recheck apart
+    /// saw the same screen, so a dialog still rendering, or redrawing a spinner
+    /// or a timer between reads, is left alone.
+    last_read: Option<(String, Instant)>,
+    /// Dialogs answered automatically in this episode. One episode gets one
+    /// answer: a screen that keeps changing is not answered over and over.
+    answers: usize,
     /// When the policy reads the dialog again, in server monotonic time.
     next_recheck: Instant,
 }
@@ -127,6 +138,8 @@ impl BlockedEpisodes {
             BlockedEpisode {
                 since_ms: now_ms,
                 evaluated_digest: None,
+                last_read: None,
+                answers: 0,
                 next_recheck: Instant::now() + RECHECK_INTERVAL,
             },
         );
@@ -155,6 +168,39 @@ impl BlockedEpisodes {
             .values()
             .map(|episode| episode.next_recheck)
             .min()
+    }
+
+    /// Records a read of the dialog with `digest` at `now` and tells whether it
+    /// is stable: the read before it, at least [`RECHECK_INTERVAL`] earlier, saw
+    /// the same screen. Two reads of one redraw closer together prove nothing.
+    pub(crate) fn read_stable_digest(
+        &mut self,
+        terminal_id: &str,
+        digest: String,
+        now: Instant,
+    ) -> bool {
+        let Some(episode) = self.episodes.get_mut(terminal_id) else {
+            return false;
+        };
+        let stable = episode.last_read.as_ref().is_some_and(|(seen, at)| {
+            *seen == digest && now.duration_since(*at) >= RECHECK_INTERVAL
+        });
+        episode.last_read = Some((digest, now));
+        stable
+    }
+
+    /// Whether the episode already answered a dialog automatically.
+    pub(crate) fn answer_cap_reached(&self, terminal_id: &str) -> bool {
+        self.episodes
+            .get(terminal_id)
+            .is_some_and(|episode| episode.answers >= ANSWERS_PER_EPISODE)
+    }
+
+    /// Records an automatic answer in the open episode.
+    pub(crate) fn mark_answered(&mut self, terminal_id: &str) {
+        if let Some(episode) = self.episodes.get_mut(terminal_id) {
+            episode.answers += 1;
+        }
     }
 
     /// Whether the policy already evaluated the dialog with `digest` in the
@@ -318,6 +364,41 @@ mod tests {
             episodes.due_for_recheck(now + RECHECK_INTERVAL),
             ["t1".to_owned()],
             "only the open episode stays on the cadence"
+        );
+    }
+
+    #[test]
+    fn a_dialog_is_stable_after_two_equal_reads_and_an_episode_answers_once() {
+        let mut episodes = BlockedEpisodes::default();
+        let t0 = Instant::now();
+        let read = |episodes: &mut BlockedEpisodes, digest: &str, later_ms: u64| {
+            episodes.read_stable_digest("t1", digest.into(), t0 + Duration::from_millis(later_ms))
+        };
+        assert!(
+            !episodes.read_stable_digest("t9", "a".into(), t0),
+            "no episode, nothing stable"
+        );
+        assert!(episodes.observe("t1", true, 10));
+        // The first read has nothing to compare with.
+        assert!(!read(&mut episodes, "a", 0));
+        // A second read at once saw the same screen but proves nothing: a redraw
+        // may simply not have happened yet.
+        assert!(!read(&mut episodes, "a", 10));
+        // The read a recheck later confirms the screen.
+        assert!(read(&mut episodes, "a", 260));
+        // A screen that changed since the last read is not stable, whatever came before.
+        assert!(!read(&mut episodes, "b", 510));
+        assert!(!read(&mut episodes, "a", 760));
+        assert!(!episodes.answer_cap_reached("t1"));
+        episodes.mark_answered("t1");
+        assert!(episodes.answer_cap_reached("t1"));
+        // A new episode may answer again.
+        assert!(!episodes.observe("t1", false, 20));
+        assert!(episodes.observe("t1", true, 30));
+        assert!(!episodes.answer_cap_reached("t1"));
+        assert!(
+            !episodes.read_stable_digest("t1", "a".into(), t0 + Duration::from_secs(1)),
+            "reads start over"
         );
     }
 

@@ -12,6 +12,7 @@ use crate::approvals::{answer_keys, auto_answers, classify, evaluate, excerpt, V
 use crate::layout::PaneId;
 use crate::redact::sha256_hex;
 use crate::security::audit::{Actor, Outcome};
+use std::time::Instant;
 
 use super::super::App;
 use super::responses::{encode_error, encode_error_body, encode_success};
@@ -241,6 +242,16 @@ impl App {
         };
         let text = dialog_text(runtime);
         let digest = sha256_hex(text.as_bytes());
+        // A dialog is read twice, a recheck apart, before anything is decided: one
+        // that is still rendering, or that redraws a spinner or a timer, never
+        // reads the same twice in a row and is left to the human.
+        if !self
+            .state
+            .approvals
+            .read_stable_digest(&terminal_id, digest.clone(), Instant::now())
+        {
+            return;
+        }
         // The screen was evaluated in this episode already: nothing changed.
         if self.state.approvals.evaluated(&terminal_id, &digest) {
             return;
@@ -254,7 +265,8 @@ impl App {
             return;
         };
         let verdict = evaluate(&self.state.approvals_policy, kind, Some(&class));
-        if already_answered || !auto_answers(&self.state.approvals_policy, &verdict) {
+        let capped = self.state.approvals.answer_cap_reached(&terminal_id);
+        if already_answered || capped || !auto_answers(&self.state.approvals_policy, &verdict) {
             return;
         }
         let answer = match verdict {
@@ -294,6 +306,7 @@ impl App {
         self.state
             .approvals
             .mark_auto_answered(&terminal_id, digest);
+        self.state.approvals.mark_answered(&terminal_id);
         self.security.audit().append(
             Actor::User,
             AUTO_ANSWER_JOURNAL_METHOD,
