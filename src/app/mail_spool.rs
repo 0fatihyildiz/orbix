@@ -1,6 +1,6 @@
 //! The per-pane mail spool: where `agent send --mode hook` puts a message for
 //! the recipient's own hooks to deliver. One JSON-lines file per pane under
-//! `<state_dir>/mail/`, created `0600`. A hook takes the pending messages with
+//! `<state_dir>/mail/<session>/`, created `0600`. A hook takes the pending messages with
 //! `agent.mail_take`, which moves the spool to `<pane>.taking` and answers with
 //! its records; the hook acknowledges with `agent.mail_take {ack: true}` once it
 //! has emitted them, and only then is the `.taking` file removed. A hook that
@@ -28,6 +28,45 @@ pub(crate) struct SpooledMail {
 /// directory.
 pub(crate) fn spool_file(dir: &std::path::Path, pane_id: &str) -> PathBuf {
     dir.join(format!("{}.jsonl", pane_id.replace(':', "-")))
+}
+
+/// The session a spool belongs to: the name of an explicitly selected session,
+/// else a digest of the socket path override, else the default session. Two
+/// servers with a socket path override never share one, whatever their names.
+pub(crate) fn session_dir_name(session: Option<&str>, socket_override: Option<&str>) -> String {
+    match (session, socket_override) {
+        (Some(name), _) => name.to_owned(),
+        (None, Some(path)) => {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            path.hash(&mut hasher);
+            format!("socket-{:016x}", hasher.finish())
+        }
+        (None, None) => "default".to_owned(),
+    }
+}
+
+/// `<state_dir>/mail/<session>` of the running server.
+pub(crate) fn spool_dir() -> PathBuf {
+    let session = crate::session::explicit_session_requested()
+        .then(crate::session::active_name)
+        .flatten();
+    let socket_override = std::env::var(crate::api::SOCKET_PATH_ENV_VAR).ok();
+    spool_dir_under(
+        &crate::config::state_dir(),
+        session.as_deref(),
+        socket_override.as_deref(),
+    )
+}
+
+pub(crate) fn spool_dir_under(
+    state_dir: &std::path::Path,
+    session: Option<&str>,
+    socket_override: Option<&str>,
+) -> PathBuf {
+    state_dir
+        .join("mail")
+        .join(session_dir_name(session, socket_override))
 }
 
 /// The spool a hook has taken but not acknowledged yet.
@@ -172,6 +211,29 @@ mod tests {
             "orbix-mail-spool-{tag}-{}-{nanos}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn every_session_keeps_its_own_spool_directory() {
+        let state = std::path::Path::new("/state");
+        let a = spool_dir_under(state, None, Some("/run/a/orbix.sock"));
+        let b = spool_dir_under(state, None, Some("/run/b/orbix.sock"));
+        assert_ne!(
+            a, b,
+            "two servers with a state home in common never share a spool"
+        );
+        assert_eq!(a, spool_dir_under(state, None, Some("/run/a/orbix.sock")));
+        assert_eq!(a.parent(), Some(state.join("mail").as_path()));
+        let named = spool_dir_under(state, Some("work"), Some("/run/a/orbix.sock"));
+        assert_eq!(
+            named,
+            state.join("mail").join("work"),
+            "a session is named, not digested"
+        );
+        assert_eq!(
+            spool_dir_under(state, None, None),
+            state.join("mail").join("default")
+        );
     }
 
     #[test]

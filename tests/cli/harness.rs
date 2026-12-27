@@ -144,6 +144,24 @@ pub(super) fn spawn_orbix_with_pane_history(
     )
 }
 
+/// The mail spool directory of the server a test spawned on `runtime_dir`: the
+/// one session directory under `<state>/<app>/mail/`, named for the server's
+/// socket path override.
+pub(super) fn session_mail_dir(runtime_dir: &Path) -> PathBuf {
+    let mail = runtime_dir.join("state").join(app_dir_name()).join("mail");
+    let mut sessions: Vec<PathBuf> = fs::read_dir(&mail)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect();
+    assert_eq!(
+        sessions.len(),
+        1,
+        "one server, one spool directory: {sessions:?}"
+    );
+    sessions.remove(0)
+}
+
 pub(super) fn app_dir_name() -> &'static str {
     if cfg!(debug_assertions) {
         "orbix-dev"

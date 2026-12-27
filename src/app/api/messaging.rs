@@ -702,10 +702,9 @@ impl App {
         )
     }
 
-    /// Rebuilds `pending_mail` from the spool directory at startup, so the count
-    /// survives a restart. Only files of panes this server has are counted; a file
-    /// of a pane it does not have is left alone, since the directory is shared by
-    /// every session of the user and another server may own that pane.
+    /// Rebuilds `pending_mail` from the session's spool directory at startup, so
+    /// the count survives a restart. A file of a pane this server does not have
+    /// is left alone.
     pub(crate) fn refresh_pending_mail(&mut self) {
         self.state.pending_mail.clear();
         for pane in super::super::mail_spool::spooled_panes(&self.state.mail_spool_dir) {

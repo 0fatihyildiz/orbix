@@ -556,7 +556,7 @@ impl App {
             slots_directory,
             agent_env_policy,
             approvals_policy: config.approvals.clone(),
-            mail_spool_dir: crate::config::state_dir().join("mail"),
+            mail_spool_dir: crate::app::mail_spool::spool_dir(),
             pending_mail: Default::default(),
             approvals: crate::approvals::BlockedEpisodes::default(),
             latest_release_notes,

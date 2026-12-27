@@ -77,7 +77,7 @@ fn hook_mode_spools_mail_and_the_bundled_claude_hook_emits_it_once() {
     assert_eq!(result["message"]["sender_kind"], "agent");
     assert_eq!(get("reviewer")["pending_mail"], 1);
     assert_eq!(get("lead")["pending_mail"].as_u64().unwrap_or(0), 0);
-    let spool = runtime_dir.join("state").join(app_dir_name()).join("mail");
+    let spool = session_mail_dir(&runtime_dir);
     let file = spool.join(format!("{}.jsonl", reviewer.replace(':', "-")));
     let spooled = fs::read_to_string(&file).unwrap();
     assert!(
@@ -381,10 +381,137 @@ fn hook_and_steer_wait_answer_at_once_for_hooked_mail() {
     cleanup_spawned_orbix(orbix, base);
 }
 
-/// Only the human speaks as `user`: a request without a caller pane, or one whose
-/// pane sits at its shell prompt. A pane running any other program speaks as an
-/// unnamed agent named by its pane id, so its mail is fenced and it reads its own
-/// inbox, not `user`'s.
+/// Two sessions of one user share `XDG_STATE_HOME` and number their panes the same
+/// (`w1:p2` in both), so each session keeps its own mail spool: session B's hook is
+/// never handed session A's mail, and B does not count A's mail as pending.
+#[test]
+fn two_sessions_keep_their_mail_spools_apart() {
+    let base = unique_test_dir();
+    write_resumable_claude(
+        &base.join("bin"),
+        &base.join("sessions"),
+        &base.join("answers"),
+    );
+    let shared_state = base.join("state");
+    let mut servers = Vec::new();
+    let mut workers = Vec::new();
+    for name in ["a", "b"] {
+        let dir = base.join(name);
+        let config_home = dir.join("config");
+        let runtime_dir = dir.join("runtime");
+        let socket_path = runtime_dir.join("orbix.sock");
+        let orbix = spawn_orbix_with_bin_ahead_and_env(
+            &config_home,
+            &runtime_dir,
+            &socket_path,
+            &base.join("bin"),
+            &[("XDG_STATE_HOME", shared_state.to_str().unwrap())],
+            "onboarding = false\n",
+        );
+        wait_for_socket(&socket_path, Duration::from_secs(5));
+        let created = run_cli_json(
+            &socket_path,
+            &["workspace", "create", "--cwd", dir.to_str().unwrap()],
+        );
+        let worker = run_cli_json_with_env(
+            &socket_path,
+            &[
+                "agent",
+                "spawn",
+                "worker",
+                "--kind",
+                "claude",
+                "--timeout",
+                "8000",
+            ],
+            &[(
+                "ORBIX_PANE_ID",
+                created["result"]["root_pane"]["pane_id"].as_str().unwrap(),
+            )],
+        )["result"]["pane"]["pane_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        super::fake_pi::wait_for_agents(&socket_path, &["worker"]);
+        servers.push((orbix, socket_path));
+        workers.push(worker);
+    }
+    assert_eq!(
+        workers[0], workers[1],
+        "the same public pane id in both sessions"
+    );
+    let pending = |session: usize| {
+        run_cli_json(&servers[session].1, &["agent", "get", "worker"])["result"]["agent"]
+            ["pending_mail"]
+            .as_u64()
+            .unwrap_or(0)
+    };
+    let hook_takes = |session: usize| {
+        let hook_script = base.join("orbix-agent-state.sh");
+        fs::write(&hook_script, CLAUDE_HOOK).unwrap();
+        let mut child = std::process::Command::new("sh")
+            .arg(&hook_script)
+            .arg("mail")
+            .env("ORBIX_ENV", "1")
+            .env("ORBIX_PANE_ID", &workers[session])
+            .env("ORBIX_SOCKET_PATH", &servers[session].1)
+            .env_remove("CURSOR_VERSION")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"{\"hook_event_name\":\"UserPromptSubmit\"}")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+
+    let sent = run_cli(
+        &servers[0].1,
+        &["agent", "send", "worker", "for session a", "--mode", "hook"],
+    );
+    assert!(
+        sent.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sent.stderr)
+    );
+    assert_eq!(pending(0), 1);
+    assert_eq!(pending(1), 0, "session b does not count session a's mail");
+
+    let taken = hook_takes(1);
+    assert!(
+        !taken.contains("for session a"),
+        "session b's hook was handed session a's mail: {taken}"
+    );
+    assert_eq!(
+        pending(0),
+        1,
+        "session a's mail is still waiting for its own hook"
+    );
+    let taken = hook_takes(0);
+    assert!(
+        taken.contains("for session a"),
+        "session a's own hook is handed the mail: {taken}"
+    );
+
+    drop(servers);
+    cleanup_test_base(&base);
+}
+
+/// Only the human speaks as `user`: a request without a caller pane, or one sent
+/// by a command typed at the pane's prompt. Everything else a pane runs — an
+/// unknown foreground program, a background job — speaks as an unnamed agent named
+/// by its pane id, so its mail is fenced and it reads its own inbox, not `user`'s.
 #[test]
 fn a_pane_running_an_undetected_program_speaks_as_an_unnamed_agent() {
     let base = unique_test_dir();
@@ -674,9 +801,13 @@ fn hook_mail_survives_a_crashed_hook_and_a_restart() {
         created["result"]["root_pane"]["pane_id"].as_str().unwrap(),
     );
     let reviewer = spawn("reviewer", &lead);
-    let mail_dir = runtime_dir.join("state").join(app_dir_name()).join("mail");
-    let spool_of = |pane: &str| mail_dir.join(format!("{}.jsonl", pane.replace(':', "-")));
-    let taking_of = |pane: &str| mail_dir.join(format!("{}.taking", pane.replace(':', "-")));
+    // The session's spool directory exists once the first mail is spooled.
+    let spool_of = |pane: &str| {
+        session_mail_dir(&runtime_dir).join(format!("{}.jsonl", pane.replace(':', "-")))
+    };
+    let taking_of = |pane: &str| {
+        session_mail_dir(&runtime_dir).join(format!("{}.taking", pane.replace(':', "-")))
+    };
     let pending = |target: &str| {
         run_cli_json(&socket_path, &["agent", "get", target])["result"]["agent"]["pending_mail"]
             .as_u64()
@@ -809,8 +940,9 @@ fn a_closed_pane_or_released_agent_takes_its_spool_with_it() {
         created["result"]["root_pane"]["pane_id"].as_str().unwrap(),
     );
     let reviewer = spawn("reviewer", &lead);
-    let mail_dir = runtime_dir.join("state").join(app_dir_name()).join("mail");
-    let spool_of = |pane: &str| mail_dir.join(format!("{}.jsonl", pane.replace(':', "-")));
+    let spool_of = |pane: &str| {
+        session_mail_dir(&runtime_dir).join(format!("{}.jsonl", pane.replace(':', "-")))
+    };
     let send_hook = |from: &str, to: &str, body: &str| {
         let sent = run_cli_with_env(
             &socket_path,
