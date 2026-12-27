@@ -416,8 +416,16 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
         "rename" => Operation::Rename(AgentRenameProjection::from_matches(matches)?),
         "tag" => Operation::Tag(AgentTagProjection::from_matches(matches)?),
         "wait" => Operation::Wait(AgentWaitProjection::from_matches(matches)?),
-        "send" => Operation::Send(AgentSendProjection::from_matches(matches)?),
-        "broadcast" => Operation::Broadcast(AgentBroadcastProjection::from_matches(matches)?),
+        "send" => {
+            let params = AgentSendProjection::from_matches(matches)?;
+            refuse_delivery_overrides(params.mode, params.interrupt, !params.inject)?;
+            Operation::Send(params)
+        }
+        "broadcast" => {
+            let params = AgentBroadcastProjection::from_matches(matches)?;
+            refuse_delivery_overrides(params.mode, params.interrupt, !params.inject)?;
+            Operation::Broadcast(params)
+        }
         "inbox" => Operation::Inbox(AgentInboxProjection::from_matches(matches)?),
         "prompt" => {
             let mut params = AgentPromptProjection::from_matches(matches)?;
@@ -433,6 +441,32 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
         "explain" => Operation::Explain(ExplainProjection::from_matches(matches)?),
         _ => return Err(ParseError::Usage(format!("unknown agent command: {name}"))),
     })
+}
+
+/// `--interrupt` and `--no-inject` steer the injected submission of the queued
+/// path; `hook` and `steer` hand the message to the recipient's own hooks instead,
+/// where neither applies, so combining them is a usage error rather than a
+/// silently ignored flag.
+fn refuse_delivery_overrides(
+    mode: AgentMessageMode,
+    interrupt: bool,
+    no_inject: bool,
+) -> Result<(), ParseError> {
+    let label = match mode {
+        AgentMessageMode::Queue => return Ok(()),
+        AgentMessageMode::Hook => "hook",
+        AgentMessageMode::Steer => "steer",
+    };
+    let flag = if interrupt {
+        "--interrupt"
+    } else if no_inject {
+        "--no-inject"
+    } else {
+        return Ok(());
+    };
+    Err(ParseError::Usage(format!(
+        "{flag} steers the queued submission only and cannot be combined with --mode {label}"
+    )))
 }
 
 #[cfg(test)]

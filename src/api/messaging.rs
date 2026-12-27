@@ -101,12 +101,15 @@ pub(super) fn deliver_agent_message(
             )));
         }
         message = stored;
-    } else if sent.1 == AgentDelivery::Inbox {
+    } else if matches!(sent.1, AgentDelivery::Inbox | AgentDelivery::Hooked) {
+        // Nothing is injected into the pane: `user` holds the message, and a hook
+        // delivers it when the recipient's own integration next runs. There is no
+        // activity to wait for.
         return Ok(Some(encode_success(
             request_id,
             ResponseResult::AgentMessageSent {
                 message,
-                delivery: AgentDelivery::Inbox,
+                delivery: sent.1,
                 agent: Some(agent),
             },
         )));

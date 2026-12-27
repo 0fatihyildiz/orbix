@@ -174,3 +174,182 @@ fn write_fake_claude(bin: &Path, answers: &Path) {
     fs::write(&fake, format!("#!/bin/bash\nexport ORBIX_AGENT=claude\nprintf 'ready\\n'\nwhile IFS= read -r -n 1 key; do printf '%s' \"$key\" >> '{answers}'/\"$ORBIX_PANE_ID\"; done\n", answers = answers.display())).unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// A fake Claude Code that reports `working` when started with `work` and `idle`
+/// otherwise, and reports `working` after every key it reads and `idle` on Enter, so
+/// an injected submission shows the activity a `--wait` watches for.
+fn write_working_claude(bin: &Path, answers: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::create_dir_all(bin).unwrap();
+    fs::create_dir_all(answers).unwrap();
+    let fake = bin.join("claude");
+    fs::write(
+        &fake,
+        format!(
+            "#!/bin/bash\nexport ORBIX_AGENT=claude\nreport() {{ '{orbix}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-claude --agent claude --state \"$1\" >/dev/null 2>&1; }}\nif [ \"$1\" = work ]; then report working; else report idle; fi\nprintf 'ready\\n'\nwhile IFS= read -r -n 1 key; do\n  case \"$key\" in ''|$'\\r'|$'\\n') report idle; continue ;; esac\n  printf '%s' \"$key\" >> '{answers}'/\"$ORBIX_PANE_ID\"\n  report working\ndone\n",
+            orbix = env!("CARGO_BIN_EXE_orbix"),
+            answers = answers.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `--wait` on a hooked message answers with the hooked delivery at once instead
+/// of waiting for prompt activity that never comes, and `hook`/`steer` refuse the
+/// injection flags of the queued path.
+#[test]
+fn hook_and_steer_wait_answer_at_once_for_hooked_mail() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let answers = base.join("answers");
+    write_working_claude(&base.join("bin"), &answers);
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &base.join("bin"),
+        "onboarding = false\n",
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let spawn = |name: &str, caller: &str, args: &[&str]| {
+        let mut argv = vec!["agent", "spawn", name, "--kind", "claude", "--timeout", "8000"];
+        argv.extend(args);
+        run_cli_json_with_env(&socket_path, &argv, &[("ORBIX_PANE_ID", caller)])["result"]["pane"]
+            ["pane_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let lead = spawn(
+        "lead",
+        created["result"]["root_pane"]["pane_id"].as_str().unwrap(),
+        &[],
+    );
+    let worker = spawn("worker", &lead, &[]);
+    let status = |target: &str| {
+        run_cli_json(&socket_path, &["agent", "get", target])["result"]["agent"]["agent_status"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(wait_until(
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || status("worker") == "idle" && status("lead") == "idle"
+    ));
+    // The fake reports working after every key: the worker is now busy.
+    run_cli(&socket_path, &["agent", "send-keys", "worker", "w"]);
+    assert!(wait_until(
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || status("worker") == "working"
+    ));
+
+    // steer on a working recipient hooks the mail: the wait answers with the hooked
+    // delivery at once, and nothing is typed into the pane.
+    let started = Instant::now();
+    let steered = run_cli_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "send",
+            "worker",
+            "steer this",
+            "--mode",
+            "steer",
+            "--wait",
+            "--timeout",
+            "8000",
+        ],
+        &[("ORBIX_PANE_ID", lead.as_str())],
+    );
+    assert!(
+        steered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&steered.stderr)
+    );
+    let steered: serde_json::Value = serde_json::from_slice(&steered.stdout).unwrap();
+    assert_eq!(steered["result"]["type"], "agent_message_sent", "{steered}");
+    assert_eq!(steered["result"]["delivery"], "hooked", "{steered}");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "a hooked message must not sit through the prompt activity gate: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        run_cli_json(&socket_path, &["agent", "get", "worker"])["result"]["agent"]["pending_mail"],
+        1
+    );
+    assert_eq!(
+        fs::read_to_string(answers.join(&worker)).unwrap_or_default(),
+        "w",
+        "the hooked mail typed nothing into the worker"
+    );
+
+    // hook on an idle recipient answers the same way.
+    let started = Instant::now();
+    let hooked = run_cli_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "send",
+            "lead",
+            "hook this",
+            "--mode",
+            "hook",
+            "--wait",
+            "--timeout",
+            "8000",
+        ],
+        &[("ORBIX_PANE_ID", worker.as_str())],
+    );
+    assert!(hooked.status.success());
+    let hooked: serde_json::Value = serde_json::from_slice(&hooked.stdout).unwrap();
+    assert_eq!(hooked["result"]["delivery"], "hooked", "{hooked}");
+    assert!(started.elapsed() < Duration::from_secs(4));
+
+    // steer on an idle recipient queues, and its wait watches the injection as the
+    // queued path does.
+    let queued = run_cli_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "send",
+            "lead",
+            "queued this",
+            "--mode",
+            "steer",
+            "--wait",
+            "--timeout",
+            "8000",
+        ],
+        &[("ORBIX_PANE_ID", worker.as_str())],
+    );
+    assert!(queued.status.success());
+    let queued: serde_json::Value = serde_json::from_slice(&queued.stdout).unwrap();
+    assert_eq!(queued["result"]["type"], "agent_message_delivered", "{queued}");
+
+    // The injection flags of the queued path are refused with the hook modes.
+    for args in [
+        &["agent", "send", "lead", "x", "--mode", "hook", "--interrupt"][..],
+        &["agent", "send", "lead", "x", "--mode", "steer", "--no-inject"][..],
+        &["agent", "broadcast", "x", "--mode", "hook", "--interrupt"][..],
+    ] {
+        let refused = run_cli(&socket_path, args);
+        assert_eq!(refused.status.code(), Some(2), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("cannot be combined with --mode"),
+            "{args:?}"
+        );
+    }
+
+    cleanup_spawned_orbix(orbix, base);
+}

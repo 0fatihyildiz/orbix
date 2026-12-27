@@ -299,6 +299,38 @@ fn agent_projection_send_and_inbox_flags() {
 }
 
 #[test]
+fn agent_projection_refuses_interrupt_and_no_inject_with_the_hook_modes() {
+    for args in [
+        vec!["send", "worker", "hello", "--mode", "hook", "--interrupt"],
+        vec!["send", "worker", "hello", "--mode", "steer", "--no-inject"],
+        vec!["broadcast", "hello", "--mode", "hook", "--interrupt"],
+        vec!["broadcast", "hello", "--mode", "steer", "--no-inject"],
+    ] {
+        assert!(
+            matches!(
+                parse(&args),
+                Err(ParseError::Usage(message)) if message.contains("cannot be combined with --mode")
+            ),
+            "{args:?}"
+        );
+    }
+    // The queued path keeps both flags, and `hook`/`steer` alone stay valid.
+    assert_eq!(
+        params(&["send", "w", "hi", "--mode", "queue", "--interrupt"])["interrupt"],
+        true
+    );
+    assert_eq!(params(&["send", "w", "hi", "--interrupt"])["mode"], "queue");
+    assert_eq!(
+        params(&["send", "w", "hi", "--mode", "hook"])["mode"],
+        "hook"
+    );
+    assert_eq!(
+        params(&["send", "w", "hi", "--mode", "steer", "--wait"])["wait"],
+        true
+    );
+}
+
+#[test]
 fn agent_projection_tag_requires_a_team_or_clear() {
     assert_eq!(
         params(&["tag", "worker", "--team", "backend"]),
