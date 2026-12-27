@@ -12,6 +12,7 @@ pub(crate) mod classes;
 pub(crate) mod policy;
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 pub(crate) use classes::{answer_keys, catalog_kind, classes, classify};
 pub(crate) use policy::{auto_answers, evaluate, Verdict};
@@ -54,16 +55,29 @@ pub(crate) fn format_age(ms: u64) -> String {
     }
 }
 
+/// How long an agent must stay unblocked before the dialog it was answered
+/// counts as new: long enough for a detection flicker to pass, short enough
+/// that a retry after a deny is answered on its own merits.
+const UNBLOCKED_GRACE_MS: u64 = 2_000;
+
+/// How often a blocked agent's dialog is read again for the policy while the
+/// agent stays blocked: a dialog whose options render after detection fired is
+/// answered on the next read instead of never.
+pub(crate) const RECHECK_INTERVAL: Duration = Duration::from_millis(250);
+
 /// Per-pane bookkeeping for blocked agents, keyed by terminal id: when each
-/// agent became blocked, and which dialog was last answered automatically, so
-/// one dialog is answered once even if detection flickers out of `blocked`.
+/// agent became blocked, the dialog last evaluated against the policy, and
+/// which dialog was last answered automatically, so one dialog is answered
+/// once even if detection flickers out of `blocked`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct BlockedEpisodes {
     episodes: HashMap<String, BlockedEpisode>,
-    /// Digest of the dialog last answered automatically, per terminal. It
-    /// outlives the episode so a dialog that stays on screen through a
-    /// detection flicker is not answered twice.
-    auto_answered: HashMap<String, String>,
+    /// Per terminal, the dialog last answered automatically and, once the agent
+    /// is seen unblocked, when that was. The digest outlives the episode so a
+    /// dialog that stays on screen through a flicker is not answered twice, and
+    /// is forgotten after [`UNBLOCKED_GRACE_MS`] unblocked so a dialog the agent
+    /// shows again later is answered again.
+    auto_answered: HashMap<String, AnsweredDialog>,
 }
 
 /// One stretch of an agent being blocked.
@@ -71,22 +85,91 @@ pub(crate) struct BlockedEpisodes {
 pub(crate) struct BlockedEpisode {
     /// When the agent became blocked, in Unix milliseconds.
     pub since_ms: u64,
+    /// Digest of the dialog the policy last evaluated in this episode: the
+    /// policy skips a screen it has already read.
+    evaluated_digest: Option<String>,
+    /// When the policy reads the dialog again, in server monotonic time.
+    next_recheck: Instant,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AnsweredDialog {
+    digest: String,
+    unblocked_since_ms: Option<u64>,
 }
 
 impl BlockedEpisodes {
     /// Records a state observation. Returns `true` when the agent just became
     /// blocked; any other state ends the episode.
     pub(crate) fn observe(&mut self, terminal_id: &str, blocked: bool, now_ms: u64) -> bool {
+        // An answer is remembered only across a flicker: once the agent has
+        // stayed unblocked for the grace period, the same dialog counts as new.
+        let unblocked_for = self
+            .auto_answered
+            .get(terminal_id)
+            .and_then(|answered| answered.unblocked_since_ms)
+            .is_some_and(|since| now_ms.saturating_sub(since) >= UNBLOCKED_GRACE_MS);
+        if unblocked_for {
+            self.auto_answered.remove(terminal_id);
+        }
         if !blocked {
             self.episodes.remove(terminal_id);
+            if let Some(answered) = self.auto_answered.get_mut(terminal_id) {
+                answered.unblocked_since_ms.get_or_insert(now_ms);
+            }
             return false;
         }
         if self.episodes.contains_key(terminal_id) {
             return false;
         }
-        self.episodes
-            .insert(terminal_id.to_owned(), BlockedEpisode { since_ms: now_ms });
+        self.episodes.insert(
+            terminal_id.to_owned(),
+            BlockedEpisode {
+                since_ms: now_ms,
+                evaluated_digest: None,
+                next_recheck: Instant::now() + RECHECK_INTERVAL,
+            },
+        );
         true
+    }
+
+    /// The terminals whose blocked dialog the policy reads again at `now`.
+    pub(crate) fn due_for_recheck(&self, now: Instant) -> Vec<String> {
+        self.episodes
+            .iter()
+            .filter(|(_, episode)| episode.next_recheck <= now)
+            .map(|(terminal_id, _)| terminal_id.clone())
+            .collect()
+    }
+
+    /// Records that the policy read the terminal's dialog at `now`.
+    pub(crate) fn mark_rechecked(&mut self, terminal_id: &str, now: Instant) {
+        if let Some(episode) = self.episodes.get_mut(terminal_id) {
+            episode.next_recheck = now + RECHECK_INTERVAL;
+        }
+    }
+
+    /// When the next blocked dialog is read again, if any.
+    pub(crate) fn next_recheck(&self) -> Option<Instant> {
+        self.episodes
+            .values()
+            .map(|episode| episode.next_recheck)
+            .min()
+    }
+
+    /// Whether the policy already evaluated the dialog with `digest` in the
+    /// open episode.
+    pub(crate) fn evaluated(&self, terminal_id: &str, digest: &str) -> bool {
+        self.episodes
+            .get(terminal_id)
+            .is_some_and(|episode| episode.evaluated_digest.as_deref() == Some(digest))
+    }
+
+    /// Records that the policy evaluated the dialog with `digest`.
+    pub(crate) fn mark_evaluated(&mut self, terminal_id: &str, digest: String) {
+        if let Some(episode) = self.episodes.get_mut(terminal_id) {
+            episode.evaluated_digest = Some(digest);
+        }
     }
 
     /// The open episode of a blocked agent.
@@ -104,12 +187,18 @@ impl BlockedEpisodes {
     pub(crate) fn auto_answered(&self, terminal_id: &str, digest: &str) -> bool {
         self.auto_answered
             .get(terminal_id)
-            .is_some_and(|answered| answered == digest)
+            .is_some_and(|answered| answered.digest == digest)
     }
 
     /// Records that the dialog with `digest` was answered automatically.
     pub(crate) fn mark_auto_answered(&mut self, terminal_id: &str, digest: String) {
-        self.auto_answered.insert(terminal_id.to_owned(), digest);
+        self.auto_answered.insert(
+            terminal_id.to_owned(),
+            AnsweredDialog {
+                digest,
+                unblocked_since_ms: None,
+            },
+        );
     }
 }
 
@@ -178,15 +267,78 @@ mod tests {
             !episodes.auto_answered("t2", "digest"),
             "digests are per pane"
         );
-        // The digest outlives the episode but not the pane.
+        // The digest outlives a flicker out of blocked ...
         assert!(episodes.observe("t1", true, 10));
-        assert!(
-            !episodes.observe("t1", false, 20),
-            "leaving blocked ends the episode"
-        );
+        assert!(!episodes.observe("t1", false, 20));
         assert!(episodes.observe("t1", true, 30));
         assert!(episodes.auto_answered("t1", "digest"));
+        // ... but not a real unblock: once the agent stayed unblocked for the
+        // grace period, the same dialog is answered again.
+        assert!(!episodes.observe("t1", false, 40));
+        assert!(
+            episodes.auto_answered("t1", "digest"),
+            "still inside the grace period"
+        );
+        // The agent shows the dialog again after staying unblocked past the grace.
+        assert!(episodes.observe("t1", true, 40 + UNBLOCKED_GRACE_MS));
+        assert!(
+            !episodes.auto_answered("t1", "digest"),
+            "a dialog shown again after a real unblock is a new answer"
+        );
+        assert!(!episodes.observe("t1", false, 50 + UNBLOCKED_GRACE_MS));
+        assert!(!episodes.auto_answered("t1", "digest"));
         episodes.remove("t1");
         assert!(!episodes.auto_answered("t1", "digest"));
+    }
+
+    #[test]
+    fn a_blocked_dialog_is_rechecked_on_a_cadence() {
+        let mut episodes = BlockedEpisodes::default();
+        assert!(episodes.next_recheck().is_none());
+        assert!(episodes.observe("t1", true, 10));
+        assert!(episodes.observe("t2", true, 10));
+        let first = episodes.next_recheck().unwrap();
+        assert!(first > Instant::now() && first <= Instant::now() + RECHECK_INTERVAL);
+        assert!(episodes.due_for_recheck(Instant::now()).is_empty());
+        let now = first + Duration::from_millis(1);
+        let mut due = episodes.due_for_recheck(now);
+        due.sort();
+        assert_eq!(due, ["t1".to_owned(), "t2".to_owned()]);
+        episodes.mark_rechecked("t1", now);
+        assert_eq!(episodes.due_for_recheck(now), ["t2".to_owned()]);
+        let next = episodes.next_recheck().unwrap();
+        assert!(
+            next <= now + RECHECK_INTERVAL,
+            "t2 is still on the cadence: {next:?}"
+        );
+        // The episode's own end removes it from the cadence.
+        assert!(!episodes.observe("t2", false, 20));
+        assert_eq!(episodes.next_recheck(), Some(now + RECHECK_INTERVAL));
+        assert_eq!(
+            episodes.due_for_recheck(now + RECHECK_INTERVAL),
+            ["t1".to_owned()],
+            "only the open episode stays on the cadence"
+        );
+    }
+
+    #[test]
+    fn the_policy_is_re_evaluated_only_when_the_blocked_screen_changes() {
+        let mut episodes = BlockedEpisodes::default();
+        assert!(episodes.observe("t1", true, 10));
+        assert!(!episodes.evaluated("t1", "half-rendered"));
+        episodes.mark_evaluated("t1", "half-rendered".into());
+        assert!(episodes.evaluated("t1", "half-rendered"));
+        // The options line renders: a new digest is a new evaluation.
+        assert!(!episodes.evaluated("t1", "complete"));
+        episodes.mark_evaluated("t1", "complete".into());
+        assert!(episodes.evaluated("t1", "complete"));
+        assert!(!episodes.evaluated("t1", "half-rendered"));
+        // A new episode evaluates from scratch.
+        assert!(!episodes.observe("t1", false, 20));
+        assert!(episodes.observe("t1", true, 30));
+        assert!(!episodes.evaluated("t1", "complete"));
+        // A pane without an episode evaluates nothing.
+        episodes.mark_evaluated("t9", "digest".into());
+        assert!(!episodes.evaluated("t9", "digest"));
     }
 }

@@ -720,6 +720,38 @@ impl App {
         });
     }
 
+    /// Reads every blocked agent's dialog again for the policy on a cadence: a
+    /// dialog whose options render after the agent was reported blocked is
+    /// answered on the next read. The policy skips a screen it has already seen.
+    pub(crate) fn recheck_blocked_dialogs(&mut self, now: std::time::Instant) {
+        if !self.state.approvals_policy.auto_answer {
+            return;
+        }
+        for terminal_id in self.state.approvals.due_for_recheck(now) {
+            let location = self
+                .state
+                .workspaces
+                .iter()
+                .enumerate()
+                .find_map(|(ws_idx, ws)| {
+                    ws.tabs
+                        .iter()
+                        .flat_map(|tab| tab.layout.pane_ids())
+                        .find(|pane_id| {
+                            ws.terminal_id(*pane_id)
+                                .is_some_and(|id| id.as_str() == terminal_id)
+                        })
+                        .map(|pane_id| (ws_idx, pane_id))
+                });
+            let Some((ws_idx, pane_id)) = location else {
+                self.state.approvals.remove(&terminal_id);
+                continue;
+            };
+            self.auto_answer_approval(ws_idx, pane_id);
+            self.state.approvals.mark_rechecked(&terminal_id, now);
+        }
+    }
+
     pub(crate) fn emit_pane_state_update(&mut self, update: &crate::app::actions::PaneStateUpdate) {
         let Some(pane_id) = self.public_pane_id(update.ws_idx, update.pane_id) else {
             return;
@@ -787,12 +819,15 @@ impl App {
                 if update.state == crate::detect::AgentState::Idle {
                     self.deliver_pending_agent_messages(update.ws_idx, update.pane_id);
                 }
-                let entered_blocked = self.state.approvals.observe(
+                let blocked = update.state == crate::detect::AgentState::Blocked;
+                self.state.approvals.observe(
                     &terminal_id,
-                    update.state == crate::detect::AgentState::Blocked,
+                    blocked,
                     crate::security::system_unix_ms(),
                 );
-                if entered_blocked {
+                // Every blocked update re-runs the policy too; the cadence below
+                // covers a dialog whose options render without a state update.
+                if blocked {
                     self.auto_answer_approval(update.ws_idx, update.pane_id);
                 }
             }

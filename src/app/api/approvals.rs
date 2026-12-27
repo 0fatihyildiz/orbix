@@ -241,6 +241,13 @@ impl App {
         };
         let text = dialog_text(runtime);
         let digest = sha256_hex(text.as_bytes());
+        // The screen was evaluated in this episode already: nothing changed.
+        if self.state.approvals.evaluated(&terminal_id, &digest) {
+            return;
+        }
+        self.state
+            .approvals
+            .mark_evaluated(&terminal_id, digest.clone());
         let already_answered = self.state.approvals.auto_answered(&terminal_id, &digest);
         let kind = agent.agent.as_deref();
         let Some(class) = classify(kind, &excerpt(&text)) else {

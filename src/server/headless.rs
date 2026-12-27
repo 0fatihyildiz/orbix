@@ -493,6 +493,8 @@ impl HeadlessServer {
 
             // A split drag that stopped sending ratios writes its journal line.
             self.flush_due_split_ratio_journal(Instant::now());
+            // Blocked dialogs are read again for the approvals policy on a cadence.
+            self.app.recheck_blocked_dialogs(Instant::now());
 
             // 3. Drain API requests.
             if self.drain_api_requests_with_shutdown_check() {

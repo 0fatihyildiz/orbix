@@ -838,3 +838,118 @@ fn approvals_classes_list_the_catalog() {
     assert!(String::from_utf8_lossy(&unknown.stderr)
         .contains("no dialog classes are known for kind \"pi\""));
 }
+
+/// A fake Claude Code with two timings the policy has to keep up with. `late`
+/// prints the dialog's header, reports blocked, and renders the question and
+/// numbered options a second later; `again` clears the dialog on the first key,
+/// stays idle longer than the answer memory, and shows the same dialog again.
+fn write_timing_claude(bin: &Path, answers: &Path, dialogs: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::create_dir_all(bin).unwrap();
+    fs::create_dir_all(answers).unwrap();
+    fs::create_dir_all(dialogs).unwrap();
+    let fake = bin.join("claude");
+    fs::write(
+        &fake,
+        format!(
+            "#!/bin/bash\nexport ORBIX_AGENT=claude\nreport() {{ '{orbix}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-claude --agent claude --state \"$1\" >/dev/null 2>&1; }}\nshow() {{ printf '\\033[2J\\033[H'; cat '{dialogs}'/\"$1\"; }}\nreport idle\nif [ \"$2\" = late ]; then printf '\\033[2J\\033[H'; head -n 3 '{dialogs}'/\"$1\"; report blocked; sleep 1; tail -n +4 '{dialogs}'/\"$1\"; else show \"$1\"; fi\nwhile IFS= read -r -n 1 key; do\n  case \"$key\" in ''|$'\\r'|$'\\n') continue ;; esac\n  printf '%s' \"$key\" >> '{answers}'/\"$ORBIX_PANE_ID\"\n  printf '\\033[2J\\033[H'\n  if [ \"$2\" = again ]; then report idle; sleep 2.5; show \"$1\"; report blocked; else report idle; fi\ndone\n",
+            orbix = env!("CARGO_BIN_EXE_orbix"),
+            dialogs = dialogs.display(),
+            answers = answers.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A server with the timing fake claude and its one pane.
+fn timing_rig(config_toml: &str) -> Rig {
+    let rig = Rig::start_with(
+        &format!("{config_toml}[server]\nheadless_cols = 300\nheadless_rows = 80\n"),
+        &["claude"],
+    );
+    fs::remove_file(rig.base.join("bin").join("claude")).unwrap();
+    write_timing_claude(
+        &rig.base.join("bin"),
+        &rig.answers,
+        &rig.base.join("dialogs"),
+    );
+    rig
+}
+
+/// Starts a named claude agent printing the Bash dialog with the fake's
+/// `timing`, and returns its pane. A start whose agent is blocked before it is
+/// ready keeps the pane and the name, so the pane is looked up by name.
+fn timing_spawn(rig: &Rig, name: &str, timing: &str) -> String {
+    fs::write(rig.base.join("dialogs").join(name), CLAUDE_BASH_DIALOG).unwrap();
+    let _ = run_cli_with_env(
+        &rig.socket_path,
+        &[
+            "agent",
+            "spawn",
+            name,
+            "--kind",
+            "claude",
+            "--timeout",
+            "8000",
+            "--",
+            name,
+            timing,
+        ],
+        &[("ORBIX_PANE_ID", rig.lead_pane.as_str())],
+    );
+    super::fake_pi::wait_for_agents(&rig.socket_path, &[name])
+        .into_iter()
+        .next()
+        .and_then(|agent| agent["pane_id"].as_str().map(str::to_owned))
+        .unwrap()
+}
+
+#[test]
+fn approvals_policy_answers_a_dialog_whose_options_render_late() {
+    let rig = timing_rig(
+        "[approvals]\nauto_answer = true\n[approvals.policy.claude]\nallow = [\"bash:git\"]\n",
+    );
+    let pane = timing_spawn(&rig, "late-worker", "late");
+    // Detection fired on the header; the catalog could not name the dialog until
+    // the options rendered, and the policy ran again when they did.
+    assert!(
+        wait_until(Duration::from_secs(10), Duration::from_millis(50), || {
+            fs::read_to_string(rig.answers.join(&pane))
+                .map(|a| a == "1")
+                .unwrap_or(false)
+        }),
+        "the dialog was never answered; answers: {:?}",
+        fs::read_to_string(rig.answers.join(&pane)).unwrap_or_default()
+    );
+    assert_eq!(rig.journal("approvals.auto_answer").len(), 1);
+    rig.cleanup();
+}
+
+#[test]
+fn approvals_policy_answers_the_same_dialog_again_after_a_deny() {
+    let rig = timing_rig(
+        "[approvals]\nauto_answer = true\n[approvals.policy.claude]\ndeny = [\"bash:git\"]\n",
+    );
+    let pane = timing_spawn(&rig, "again-worker", "again");
+    assert!(wait_until(
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || fs::read_to_string(rig.answers.join(&pane))
+            .map(|a| a == "3")
+            .unwrap_or(false)
+    ));
+    // The fake stays idle past the answer memory, then shows the very same dialog.
+    assert!(
+        wait_until(Duration::from_secs(12), Duration::from_millis(50), || {
+            fs::read_to_string(rig.answers.join(&pane))
+                .map(|a| a == "33")
+                .unwrap_or(false)
+        }),
+        "the dialog shown again was not answered again; answers: {:?}",
+        fs::read_to_string(rig.answers.join(&pane)).unwrap_or_default()
+    );
+    assert_eq!(rig.journal("approvals.auto_answer").len(), 2);
+    rig.cleanup();
+}
