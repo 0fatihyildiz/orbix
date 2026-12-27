@@ -33,6 +33,8 @@
 - **智能体也能使用 orbix**——纯 socket api：智能体可以创建窗格、读取输出、互相等待。在开发智能体？参见[为你的智能体添加 orbix 支持](docs/next/website/src/content/docs/zh-cn/add-orbix-support.mdx)。
 - **编排智能体**——一个智能体带领其他智能体：指定模型启动工作进程、发送消息、向团队广播，或运行计划文件。参见[智能体编排](docs/next/website/src/content/docs/zh-cn/orchestration.mdx)。
 - **mcp 与审批队列**——任何 mcp 客户端都能通过 `orbix mcp` 驱动 orbix；每个被阻塞的智能体都排在同一个队列里：`orbix approvals list`，再用 `answer` 发送它需要的按键或文本。参见[CLI 参考](docs/next/website/src/content/docs/cli-reference.mdx)。
+- **可核查的安全** —— 每次启动、消息和关闭都写入哈希链审计日志（`orbix audit tail`、`orbix audit verify`），每个窗格和限定范围的 `orbix token` 只携带你授予的权限，socket 拒绝其余请求。参见[安全](docs/next/website/src/content/docs/zh-cn/security.mdx)。
+- **有独立身份的智能体** —— `agent start --slot <name>` 给智能体一个私有的配置目录，白名单环境（`--env`、`[agents]`）让你的 shell 密钥远离它。参见[CLI 参考](docs/next/website/src/content/docs/zh-cn/cli-reference.mdx#agents)。
 - **键盘和鼠标都是一等公民**——tmux 风格的前缀键，*以及*点击、拖动、分割。按当下的场景选择，而不是被工具锁死。
 - **插件**——扩展窗格和工作流。
 - **单个 rust 二进制，没有 electron**——运行在你已经在用的任何终端里。
