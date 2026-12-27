@@ -1518,7 +1518,7 @@
           "key": "scrollback.max_bytes",
           "type": "integer",
           "default": "8388608",
-          "description": "Raw terminal output retained per pane for `pane read --since`, in bytes. Default: 8388608. `0` disables the ring; offsets still advance. Separate from `advanced.scrollback_limit_bytes`, which bounds the rendered rows a pane can scroll back through."
+          "description": "Raw terminal output retained per pane for `pane read --since`, in bytes. Default: 8388608. `0` disables the ring; offsets still advance. Separate from `advanced.scrollback_limit_bytes`, which bounds the rendered rows a pane can scroll back through. A pane takes its ring size when it is spawned, so a changed value applies to panes created after the reload, not to existing panes."
         }
       ]
     },

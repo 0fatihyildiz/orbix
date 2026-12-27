@@ -570,7 +570,7 @@ Orbix 把窗格程序写入的每个字节保存在服务器端的环形缓冲�
 max_bytes = 8388608
 ```
 
-`max_bytes` 限定每个窗格的环形缓冲区大小。达到上限后会丢弃最旧的字节，但字节偏移会继续增长，因此读取方的游标始终有效，并通过 `truncated_before` 得知更早的输出已丢失。`0` 禁用环形缓冲区;偏移仍会前进。这与 `advanced.scrollback_limit_bytes` 是不同的设置，后者限定可在窗格内回滚的已渲染行数。偏移在服务器重启或实时交接后重新开始;跨重启保留的游标会得到实际末尾和 `truncated_before: true`。
+`max_bytes` 限定每个窗格的环形缓冲区大小。达到上限后会丢弃最旧的字节，但字节偏移会继续增长，因此读取方的游标始终有效，并通过 `truncated_before` 得知更早的输出已丢失。`0` 禁用环形缓冲区;偏移仍会前进。这与 `advanced.scrollback_limit_bytes` 是不同的设置，后者限定可在窗格内回滚的已渲染行数。偏移在服务器重启或实时交接后重新开始;跨重启保留的游标会得到实际末尾和 `truncated_before: true`。窗格的环形缓冲区大小在启动时确定，因此修改后的 `max_bytes` 只对重新加载（`prefix+shift+r` 或 `orbix server reload-config`）之后启动的窗格生效，既有窗格保持启动时的大小。
 
 `orbix record start` 写入 asciinema v2 cast;录制按窗格选择加入，在你要求之前不会写入任何内容。
 
