@@ -237,6 +237,10 @@ mod tests {
         digests
     }
 
+    /// Every client-shell-lane method's request shape, pinned. A change fails the
+    /// test and must be reviewed: a v1 method may only gain optional fields (see
+    /// `v1_shaped_requests_still_decode_for_every_v1_client_shell_method`), and
+    /// load-bearing behavior goes into a new advertised method.
     #[test]
     fn advertised_client_shell_method_shapes_stay_at_the_v1_contract() {
         let expected: BTreeMap<String, String> = serde_json::from_str(include_str!(concat!(
@@ -244,21 +248,85 @@ mod tests {
             "/tests/fixtures/endpoint-method-shapes-v1.json"
         )))
         .expect("endpoint method shape fixture");
-        let mut actual = endpoint_method_shape_digests();
-        // Freeze additive methods separately without rewriting the published fixture.
         assert_eq!(
-            actual.remove("pane.clear").as_deref(),
-            Some("0301d288ba198ddaa427dd7421c71911cccaf4ea03544531efa8b67ca21b08f6")
+            endpoint_method_shape_digests(),
+            expected,
+            "an advertised endpoint method changed shape; keep a v1 method additive (a v1-shaped request must still decode) or add a new advertised method"
         );
-        assert_eq!(
-            actual.remove("pane.link.resolve").as_deref(),
-            Some("f5e4a3e01453ae7b188f127ce951c12c20e0bebcc17cc364eeb6d1a01fd5bf81")
-        );
+    }
 
-        assert_eq!(
-            actual, expected,
-            "an existing endpoint method changed shape; add load-bearing behavior as a new advertised method or explicitly gate new fields"
-        );
+    /// The params every client-shell-lane method accepted in 1.0.0, the published v1
+    /// contract. A method may gain optional fields afterwards; it never drops or
+    /// renames a v1 field, never makes a newer field required, and a request shaped
+    /// exactly as a v1 client sends it still decodes.
+    #[test]
+    fn v1_shaped_requests_still_decode_for_every_v1_client_shell_method() {
+        let v1: BTreeMap<String, Vec<String>> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/endpoint-method-params-v1.json"
+        )))
+        .expect("endpoint method params fixture");
+        let schema = serde_json::to_value(schemars::schema_for!(crate::api::schema::Request))
+            .expect("request schema");
+        let definitions = schema["$defs"].as_object().expect("request definitions");
+        let branches = schema["oneOf"].as_array().expect("request method branches");
+        let advertised = supported_client_shell_method_names();
+        for (method, v1_params) in &v1 {
+            assert!(
+                advertised.iter().any(|name| name == method),
+                "{method} is no longer advertised to the client shell"
+            );
+            let branch = branches
+                .iter()
+                .find(|branch| branch["properties"]["method"]["const"] == *method)
+                .unwrap_or_else(|| panic!("missing request schema branch for {method}"));
+            let params_schema = &branch["properties"]["params"];
+            let params = match params_schema["$ref"]
+                .as_str()
+                .and_then(|r| r.rsplit('/').next())
+            {
+                Some(name) => &definitions[name],
+                None => params_schema,
+            };
+            // A method without params has no `properties` at all.
+            let properties = params["properties"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            for name in v1_params {
+                assert!(
+                    properties.contains_key(name),
+                    "{method} dropped the v1 param {name}"
+                );
+            }
+            if let Some(required) = params["required"].as_array() {
+                for name in required.iter().filter_map(|value| value.as_str()) {
+                    assert!(
+                        v1_params.iter().any(|v1| v1 == name),
+                        "{method} made the post-v1 param {name} required"
+                    );
+                }
+            }
+            // Every v1 field with a schema-derived value: what a v1 client sends.
+            let params: serde_json::Map<String, serde_json::Value> = v1_params
+                .iter()
+                .map(|name| {
+                    (
+                        name.clone(),
+                        crate::api::schema::operations::samples::sample_value(
+                            &properties[name.as_str()],
+                            &schema["$defs"],
+                        ),
+                    )
+                })
+                .collect();
+            let request = serde_json::json!({"id": "v1", "method": method, "params": params});
+            let decoded: crate::api::schema::Request = serde_json::from_value(request)
+                .unwrap_or_else(|error| {
+                    panic!("a v1-shaped {method} request no longer decodes: {error}")
+                });
+            assert_eq!(decoded.method.operation().name, *method);
+        }
     }
 
     #[test]
