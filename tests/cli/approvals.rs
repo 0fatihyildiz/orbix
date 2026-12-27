@@ -197,6 +197,16 @@ fn approvals_list_shows_only_blocked_agents_and_answer_unblocks_them() {
     let blocked_pane = &rig.panes[0];
     let idle_pane = &rig.panes[1];
     rig.report(blocked_pane, "pi", "blocked");
+    // The fake prints its dialog after its idle report, and the server renders it
+    // asynchronously: wait for the screen the list reads instead of assuming it is there.
+    assert!(
+        wait_until(Duration::from_secs(5), Duration::from_millis(50), || {
+            rig.run_json(&["approvals", "list", "--json"])["result"]["approvals"][0]["excerpt"]
+                .as_str()
+                .is_some_and(|excerpt| excerpt.contains("allow the step?"))
+        }),
+        "the blocked agent's dialog never reached its screen"
+    );
 
     let listed = rig.run_json(&["approvals", "list", "--json"]);
     assert_eq!(listed["id"], "cli:approvals:list");
