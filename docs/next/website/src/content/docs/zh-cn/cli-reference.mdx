@@ -48,9 +48,9 @@ orbix api describe agent.send
 orbix api describe agent.send --json
 ```
 
-`orbix api describe` 是自描述契约，只凭二进制内嵌的 schema 作答，不连接服务器。省略方法时，它列出 socket API 的每个方法、所需的 grant、审计日志是否记录它以及一行摘要；`--json` 以 `{"method", "summary", "grant", "audited"}` 对象数组返回同样的行。指定方法时，它打印该方法的摘要、grant、审计标志、必填参数、把所有被引用定义内联到 `$defs` 下的请求参数与成功结果 JSON Schema、错误信封的 schema，以及除所有方法共有的错误码（`invalid_request`、`permission_denied`、`invalid_token`、`server_unavailable`、`unknown_method`）之外它可能返回的错误码；`--json` 返回一个包含 `method`、`summary`、`grant`、`audited`、`required`、`params`、`result`、`error` 和 `errors` 的对象。传入不是方法的名字时，它在 stderr 打印 `unknown_method` 并以退出码 2 结束。
-
 `orbix api schema` 会打印安装的二进制中包含的 socket 协议 schema 简短摘要。需要完整 JSON Schema 文档时使用 `--json`;要写入文件则使用 `--output PATH`。
+
+`orbix api describe` 是自描述契约，只凭二进制内嵌的 schema 作答，不连接服务器。省略方法时，它列出 socket API 的每个方法、所需的 grant、审计日志是否记录它以及一行摘要；`--json` 以 `{"method", "summary", "grant", "audited"}` 对象数组返回同样的行。指定方法时，它打印该方法的摘要、grant、审计标志、必填参数、把所有被引用定义内联到 `$defs` 下的请求参数与成功结果 JSON Schema、错误信封的 schema，以及除所有方法共有的错误码（`invalid_request`、`permission_denied`、`invalid_token`、`server_unavailable`、`unknown_method`）之外它可能返回的错误码；`--json` 返回一个包含 `method`、`summary`、`grant`、`audited`、`required`、`params`、`result`、`error` 和 `errors` 的对象。传入不是方法的名字时，它在 stderr 打印 `unknown_method` 并以退出码 2 结束。
 
 ## 已保存的 SSH 机器
 
@@ -428,7 +428,7 @@ orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--worksp
 
 `orbix orchestrate run` 用一个 JSON 文件（或 stdin 的 `-`）驱动整个计划：`{"team"?: "backend", "layout"?: "auto" | "right" | "down", "wait"?: true, "timeout"?: 600000, "workers": [{"name", "kind", "model"?, "cwd"?, "args"?, "worktree"?, "task"}]}`。worker 名称遵循智能体名称语法且必须唯一，`task` 是每个 worker 收到的消息，`args` 是智能体原生参数，`worktree` 是分支名（或 `{"branch"?, "path"?, "base"?, "label"?}`），让 `worktree create` 给该 worker 独立的工作区而不是一次分割。Orbix 先创建所有 worker 窗格，让智能体并行启动——在调用窗格（`ORBIX_PANE_ID`）旁边，从不抢占焦点；`auto` 把第一个 worker 向右分割，其余堆在它下面，`right`/`down` 把它们全部从调用窗格分割出来——然后在每个智能体就绪时用 `agent send` 发送它的任务（如果它仍在启动，则排队到它落定），等待所有 worker 落定，并收集每个回复：worker 在任务之后发回给调用方的最新收件箱消息，否则是 `agent read` 的最后 40 行。答案是 `orchestrate_report`，带有 `run_id`、`status`（`done`；`--timeout` 先到期时为 `timed_out`，worker 继续运行）以及以名称为键的 `workers`，每个包含 `name`、`pane_id`、`state`、`reply`、`reply_source`（`inbox` | `read`）和 `error`（例如 `timeout` 或 `agent_not_found`；其他 worker 不受影响）。`--no-wait` 立即回答 `orchestrate_run`（`run`，带 `run_id`、`status: running`、`workers[]`），同时服务器继续驱动该运行。无效的计划（包括不是有效 JSON 的文件）以 `orchestrate_invalid_plan` 失败（或匹配的智能体错误，如 `invalid_agent_name`），无法读取的文件以 `orchestrate_plan_invalid` 失败，无法启动的 worker 会在关闭已创建的窗格后以 `orchestrate_spawn_failed` 中止运行。`orchestrate status <run-id>` 打印实时的 `orchestrate_run` 记录，完成后包含报告；`orchestrate stop <run-id>` 只关闭该运行创建的窗格，并仍显示它们的终端（`closed`、按窗格 ID 的 `errors`），把它标记为 `stopped`，其他一切——包括已完成运行的窗格——都不动。运行只存在于内存中：重启后为 `orchestrate_run_not_found`。
 
-`approvals` 把所有处于 `blocked` 状态（Orbix 识别到审批或提问对话框）的实时智能体汇成一个队列，方便在一处统一回答。`approvals list` 按阻塞先后排序（依据智能体的 `state_change_seq`，取不到时按 `agent list` 顺序），显示名称（未命名时为窗格 ID）、窗格 ID、kind、模型、团队、工作空间和 cwd，随后附上 `agent read --source detection` 中对话框的末尾最多 12 行（去掉行尾空白）。`--workspace ID` 和 `--team TEAM` 可以缩小范围。队列为空时文本输出 `no blocked agents`；`--json` 返回 `{"id": "cli:approvals:list", "result": {"type": "approvals", "count": N, "approvals": [{"pane_id", "name", "kind", "model", "team", "workspace_id", "cwd", "excerpt"}]}}`，名称、模型、团队或 cwd 缺失时为 `null`，两种情况退出码都是 0。`approvals wait` 阻塞到至少出现一个待审批项后打印同一份列表；它对 `agent.list` 的轮询最多每秒一次（间隔逐步放宽到 5 秒），超过 `--timeout MS` 则以 `timeout` 失败且 stdout 不输出任何内容。`approvals answer <target> --keys y,enter` 会在发送前立即重新确认目标仍处于 `blocked`，然后按 `agent send-keys` 的键名发送；`--text TEXT` 逐键输入文本并按 `enter`（`agent prompt` 会以 `agent_blocked` 拒绝被阻塞的智能体，因此这里不能使用）。检测只能说明智能体被阻塞，无法得知哪个键表示同意，所以没有默认回答：不带 `--keys` 或 `--text` 的 `answer` 是用法错误（退出码 2）。`agent_not_found`、`agent_target_ambiguous` 和 `agent_not_blocked` 的退出码为 1。`answer --all` 向匹配 `--workspace`/`--team` 的所有阻塞中智能体发送相同输入，并像 `agent broadcast` 一样返回 `{"type": "approvals_answered", "count": <成功数>, "results": [{"to", "ok", "error"?}]}`，即使某个目标失败退出码仍为 0；它要求显式给出 `--keys` 或 `--text`。在已保存的 SSH 机器上可通过全局 `--machine` 前缀运行这些命令。
+`approvals` 把所有处于 `blocked` 状态（Orbix 识别到审批或提问对话框）的实时智能体汇成一个队列，方便在一处统一回答。`approvals list` 按阻塞先后排序（依据智能体的 `state_change_seq`，取不到时按 `agent list` 顺序），显示名称（未命名时为窗格 ID）、窗格 ID、kind、模型、团队、工作空间和 cwd，随后附上 `agent read --source detection` 中对话框的末尾最多 12 行（去掉行尾空白）。`--workspace ID` 和 `--team TEAM` 可以缩小范围。队列为空时文本输出 `no blocked agents`；`--json` 返回 `{"id": "cli:approvals:list", "result": {"type": "approvals", "count": N, "approvals": [{"pane_id", "name", "kind", "model", "team", "workspace_id", "cwd", "excerpt"}]}}`，名称、模型、团队或 cwd 缺失时为 `null`，两种情况退出码都是 0。`approvals wait` 阻塞到至少出现一个待审批项后打印同一份列表；它对 `agent.list` 的轮询最多每秒一次（间隔逐步放宽到 5 秒），超过 `--timeout MS` 则以 `timeout` 失败且 stdout 不输出任何内容。`approvals answer <target> --keys y,enter` 会在发送前立即重新确认目标仍处于 `blocked`，然后按 `agent send-keys` 的键名发送；`--text TEXT` 逐键输入文本并按 `enter`（`agent prompt` 会以 `agent_blocked` 拒绝被阻塞的智能体，因此这里不能使用）。检测只能说明智能体被阻塞，无法得知哪个键表示同意，所以没有默认回答：不带 `--keys` 或 `--text` 的 `answer` 是用法错误（退出码 2）。`agent_not_found` 和 `agent_not_blocked` 的退出码为 1；`ambiguous_target`（名字匹配多个 agent）的退出码为 3。`answer --all` 向匹配 `--workspace`/`--team` 的所有阻塞中智能体发送相同输入，并像 `agent broadcast` 一样返回 `{"type": "approvals_answered", "count": <成功数>, "results": [{"to", "ok", "error"?}]}`，即使某个目标失败退出码仍为 0；它要求显式给出 `--keys` 或 `--text`。在已保存的 SSH 机器上可通过全局 `--machine` 前缀运行这些命令。
 
 `agent send-keys` 发送 `enter`、`up`、`esc`、`ctrl+c` 等逻辑按键。Orbix 会在写入任何字节前验证所有按键。`agent read` 读取解析出的终端流,`agent rename` 为已检测到的智能体命名。
 
@@ -611,7 +611,7 @@ orbix --machine workbox mcp   # 工具作用于已保存的 SSH 机器
 
 每个工具都会在 `ORBIX_SESSION` 和 `ORBIX_SOCKET_PATH` 选定的会话上运行本二进制的 CLI,并继承服务器的环境变量。如果消息必须来自某个窗格的智能体,请在该 Orbix 窗格内 (`ORBIX_PANE_ID`) 启动它。工具调用一次只运行一个:长调用期间,后续调用会排队,而 `ping` 和取消仍然及时响应。
 
-每个工具把 CLI 的 JSON 封装作为文本返回。失败的命令是工具错误 (`isError: true`),包含来自 CLI 错误封装的 `code: message`、用法错误 (退出码 2) 时的用法文本,或 `cancelled`。`timeout_ms` 会作为 `--timeout` 传给 CLI,同时也是整个调用的上限;对 `orbix_agent_spawn` 它只限制启动就绪等待。不指定时调用以 10 分钟为上限,而 CLI 已经在 Orbix 服务器上启动的操作会继续运行。
+每个工具把 CLI 的 JSON 封装作为文本返回。失败的命令是工具错误 (`isError: true`),包含来自 CLI 错误封装的 `code: message`、用法错误 (退出码 2) 时的用法文本、目标歧义 (退出码 3) 时含 `candidates` 的整个封装,或 `cancelled`。`timeout_ms` 会作为 `--timeout` 传给 CLI,同时也是整个调用的上限;对 `orbix_agent_spawn` 它只限制启动就绪等待。不指定时调用以 10 分钟为上限,而 CLI 已经在 Orbix 服务器上启动的操作会继续运行。
 
 | 工具 | 输入 (`?` 为可选) | 运行的命令 |
 | --- | --- | --- |
@@ -638,6 +638,30 @@ orbix --machine workbox mcp   # 工具作用于已保存的 SSH 机器
 | `orbix_orchestrate_stop` | `run_id` | `orbix orchestrate stop <run_id>` |
 
 智能体工具遵循上文“智能体”一节的语义:消息只会注入到已稳定 (`idle`/`done`) 的接收者;接收者工作中、等待对话框或仍在启动时消息会排队;永远不会注入到 `blocked` 的智能体。`wait` 在接收者下一次稳定时返回。每个工具的说明也包含在 `tools/list` 中,重复其输入所依赖的规则。
+
+## 退出码与目标
+
+每条 `orbix` 命令都以四种退出码之一结束，脚本按数字分支、从 stderr 读取原因：
+
+| 退出码 | 含义 | stderr |
+| --- | --- | --- |
+| 0 | 成功 | 无；JSON 信封在 stdout |
+| 1 | 请求失败：服务器返回了错误（`agent_not_found`、`permission_denied`、`timeout`、`invalid_token` 等），或未运行（`server_not_running`） | 错误信封 `{"id", "error": {"code", "message"}}` |
+| 2 | 用法错误：命令不接受的参数、调用方无权给出的 grant（`grant_escalation`）、在窗格内使用令牌（`token_in_pane_context`），或未知的 api 方法（`unknown_method`） | 用法行或错误信封 |
+| 3 | `ambiguous_target`：目标指向了多个窗格；没有发送、重命名、打标签或关闭任何东西 | 带 `"error": {"code": "ambiguous_target", "message", "candidates": [...]}` 的错误信封 |
+
+`approvals wait`、`agent wait` 和 `events wait` 把自身的超时报告为 `timeout`，退出码 1。
+
+### 目标
+
+agent 命令（`agent get|read|explain|send-keys|rename|tag|focus|prompt|wait|send`、`approvals answer`）的 `<target>` 是精确的窗格 ID（如 `w1:p1`）或精确的 agent 名（如 `reviewer`）。解析从不猜测：
+
+- 精确的窗格 ID 永远只指向那一个窗格，无论它还叫什么。
+- 精确的 agent 名在恰好只有一个活跃 agent 使用它时指向其窗格。
+- 当多个活跃 agent 使用同名时，命令以退出码 3 结束并打印 `ambiguous_target`，每个窗格一个 `candidates` 条目（`pane_id`、`terminal_id`、`workspace_id`、`tab_id`、`cwd`、`agent_status`）；用窗格 ID 选定一个。不会有任何更改。
+- 其他任何形式——名字或窗格标题的子串、团队名——都不是目标：命令以 `agent_not_found` 退出码 1 结束。团队是 `agent send <TEAM> --team` 和 `agent broadcast --team` 的过滤器，从来不是单个目标。
+
+pane 命令（`pane … <pane_id>`）只接受精确的窗格 ID，因此永远不会返回 `ambiguous_target`。socket API 以同样的规则解析 agent 目标；见 [socket API](/docs/zh-cn/socket-api)。
 
 ## 读取来源
 

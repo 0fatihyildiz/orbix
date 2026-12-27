@@ -799,6 +799,36 @@ orbix agent wait w1:p1 --until blocked
 }
 ```
 
+エージェントの `target` は完全なペイン ID か完全なエージェント名です。その名前を持つライブエージェントが複数あるとき、ターゲットを解決するすべての `agent.*` メソッドは `ambiguous_target` を返し、エラーボディにはペインごとに 1 つの `candidates` エントリ（`pane_id`、`terminal_id`、`workspace_id`、`tab_id`、`cwd`、`agent_status`）が入ります。名前やペインタイトルの部分文字列が一致することはありません。CLI はこのエラーで終了コード 3 になります。終了コードの表は [CLI リファレンス](/docs/ja/cli-reference) にあります。
+
+```json
+{
+  "id": "req_1",
+  "error": {
+    "code": "ambiguous_target",
+    "message": "agent target worker is ambiguous; candidates: w1:p1, w2:p1",
+    "candidates": [
+      {
+        "terminal_id": "term_1",
+        "pane_id": "w1:p1",
+        "workspace_id": "w1",
+        "tab_id": "w1:t1",
+        "cwd": "/home/me/repo",
+        "agent_status": "idle"
+      },
+      {
+        "terminal_id": "term_2",
+        "pane_id": "w2:p1",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "cwd": "/home/me/other",
+        "agent_status": "working"
+      }
+    ]
+  }
+}
+```
+
 ## プロトコルの安定性
 
 クライアント描画の Orbix UI は、ローカルサーバーと SSH サーバーに安定したエンドポイント世代を使います。クライアントとサーバーのビルドが一致する必要はありません。接続時にコアのスナップショット、画面、入力、blob コーデックを合意し、サーバーが対応 API メソッドと任意の能力を通知します。保存済み SSH マシンには、選択中のマシンだけがペイン画面を送信するための `surface_interest` と、通信のない接続の障害を検知する `health_check` が必要です。未対応のサーバーは明示的に更新するまで Attention になります。詳しくは[マシンへの接続](/ja/docs/connecting-machines/)を参照してください。メソッドがない場合は、そのサーバー上の該当アクションだけを無効にしてクライアント側通知を表示します。拒否やタイムアウトも接続を終了せず通知します。エンドポイント世代 1 より前のサーバーだけは最後の 1 回の更新が必要です。

@@ -48,9 +48,9 @@ orbix api describe agent.send
 orbix api describe agent.send --json
 ```
 
-`orbix api describe` は、バイナリに埋め込まれたスキーマだけからサーバーに接続せずに答える自己記述のコントラクトです。メソッドを省略すると、ソケット API の全メソッドを必要な grant、監査ジャーナルに記録されるかどうか、1 行の要約とともに一覧表示します。`--json` は同じ行を `{"method", "summary", "grant", "audited"}` オブジェクトの配列として返します。メソッドを指定すると、その要約、grant、監査フラグ、必須パラメータ、参照される定義をすべて `$defs` に展開したリクエストパラメータと成功結果の JSON Schema、エラーエンベロープのスキーマ、全メソッド共通のエラーコード（`invalid_request`、`permission_denied`、`invalid_token`、`server_unavailable`、`unknown_method`）以外に返しうるエラーコードを表示します。`--json` は `method`、`summary`、`grant`、`audited`、`required`、`params`、`result`、`error`、`errors` を持つ 1 つのオブジェクトを返します。メソッドでない名前を指定すると stderr に `unknown_method` を出力して終了コード 2 で終了します。
-
 `orbix api schema` は、インストール済みバイナリに同梱されたソケットプロトコルスキーマの短い概要を表示します。完全な JSON Schema ドキュメントが欲しいときは `--json` を使い、ファイルに書き出すには `--output PATH` を使ってください。
+
+`orbix api describe` は、バイナリに埋め込まれたスキーマだけからサーバーに接続せずに答える自己記述のコントラクトです。メソッドを省略すると、ソケット API の全メソッドを必要な grant、監査ジャーナルに記録されるかどうか、1 行の要約とともに一覧表示します。`--json` は同じ行を `{"method", "summary", "grant", "audited"}` オブジェクトの配列として返します。メソッドを指定すると、その要約、grant、監査フラグ、必須パラメータ、参照される定義をすべて `$defs` に展開したリクエストパラメータと成功結果の JSON Schema、エラーエンベロープのスキーマ、全メソッド共通のエラーコード（`invalid_request`、`permission_denied`、`invalid_token`、`server_unavailable`、`unknown_method`）以外に返しうるエラーコードを表示します。`--json` は `method`、`summary`、`grant`、`audited`、`required`、`params`、`result`、`error`、`errors` を持つ 1 つのオブジェクトを返します。メソッドでない名前を指定すると stderr に `unknown_method` を出力して終了コード 2 で終了します。
 
 ## 保存済み SSH マシン
 
@@ -428,7 +428,7 @@ orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--worksp
 
 `orbix orchestrate run` は 1 つの JSON ファイル（または stdin の `-`）で計画全体を実行します: `{"team"?: "backend", "layout"?: "auto" | "right" | "down", "wait"?: true, "timeout"?: 600000, "workers": [{"name", "kind", "model"?, "cwd"?, "args"?, "worktree"?, "task"}]}`。ワーカー名はエージェント名の文法に従い一意でなければならず、`task` は各ワーカーが受け取るメッセージ、`args` はエージェント固有の引数、`worktree` はブランチ名（または `{"branch"?, "path"?, "base"?, "label"?}`）で、`worktree create` に分割の代わりに専用のワークスペースを与えます。Orbix はまずすべてのワーカーペインを作成してエージェントが並列に起動するようにします（呼び出し元ペイン（`ORBIX_PANE_ID`）の隣、フォーカスは奪いません。`auto` は最初のワーカーを右に分割し、残りをその下に積み、`right`/`down` はすべてを呼び出し元ペインから分割します）。各エージェントが準備できると `agent send` でタスクを送り（起動中なら落ち着くまで待機）、全ワーカーが落ち着くのを待ち、返信を収集します。返信は、タスクの後にワーカーが呼び出し元へ送った受信箱の最新メッセージ、なければ `agent read` の末尾 40 行です。結果は `orchestrate_report` で、`run_id`、`status`（`done`、`--timeout` が先に切れた場合は `timed_out`、ワーカーは動き続けます）、名前をキーとした `workers`（各 `name`、`pane_id`、`state`、`reply`、`reply_source`（`inbox` | `read`）、`error`（たとえば `timeout` や `agent_not_found`。ほかのワーカーには影響しません））を含みます。`--no-wait` は直ちに `orchestrate_run`（`run_id`、`status: running`、`workers[]` を持つ `run`）を返し、サーバーは実行を続けます。無効な計画（有効な JSON でないファイルを含む）は `orchestrate_invalid_plan`（または `invalid_agent_name` のような該当するエージェントエラー）、読み込めないファイルは `orchestrate_plan_invalid` で失敗し、起動できないワーカーがあると作成済みのペインを閉じてから `orchestrate_spawn_failed` で実行を中止します。`orchestrate status <run-id>` はライブの `orchestrate_run` レコードを表示し、終了していればレポートも含みます。`orchestrate stop <run-id>` はその実行が作成したペインだけを閉じ、そのターミナル（`closed`、ペイン ID ごとの `errors`）を引き続き表示し、`stopped` を付け、ほかのすべて（終了した実行のペインを含む）には手を付けません。実行はメモリ内だけに存在し、再起動後は `orchestrate_run_not_found` です。
 
-`approvals` は、状態が `blocked`（Orbix が承認や質問のダイアログを認識した状態）のライブエージェントを一つの場所に集め、そこから回答するためのコマンド群です。`approvals list` はブロックされた順（エージェントの `state_change_seq`。取得できない場合は `agent list` の順）に、名前（名前がない場合はペイン ID）、ペイン ID、kind、モデル、チーム、ワークスペース、cwd と、`agent read --source detection` から取得したダイアログの末尾 12 行まで（行末の空白は除く）を表示します。`--workspace ID` と `--team TEAM` で絞り込めます。テキスト出力はキューが空のとき `no blocked agents` と表示し、`--json` は `{"id": "cli:approvals:list", "result": {"type": "approvals", "count": N, "approvals": [{"pane_id", "name", "kind", "model", "team", "workspace_id", "cwd", "excerpt"}]}}` を返します。名前・モデル・チーム・cwd がない場合は `null` で、どちらの場合も終了コードは 0 です。`approvals wait` は承認待ちが 1 件できるまで待機し、同じ一覧を表示します。`agent.list` のポーリングは最大で 1 秒に 1 回（間隔は最大 5 秒まで広がります）で、`--timeout MS` を過ぎると `timeout` で失敗し、stdout には何も出力しません。`approvals answer <target> --keys y,enter` は送信の直前に対象がまだ `blocked` であることを再確認してから、`agent send-keys` と同じ語彙のキーを送ります。`--text TEXT` はテキストを 1 キーずつ入力して `enter` を押します（`agent prompt` はブロック中のエージェントを `agent_blocked` で拒否するため、ここでは使えません）。検出は「ブロックされている」ことしかわからず、どのキーが承認なのかはわからないため、既定の回答はありません。`--keys` も `--text` もない `answer` は usage エラー（終了コード 2）です。`agent_not_found`、`agent_target_ambiguous`、`agent_not_blocked` は終了コード 1 です。`answer --all` は `--workspace`/`--team` に一致するブロック中の全エージェントに同じ入力を送り、`agent broadcast` と同様に `{"type": "approvals_answered", "count": <成功数>, "results": [{"to", "ok", "error"?}]}` を返します。対象が失敗しても終了コードは 0 で、`--keys` か `--text` の明示が必須です。保存済み SSH マシンではグローバルの `--machine` プレフィックスを通じて同じコマンドを実行できます。
+`approvals` は、状態が `blocked`（Orbix が承認や質問のダイアログを認識した状態）のライブエージェントを一つの場所に集め、そこから回答するためのコマンド群です。`approvals list` はブロックされた順（エージェントの `state_change_seq`。取得できない場合は `agent list` の順）に、名前（名前がない場合はペイン ID）、ペイン ID、kind、モデル、チーム、ワークスペース、cwd と、`agent read --source detection` から取得したダイアログの末尾 12 行まで（行末の空白は除く）を表示します。`--workspace ID` と `--team TEAM` で絞り込めます。テキスト出力はキューが空のとき `no blocked agents` と表示し、`--json` は `{"id": "cli:approvals:list", "result": {"type": "approvals", "count": N, "approvals": [{"pane_id", "name", "kind", "model", "team", "workspace_id", "cwd", "excerpt"}]}}` を返します。名前・モデル・チーム・cwd がない場合は `null` で、どちらの場合も終了コードは 0 です。`approvals wait` は承認待ちが 1 件できるまで待機し、同じ一覧を表示します。`agent.list` のポーリングは最大で 1 秒に 1 回（間隔は最大 5 秒まで広がります）で、`--timeout MS` を過ぎると `timeout` で失敗し、stdout には何も出力しません。`approvals answer <target> --keys y,enter` は送信の直前に対象がまだ `blocked` であることを再確認してから、`agent send-keys` と同じ語彙のキーを送ります。`--text TEXT` はテキストを 1 キーずつ入力して `enter` を押します（`agent prompt` はブロック中のエージェントを `agent_blocked` で拒否するため、ここでは使えません）。検出は「ブロックされている」ことしかわからず、どのキーが承認なのかはわからないため、既定の回答はありません。`--keys` も `--text` もない `answer` は usage エラー（終了コード 2）です。`agent_not_found` と `agent_not_blocked` は終了コード 1、`ambiguous_target`（名前が複数のエージェントに一致）は終了コード 3 です。`answer --all` は `--workspace`/`--team` に一致するブロック中の全エージェントに同じ入力を送り、`agent broadcast` と同様に `{"type": "approvals_answered", "count": <成功数>, "results": [{"to", "ok", "error"?}]}` を返します。対象が失敗しても終了コードは 0 で、`--keys` か `--text` の明示が必須です。保存済み SSH マシンではグローバルの `--machine` プレフィックスを通じて同じコマンドを実行できます。
 
 `agent send-keys` は `enter`、`up`、`esc`、`ctrl+c` などの論理キーを送ります。Orbix は 1 バイトも書き込む前に全キーを検証します。`agent read` は解決されたターミナルストリームを読み、`agent rename` は検出済みエージェントに名前を付けます。
 
@@ -611,7 +611,7 @@ MCP クライアントにはコマンド `orbix`、引数 `mcp` として登録�
 
 各ツールはこのバイナリの CLI を、`ORBIX_SESSION` と `ORBIX_SOCKET_PATH` で選ばれたセッションに対して実行し、サーバーの環境変数を引き継ぎます。メッセージをそのペインのエージェントから送らせたい場合は、Orbix ペイン内 (`ORBIX_PANE_ID`) で起動してください。ツール呼び出しは一度に 1 つずつ実行されます。長い呼び出しの間、後続の呼び出しは待機し、`ping` とキャンセルには応答し続けます。
 
-各ツールは CLI の JSON エンベロープをテキストとして返します。失敗したコマンドはツールエラー (`isError: true`) で、CLI のエラーエンベロープ由来の `code: message`、使用法エラー (終了コード 2) なら使用法のテキスト、または `cancelled` を含みます。`timeout_ms` は CLI に `--timeout` として渡され、呼び出し全体の上限にもなります。`orbix_agent_spawn` では起動の準備完了待ちの上限にのみ使われます。指定しない場合、呼び出しの上限は 10 分です。CLI が Orbix サーバー上で既に開始した処理は、その後も動き続けます。
+各ツールは CLI の JSON エンベロープをテキストとして返します。失敗したコマンドはツールエラー (`isError: true`) で、CLI のエラーエンベロープ由来の `code: message`、使用法エラー (終了コード 2) なら使用法のテキスト、あいまいなターゲット (終了コード 3) なら `candidates` を含むエンベロープ全体、または `cancelled` を含みます。`timeout_ms` は CLI に `--timeout` として渡され、呼び出し全体の上限にもなります。`orbix_agent_spawn` では起動の準備完了待ちの上限にのみ使われます。指定しない場合、呼び出しの上限は 10 分です。CLI が Orbix サーバー上で既に開始した処理は、その後も動き続けます。
 
 | ツール | 入力 (`?` は省略可) | 実行するコマンド |
 | --- | --- | --- |
@@ -638,6 +638,30 @@ MCP クライアントにはコマンド `orbix`、引数 `mcp` として登録�
 | `orbix_orchestrate_stop` | `run_id` | `orbix orchestrate stop <run_id>` |
 
 エージェントのツールは上の「エージェント」の節と同じセマンティクスに従います: メッセージが注入されるのは受信側が settled (`idle`/`done`) のときだけで、作業中、ダイアログ待ち、起動中の受信側には待機行列に入り、`blocked` のエージェントに注入されることはありません。`wait` は受信側が次に settled になった時点で返ります。各ツールの説明は `tools/list` にも含まれ、その入力が依存するルールを繰り返しています。
+
+## 終了コードとターゲット
+
+すべての `orbix` コマンドは次の 4 つのいずれかのコードで終了します。スクリプトは番号で分岐し、理由は stderr から読みます。
+
+| コード | 意味 | stderr |
+| --- | --- | --- |
+| 0 | 成功 | なし。JSON エンベロープは stdout |
+| 1 | リクエスト失敗。サーバーがエラー（`agent_not_found`、`permission_denied`、`timeout`、`invalid_token` など）を返したか、起動していない（`server_not_running`） | エラーエンベロープ `{"id", "error": {"code", "message"}}` |
+| 2 | 使用法エラー。コマンドが受け付けない引数、呼び出し元が与えられない grant（`grant_escalation`）、ペイン内からのトークン使用（`token_in_pane_context`）、不明な api メソッド（`unknown_method`） | 使用法の行、またはエラーエンベロープ |
+| 3 | `ambiguous_target`。ターゲットが複数のペインを指しました。送信、名前変更、タグ付け、クローズは何も行われていません | `"error": {"code": "ambiguous_target", "message", "candidates": [...]}` を含むエラーエンベロープ |
+
+`approvals wait`、`agent wait`、`events wait` は独自のタイムアウトを `timeout` として終了コード 1 で報告します。
+
+### ターゲット
+
+エージェントコマンド（`agent get|read|explain|send-keys|rename|tag|focus|prompt|wait|send`、`approvals answer`）の `<target>` は、`w1:p1` のような完全なペイン ID か、`reviewer` のような完全なエージェント名です。解決は推測しません。
+
+- 完全なペイン ID は、他の名前が何であれそのペインを 1 つだけ指します。
+- 完全なエージェント名は、その名前を持つライブエージェントが 1 つだけのときにそのペインを指します。
+- その名前を持つライブエージェントが複数あるとき、コマンドは終了コード 3 で終了し、ペインごとに 1 つの `candidates` エントリ（`pane_id`、`terminal_id`、`workspace_id`、`tab_id`、`cwd`、`agent_status`）を添えて `ambiguous_target` を表示します。ペイン ID で 1 つ選んでください。何も変更されません。
+- それ以外 — 名前やペインタイトルの部分文字列、チーム名 — はターゲットではありません。コマンドは `agent_not_found` で終了コード 1 になります。チームは `agent send <TEAM> --team` と `agent broadcast --team` のフィルタであり、単一のターゲットにはなりません。
+
+ペインコマンド（`pane … <pane_id>`）は完全なペイン ID のみを受け付けるため、`ambiguous_target` を返すことはありません。ソケット API もエージェントのターゲットを同じ規則で解決します。[socket API](/docs/ja/socket-api) を参照してください。
 
 ## 読み取りソース
 

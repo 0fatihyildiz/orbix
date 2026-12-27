@@ -989,6 +989,36 @@ Errors look like this:
 }
 ```
 
+An agent `target` is an exact pane id or an exact agent name. When more than one live agent carries the name, every `agent.*` method that resolves a target answers `ambiguous_target`, and the error body carries one `candidates` entry per pane (`pane_id`, `terminal_id`, `workspace_id`, `tab_id`, `cwd`, `agent_status`). A substring of a name or a pane title is never matched. The CLI exits 3 for this error; the exit-code table is in the [CLI reference](/docs/cli-reference#exit-codes-and-targets).
+
+```json
+{
+  "id": "req_1",
+  "error": {
+    "code": "ambiguous_target",
+    "message": "agent target worker is ambiguous; candidates: w1:p1, w2:p1",
+    "candidates": [
+      {
+        "terminal_id": "term_1",
+        "pane_id": "w1:p1",
+        "workspace_id": "w1",
+        "tab_id": "w1:t1",
+        "cwd": "/home/me/repo",
+        "agent_status": "idle"
+      },
+      {
+        "terminal_id": "term_2",
+        "pane_id": "w2:p1",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "cwd": "/home/me/other",
+        "agent_status": "working"
+      }
+    ]
+  }
+}
+```
+
 ## Protocol stability
 
 The client-rendered Orbix UI uses a stable endpoint generation for local and SSH

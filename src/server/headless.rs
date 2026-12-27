@@ -1536,6 +1536,7 @@ impl HeadlessServer {
                         error: api::schema::ErrorBody {
                             code: "invalid_params".into(),
                             message: "window title is empty".into(),
+                            candidates: Vec::new(),
                         },
                     })
                     .unwrap_or_else(|_| "{}".to_string());
@@ -2731,8 +2732,8 @@ impl HeadlessServer {
             message: format!(
                 "cannot read {requested} lines while {} is {status}: its alternate-screen history can only be captured by scrolling while idle. Wait and retry, or use --source visible",
                 params.target
-            ),
-        })
+            ), candidates: Vec::new(),
+})
     }
 
     fn alt_screen_read_spec(&self, request: &api::schema::Request) -> Option<AltScreenReadSpec> {
@@ -2903,6 +2904,7 @@ impl HeadlessServer {
             error: api::schema::ErrorBody {
                 code: "server_unavailable".into(),
                 message: "server is shutting down".into(),
+                candidates: Vec::new(),
             },
         })
         .unwrap_or_else(|_| {
@@ -2947,6 +2949,7 @@ impl HeadlessServer {
                     error: api::schema::ErrorBody {
                         code: "handoff_failed".into(),
                         message: err.to_string(),
+                        candidates: Vec::new(),
                     },
                 }),
             }
@@ -3092,6 +3095,7 @@ impl HeadlessServer {
                     error: api::schema::ErrorBody {
                         code: "serialization_error".into(),
                         message: err.to_string(),
+                        candidates: Vec::new(),
                     },
                 })
                 .unwrap_or_else(|_| "{}".to_string())

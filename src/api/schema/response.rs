@@ -41,6 +41,24 @@ pub struct ErrorResponse {
 pub struct ErrorBody {
     pub code: String,
     pub message: String,
+    /// For `ambiguous_target`: every pane the target matched.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<super::TargetCandidate>,
+}
+
+impl ErrorBody {
+    /// An error that names every pane an ambiguous target matched.
+    pub fn with_candidates(
+        code: &str,
+        message: impl Into<String>,
+        candidates: Vec<super::TargetCandidate>,
+    ) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            candidates,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

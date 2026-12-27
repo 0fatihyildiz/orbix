@@ -9,23 +9,13 @@ pub(crate) struct TerminalTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TerminalTargetCandidate {
-    pub terminal_id: String,
-    pub pane_id: String,
-    pub workspace_id: String,
-    pub tab_id: String,
-    pub cwd: Option<String>,
-    pub agent_status: crate::api::schema::AgentStatus,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TerminalTargetError {
     NotFound {
         target: String,
     },
     Ambiguous {
         target: String,
-        candidates: Vec<TerminalTargetCandidate>,
+        candidates: Vec<crate::api::schema::TargetCandidate>,
     },
 }
 
@@ -173,12 +163,12 @@ impl App {
         &self,
         ws_idx: usize,
         pane_id: crate::layout::PaneId,
-    ) -> Option<TerminalTargetCandidate> {
+    ) -> Option<crate::api::schema::TargetCandidate> {
         let ws = self.state.workspaces.get(ws_idx)?;
         let tab_idx = ws.find_tab_index_for_pane(pane_id)?;
         let pane = ws.pane_state(pane_id)?;
         let terminal = self.state.terminals.get(&pane.attached_terminal_id)?;
-        Some(TerminalTargetCandidate {
+        Some(crate::api::schema::TargetCandidate {
             terminal_id: terminal.id.to_string(),
             pane_id: self.public_pane_id(ws_idx, pane_id)?,
             workspace_id: self.public_workspace_id(ws_idx),

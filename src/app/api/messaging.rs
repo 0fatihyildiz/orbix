@@ -305,6 +305,7 @@ impl App {
                     "agent pane {} not found",
                     self.public_pane_id(ws_idx, pane_id).unwrap_or_default()
                 ),
+                candidates: Vec::new(),
             });
         };
         let terminal = self
@@ -314,6 +315,7 @@ impl App {
             .ok_or_else(|| ErrorBody {
                 code: "agent_not_found".into(),
                 message: "agent pane is gone".into(),
+                candidates: Vec::new(),
             })?;
         let to = terminal
             .agent_name
@@ -346,6 +348,7 @@ impl App {
         let agent = self.agent_info(ws_idx, pane_id).ok_or_else(|| ErrorBody {
             code: "agent_not_found".into(),
             message: "agent pane is gone".into(),
+            candidates: Vec::new(),
         })?;
         Ok((message, delivery, agent))
     }

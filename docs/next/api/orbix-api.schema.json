@@ -5,8 +5,25 @@
   "schemas": {
     "error_response": {
       "$defs": {
+        "AgentStatus": {
+          "enum": [
+            "idle",
+            "working",
+            "blocked",
+            "done",
+            "unknown"
+          ],
+          "type": "string"
+        },
         "ErrorBody": {
           "properties": {
+            "candidates": {
+              "description": "For `ambiguous_target`: every pane the target matched.",
+              "items": {
+                "$ref": "#/schemas/error_response/$defs/TargetCandidate"
+              },
+              "type": "array"
+            },
             "code": {
               "type": "string"
             },
@@ -17,6 +34,40 @@
           "required": [
             "code",
             "message"
+          ],
+          "type": "object"
+        },
+        "TargetCandidate": {
+          "description": "One pane an ambiguous target matched; `ambiguous_target` lists every one so the\ncaller can pick a pane id.",
+          "properties": {
+            "agent_status": {
+              "$ref": "#/schemas/error_response/$defs/AgentStatus"
+            },
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "tab_id": {
+              "type": "string"
+            },
+            "terminal_id": {
+              "type": "string"
+            },
+            "workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "terminal_id",
+            "pane_id",
+            "workspace_id",
+            "tab_id",
+            "agent_status"
           ],
           "type": "object"
         }
@@ -8031,6 +8082,13 @@
         },
         "ErrorBody": {
           "properties": {
+            "candidates": {
+              "description": "For `ambiguous_target`: every pane the target matched.",
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/TargetCandidate"
+              },
+              "type": "array"
+            },
             "code": {
               "type": "string"
             },
@@ -12540,6 +12598,40 @@
             "label",
             "focused",
             "pane_count",
+            "agent_status"
+          ],
+          "type": "object"
+        },
+        "TargetCandidate": {
+          "description": "One pane an ambiguous target matched; `ambiguous_target` lists every one so the\ncaller can pick a pane id.",
+          "properties": {
+            "agent_status": {
+              "$ref": "#/schemas/success_response/$defs/AgentStatus"
+            },
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "tab_id": {
+              "type": "string"
+            },
+            "terminal_id": {
+              "type": "string"
+            },
+            "workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "terminal_id",
+            "pane_id",
+            "workspace_id",
+            "tab_id",
             "agent_status"
           ],
           "type": "object"

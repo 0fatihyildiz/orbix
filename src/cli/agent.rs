@@ -99,6 +99,7 @@ fn agent_explain(params: bindings::Explain) -> std::io::Result<i32> {
                     error: ErrorBody {
                         code: "agent_explain_file_read_failed".into(),
                         message: format!("failed to read agent explain file {path}: {err}"),
+                        candidates: Vec::new(),
                     },
                 };
                 let response = serde_json::to_string(&response).map_err(std::io::Error::other)?;
@@ -129,7 +130,7 @@ fn agent_explain(params: bindings::Explain) -> std::io::Result<i32> {
         })?;
         if response.get("error").is_some() {
             eprintln!("{}", serde_json::to_string(&response).unwrap());
-            return Ok(1);
+            return Ok(super::error_exit_code(&response));
         }
         response["result"]["explain"].clone()
     };
@@ -596,7 +597,7 @@ fn agent_attach(params: bindings::Attach) -> std::io::Result<i32> {
     let response = resolve_agent_target(&target, "cli:agent:attach:resolve")?;
     if response.get("error").is_some() {
         eprintln!("{}", serde_json::to_string(&response).unwrap());
-        return Ok(1);
+        return Ok(super::error_exit_code(&response));
     }
     let Some(terminal_id) = response["result"]["agent"]["terminal_id"].as_str() else {
         eprintln!("agent attach failed: response did not include terminal_id");

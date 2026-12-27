@@ -324,8 +324,8 @@ pub(super) fn encode_error(
         id: request_id.to_owned(),
         error: crate::api::schema::ErrorBody {
             code: code.to_owned(),
-            message: message.to_string(),
-        },
+            message: message.to_string(), candidates: Vec::new(),
+},
     })
     .unwrap_or_else(|_| {
         r#"{"id":"","error":{"code":"serialization_error","message":"failed to serialize endpoint response"}}"#

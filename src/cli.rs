@@ -87,10 +87,23 @@ pub enum CommandOutcome {
     NotCli,
 }
 
+/// The exit code every CLI command uses for an error envelope: `0` when there is none.
+/// A usage error is 2; an ambiguous target is 3, so a script can tell "pick one of
+/// `candidates`" from every other failure without reading the message.
+pub(crate) fn error_exit_code(response: &serde_json::Value) -> i32 {
+    match response["error"]["code"].as_str() {
+        None => 0,
+        // Asking for grants the caller may not give is a usage error, not a failure.
+        Some("grant_escalation") => 2,
+        Some("ambiguous_target") => 3,
+        Some(_) => 1,
+    }
+}
+
 pub(super) fn print_read_response(response: &serde_json::Value) -> std::io::Result<i32> {
     if response.get("error").is_some() {
         eprintln!("{response}");
-        return Ok(1);
+        return Ok(error_exit_code(response));
     }
     if let Some(text) = response["result"]["read"]["text"].as_str() {
         print!("{text}");
@@ -747,12 +760,7 @@ pub(super) fn parse_attach_target(args: &[String], usage: &str) -> Result<(Strin
 pub(super) fn print_response(response: &serde_json::Value) -> std::io::Result<i32> {
     if response.get("error").is_some() {
         eprintln!("{}", serde_json::to_string(response).unwrap());
-        // Asking for grants the caller may not give is a usage error, not a failure.
-        return Ok(if response["error"]["code"] == "grant_escalation" {
-            2
-        } else {
-            1
-        });
+        return Ok(error_exit_code(response));
     }
 
     println!("{}", serde_json::to_string(response).unwrap());
@@ -798,6 +806,7 @@ pub(crate) fn token_in_pane_context_response() -> crate::api::schema::ErrorRespo
         error: crate::api::schema::ErrorBody {
             code: "token_in_pane_context".into(),
             message: crate::security::tokens::TOKEN_IN_PANE_CONTEXT_MESSAGE.into(),
+            candidates: Vec::new(),
         },
     }
 }
@@ -810,7 +819,7 @@ pub(super) fn send_ok_request(method: Method) -> std::io::Result<i32> {
 
     if response.get("error").is_some() {
         eprintln!("{}", serde_json::to_string(&response).unwrap());
-        return Ok(1);
+        return Ok(error_exit_code(&response));
     }
 
     Ok(0)
@@ -1168,6 +1177,18 @@ mod tests {
             &client,
         );
         assert!(!super::server_not_running::was_reported(&mapped));
+    }
+
+    #[test]
+    fn error_exit_codes_separate_usage_and_ambiguity_from_failures() {
+        let envelope = |code: &str| serde_json::json!({ "id": "cli:test", "error": { "code": code, "message": "m" } });
+        assert_eq!(
+            super::error_exit_code(&serde_json::json!({ "id": "x", "result": {} })),
+            0
+        );
+        assert_eq!(super::error_exit_code(&envelope("agent_not_found")), 1);
+        assert_eq!(super::error_exit_code(&envelope("grant_escalation")), 2);
+        assert_eq!(super::error_exit_code(&envelope("ambiguous_target")), 3);
     }
 
     #[test]

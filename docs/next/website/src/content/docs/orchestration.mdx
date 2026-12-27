@@ -301,7 +301,7 @@ All of these exit 1:
 | `orchestrate_spawn_failed` | A worker could not be spawned; the run aborted. |
 | `orchestrate_run_not_found` | Unknown run id. |
 
-`agent send` can also fail with `agent_not_found`, `agent_target_ambiguous`, `timeout`, and `agent_prompt_stalled`. Combining `--wait` with `--team` or `--no-inject` is a usage error (exit 2). `agent spawn` returns the `agent start` errors (`invalid_agent_name`, `unsupported_agent_kind`, `agent_name_taken`, `agent_pane_busy`, `agent_pane_unavailable`, `agent_start_failed`, `agent_not_ready`, and others) plus `invalid_agent_argument`, `invalid_agent_timeout`, `pane_not_found`, and `pane_split_failed`.
+`agent send` can also fail with `agent_not_found`, `ambiguous_target`, `timeout`, and `agent_prompt_stalled`. Combining `--wait` with `--team` or `--no-inject` is a usage error (exit 2). `agent spawn` returns the `agent start` errors (`invalid_agent_name`, `unsupported_agent_kind`, `agent_name_taken`, `agent_pane_busy`, `agent_pane_unavailable`, `agent_start_failed`, `agent_not_ready`, and others) plus `invalid_agent_argument`, `invalid_agent_timeout`, `pane_not_found`, and `pane_split_failed`.
 
 ## Safety
 

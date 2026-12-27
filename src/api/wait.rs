@@ -41,6 +41,7 @@ pub(super) fn wait_for_output(
                         error: ErrorBody {
                             code: "invalid_regex".into(),
                             message: err.to_string(),
+                            candidates: Vec::new(),
                         },
                     })
                     .unwrap(),
@@ -87,6 +88,7 @@ pub(super) fn wait_for_output(
                     error: ErrorBody {
                         code: "internal_error".into(),
                         message: "failed to decode pane read result".into(),
+                        candidates: Vec::new(),
                     },
                 })
                 .unwrap(),
@@ -119,6 +121,7 @@ pub(super) fn wait_for_output(
                     error: ErrorBody {
                         code: "timeout".into(),
                         message: "timed out waiting for output match".into(),
+                        candidates: Vec::new(),
                     },
                 })
                 .unwrap(),
@@ -617,6 +620,7 @@ fn agent_from_response(
         error: ErrorBody {
             code: "internal_error".into(),
             message: "failed to decode agent response".into(),
+            candidates: Vec::new(),
         },
     })?;
     if value.get("error").is_some() {
@@ -625,6 +629,7 @@ fn agent_from_response(
             error: ErrorBody {
                 code: "internal_error".into(),
                 message: "failed to decode agent error".into(),
+                candidates: Vec::new(),
             },
         })?;
         return Err(ErrorResponse {
@@ -637,6 +642,7 @@ fn agent_from_response(
         error: ErrorBody {
             code: "internal_error".into(),
             message: "failed to decode agent result".into(),
+            candidates: Vec::new(),
         },
     })
 }
@@ -676,6 +682,7 @@ fn agent_wait_timeout(
         error: ErrorBody {
             code: code.into(),
             message,
+            candidates: Vec::new(),
         },
     })
     .map_err(std::io::Error::other)
@@ -687,6 +694,7 @@ fn agent_wait_not_running(request_id: String) -> std::io::Result<String> {
         error: ErrorBody {
             code: "agent_not_running".into(),
             message: "agent is no longer running in the target pane".into(),
+            candidates: Vec::new(),
         },
     })
     .map_err(std::io::Error::other)
@@ -751,6 +759,7 @@ pub(super) fn wait_for_event(
                     error: ErrorBody {
                         code: "timeout".into(),
                         message: "timed out waiting for event match".into(),
+                        candidates: Vec::new(),
                     },
                 })
                 .unwrap(),
@@ -778,6 +787,7 @@ fn event_match_subscription(
             error: ErrorBody {
                 code: "unsupported_event_wait_match".into(),
                 message: "events.wait currently supports pane agent status matches".into(),
+                candidates: Vec::new(),
             },
         }),
     }
@@ -790,6 +800,7 @@ fn wait_matched_response(request_id: &str, event: serde_json::Value) -> String {
             error: ErrorBody {
                 code: "internal_error".into(),
                 message: "failed to decode matched event".into(),
+                candidates: Vec::new(),
             },
         })
         .unwrap();
@@ -801,6 +812,7 @@ fn wait_matched_response(request_id: &str, event: serde_json::Value) -> String {
             error: ErrorBody {
                 code: "unsupported_event_wait_match".into(),
                 message: "events.wait currently supports pane agent status matches".into(),
+                candidates: Vec::new(),
             },
         })
         .unwrap();
@@ -837,6 +849,7 @@ mod tests {
             error: ErrorBody {
                 code: "agent_not_found".into(),
                 message: "missing".into(),
+                candidates: Vec::new(),
             },
         })
         .unwrap();
@@ -849,6 +862,7 @@ mod tests {
             error: ErrorBody {
                 code: "server_unavailable".into(),
                 message: "timed out waiting for app response".into(),
+                candidates: Vec::new(),
             },
         })
         .unwrap();

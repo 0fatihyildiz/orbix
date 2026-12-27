@@ -29,8 +29,8 @@ pub(crate) fn error_response(id: String, code: &str, message: impl Into<String>)
         id,
         error: ErrorBody {
             code: code.into(),
-            message: message.into(),
-        },
+            message: message.into(), candidates: Vec::new(),
+},
     })
     .unwrap_or_else(|_| {
         r#"{"id":"","error":{"code":"serialization_error","message":"failed to serialize endpoint response"}}"#.into()

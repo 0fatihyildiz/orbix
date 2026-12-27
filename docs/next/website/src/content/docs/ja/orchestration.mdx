@@ -301,7 +301,7 @@ Orbix は worktree を作成し（各ワーカーは独自のワークスペー�
 | `orchestrate_spawn_failed` | ワーカーを起動できず、実行が中止されました。 |
 | `orchestrate_run_not_found` | 不明な実行 ID です。 |
 
-`agent send` はほかに `agent_not_found`、`agent_target_ambiguous`、`timeout`、`agent_prompt_stalled` で失敗することもあります。`--wait` を `--team` や `--no-inject` と組み合わせると使用法エラー（終了コード 2）です。`agent spawn` は `agent start` のエラー（`invalid_agent_name`、`unsupported_agent_kind`、`agent_name_taken`、`agent_pane_busy`、`agent_pane_unavailable`、`agent_start_failed`、`agent_not_ready` など）に加え、`invalid_agent_argument`、`invalid_agent_timeout`、`pane_not_found`、`pane_split_failed` を返します。
+`agent send` はほかに `agent_not_found`、`ambiguous_target`、`timeout`、`agent_prompt_stalled` で失敗することもあります。`--wait` を `--team` や `--no-inject` と組み合わせると使用法エラー（終了コード 2）です。`agent spawn` は `agent start` のエラー（`invalid_agent_name`、`unsupported_agent_kind`、`agent_name_taken`、`agent_pane_busy`、`agent_pane_unavailable`、`agent_start_failed`、`agent_not_ready` など）に加え、`invalid_agent_argument`、`invalid_agent_timeout`、`pane_not_found`、`pane_split_failed` を返します。
 
 ## 安全性
 

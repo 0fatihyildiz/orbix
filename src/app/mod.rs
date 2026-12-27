@@ -2777,6 +2777,29 @@ mod tests {
                 && candidate.workspace_id == app.state.workspaces[0].id
                 && candidate.cwd.is_some()
         }));
+
+        // The wire body carries the candidates as data under one stable code.
+        let body = app.agent_target_error_body(app.resolve_agent_target("worker").unwrap_err());
+        assert_eq!(body.code, "ambiguous_target");
+        let wire = serde_json::to_value(crate::api::schema::ErrorResponse {
+            id: "test".into(),
+            error: body,
+        })
+        .unwrap();
+        let listed = wire["error"]["candidates"].as_array().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0]["pane_id"], candidates[0].pane_id);
+        assert!(listed[0]["agent_status"].is_string());
+        assert!(wire["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&candidates[0].pane_id));
+        // A single failure without candidates never emits the field.
+        let not_found =
+            app.agent_target_error_body(app.resolve_agent_target("missing-agent").unwrap_err());
+        let not_found = serde_json::to_value(&not_found).unwrap();
+        assert_eq!(not_found["code"], "agent_not_found");
+        assert!(not_found.get("candidates").is_none());
     }
 
     #[tokio::test]

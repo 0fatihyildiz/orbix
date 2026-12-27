@@ -301,7 +301,7 @@ Orbix 创建 worktree（每个工作进程获得自己的工作区，且不取�
 | `orchestrate_spawn_failed` | 工作进程无法启动；运行已中止。 |
 | `orchestrate_run_not_found` | 未知的运行 ID。 |
 
-`agent send` 还可能以 `agent_not_found`、`agent_target_ambiguous`、`timeout` 和 `agent_prompt_stalled` 失败。`--wait` 与 `--team` 或 `--no-inject` 组合为用法错误（退出码 2）。`agent spawn` 返回 `agent start` 的错误（`invalid_agent_name`、`unsupported_agent_kind`、`agent_name_taken`、`agent_pane_busy`、`agent_pane_unavailable`、`agent_start_failed`、`agent_not_ready` 等），外加 `invalid_agent_argument`、`invalid_agent_timeout`、`pane_not_found` 和 `pane_split_failed`。
+`agent send` 还可能以 `agent_not_found`、`ambiguous_target`、`timeout` 和 `agent_prompt_stalled` 失败。`--wait` 与 `--team` 或 `--no-inject` 组合为用法错误（退出码 2）。`agent spawn` 返回 `agent start` 的错误（`invalid_agent_name`、`unsupported_agent_kind`、`agent_name_taken`、`agent_pane_busy`、`agent_pane_unavailable`、`agent_start_failed`、`agent_not_ready` 等），外加 `invalid_agent_argument`、`invalid_agent_timeout`、`pane_not_found` 和 `pane_split_failed`。
 
 ## 安全
 

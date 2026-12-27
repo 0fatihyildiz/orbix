@@ -365,62 +365,62 @@ impl App {
         match err {
             AgentStartError::InvalidName => crate::api::schema::ErrorBody {
                 code: "invalid_agent_name".into(),
-                message: INVALID_AGENT_NAME_MESSAGE.into(),
-            },
+                message: INVALID_AGENT_NAME_MESSAGE.into(), candidates: Vec::new(),
+},
             AgentStartError::UnsupportedKind(kind) => crate::api::schema::ErrorBody {
                 code: "unsupported_agent_kind".into(),
-                message: format!("unsupported interactive agent kind {kind}"),
-            },
+                message: format!("unsupported interactive agent kind {kind}"), candidates: Vec::new(),
+},
             AgentStartError::ModelUnsupported(kind) => crate::api::schema::ErrorBody {
                 code: "agent_model_unsupported".into(),
-                message: format!("agent kind {kind} does not support a model flag"),
-            },
+                message: format!("agent kind {kind} does not support a model flag"), candidates: Vec::new(),
+},
             AgentStartError::InvalidModel => crate::api::schema::ErrorBody {
                 code: "invalid_agent_model".into(),
-                message: "agent model must not be empty".into(),
-            },
+                message: "agent model must not be empty".into(), candidates: Vec::new(),
+},
             AgentStartError::InvalidEnv(message) => crate::api::schema::ErrorBody {
                 code: "invalid_env".into(),
-                message,
-            },
+                message, candidates: Vec::new(),
+},
             AgentStartError::InvalidSlot => crate::api::schema::ErrorBody {
                 code: "invalid_agent_slot".into(),
-                message: INVALID_AGENT_SLOT_MESSAGE.into(),
-            },
+                message: INVALID_AGENT_SLOT_MESSAGE.into(), candidates: Vec::new(),
+},
             AgentStartError::SlotUnsupported(kind) => crate::api::schema::ErrorBody {
                 code: "agent_slot_unsupported".into(),
                 message: format!(
                     "agent kind {kind} does not document a configuration directory variable; identity slots are unavailable"
-                ),
-            },
+                ), candidates: Vec::new(),
+},
             AgentStartError::SlotUnavailable(slot) => crate::api::schema::ErrorBody {
                 code: "agent_slot_unavailable".into(),
-                message: format!("agent slot directory for {slot} could not be created"),
-            },
+                message: format!("agent slot directory for {slot} could not be created"), candidates: Vec::new(),
+},
             AgentStartError::InvalidArgument => crate::api::schema::ErrorBody {
                 code: "invalid_agent_argument".into(),
-                message: "agent arguments cannot be encoded safely for the target shell".into(),
-            },
+                message: "agent arguments cannot be encoded safely for the target shell".into(), candidates: Vec::new(),
+},
             AgentStartError::InvalidTimeout => crate::api::schema::ErrorBody {
                 code: "invalid_agent_timeout".into(),
-                message: INVALID_AGENT_TIMEOUT_MESSAGE.into(),
-            },
+                message: INVALID_AGENT_TIMEOUT_MESSAGE.into(), candidates: Vec::new(),
+},
             AgentStartError::TargetNotFound(target) => crate::api::schema::ErrorBody {
                 code: "agent_pane_not_found".into(),
-                message: format!("agent target pane {target} not found"),
-            },
+                message: format!("agent target pane {target} not found"), candidates: Vec::new(),
+},
             AgentStartError::TargetBusy(target) => crate::api::schema::ErrorBody {
                 code: "agent_pane_busy".into(),
-                message: format!("agent target pane {target} is not an available shell"),
-            },
+                message: format!("agent target pane {target} is not an available shell"), candidates: Vec::new(),
+},
             AgentStartError::TargetUnavailable(target) => crate::api::schema::ErrorBody {
                 code: "agent_pane_unavailable".into(),
-                message: format!("agent target pane {target} has no live terminal"),
-            },
+                message: format!("agent target pane {target} has no live terminal"), candidates: Vec::new(),
+},
             AgentStartError::InputFailed(message) => crate::api::schema::ErrorBody {
                 code: "agent_start_input_failed".into(),
-                message,
-            },
+                message, candidates: Vec::new(),
+},
             AgentStartError::DuplicateName { name, candidates } => crate::api::schema::ErrorBody {
                 code: "agent_name_taken".into(),
                 message: format!(
@@ -438,8 +438,8 @@ impl App {
                         ))
                         .collect::<Vec<_>>()
                         .join("; ")
-                ),
-            },
+                ), candidates: Vec::new(),
+},
         }
     }
 
@@ -451,27 +451,22 @@ impl App {
             TerminalTargetError::NotFound { target } => crate::api::schema::ErrorBody {
                 code: "agent_not_found".into(),
                 message: format!("agent target {target} not found"),
+                candidates: Vec::new(),
             },
+            // The candidates travel as data: a client picks a pane id from them.
             TerminalTargetError::Ambiguous { target, candidates } => {
-                crate::api::schema::ErrorBody {
-                    code: "agent_target_ambiguous".into(),
-                    message: format!(
-                        "agent target {target} is ambiguous; candidates: {}",
-                        candidates
-                            .into_iter()
-                            .map(|candidate| format!(
-                                "terminal_id={} pane_id={} workspace_id={} tab_id={} cwd={} status={:?}",
-                                candidate.terminal_id,
-                                candidate.pane_id,
-                                candidate.workspace_id,
-                                candidate.tab_id,
-                                candidate.cwd.unwrap_or_else(|| "unknown".into()),
-                                candidate.agent_status,
-                            ))
-                            .collect::<Vec<_>>()
-                            .join("; ")
+                let pane_ids: Vec<&str> = candidates
+                    .iter()
+                    .map(|candidate| candidate.pane_id.as_str())
+                    .collect();
+                crate::api::schema::ErrorBody::with_candidates(
+                    "ambiguous_target",
+                    format!(
+                        "agent target {target} is ambiguous; candidates: {}. Name one by its pane id.",
+                        pane_ids.join(", ")
                     ),
-                }
+                    candidates,
+                )
             }
         }
     }
@@ -484,16 +479,16 @@ impl App {
             AgentRenameError::Target(err) => self.agent_target_error_body(err),
             AgentRenameError::InvalidName => crate::api::schema::ErrorBody {
                 code: "invalid_agent_name".into(),
-                message: INVALID_AGENT_NAME_MESSAGE.into(),
-            },
+                message: INVALID_AGENT_NAME_MESSAGE.into(), candidates: Vec::new(),
+},
             AgentRenameError::NotAgent => crate::api::schema::ErrorBody {
                 code: "agent_not_found".into(),
-                message: "agent target does not currently host an agent".into(),
-            },
+                message: "agent target does not currently host an agent".into(), candidates: Vec::new(),
+},
             AgentRenameError::PendingLaunch => crate::api::schema::ErrorBody {
                 code: "agent_launch_pending".into(),
-                message: "agent name cannot change while startup is pending".into(),
-            },
+                message: "agent name cannot change while startup is pending".into(), candidates: Vec::new(),
+},
             AgentRenameError::DuplicateName { name, candidates } => crate::api::schema::ErrorBody {
                 code: "agent_name_taken".into(),
                 message: format!(
@@ -511,8 +506,8 @@ impl App {
                         ))
                         .collect::<Vec<_>>()
                         .join("; ")
-                ),
-            },
+                ), candidates: Vec::new(),
+},
         }
     }
 

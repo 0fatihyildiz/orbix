@@ -47,6 +47,7 @@ fn invalid_plan(message: impl Into<String>) -> ErrorBody {
     ErrorBody {
         code: "orchestrate_invalid_plan".into(),
         message: message.into(),
+        candidates: Vec::new(),
     }
 }
 
@@ -54,6 +55,7 @@ fn error_body(code: &str, message: impl Into<String>) -> ErrorBody {
     ErrorBody {
         code: code.into(),
         message: message.into(),
+        candidates: Vec::new(),
     }
 }
 

@@ -350,6 +350,7 @@ pub(crate) fn unknown_method(id: &str, name: &str) -> ErrorResponse {
             message: format!(
                 "unknown api method `{name}`; run `orbix api describe` to list every method"
             ),
+            candidates: Vec::new(),
         },
     }
 }

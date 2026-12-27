@@ -793,6 +793,36 @@ orbix agent wait w1:p1 --until blocked
 }
 ```
 
+agent 的 `target` 是精确的窗格 ID 或精确的 agent 名。当多个活跃 agent 使用同名时，所有解析目标的 `agent.*` 方法都返回 `ambiguous_target`，错误体中每个窗格一个 `candidates` 条目（`pane_id`、`terminal_id`、`workspace_id`、`tab_id`、`cwd`、`agent_status`）。名字或窗格标题的子串永远不会被匹配。CLI 遇到此错误以退出码 3 结束；退出码表见 [CLI 参考](/docs/zh-cn/cli-reference)。
+
+```json
+{
+  "id": "req_1",
+  "error": {
+    "code": "ambiguous_target",
+    "message": "agent target worker is ambiguous; candidates: w1:p1, w2:p1",
+    "candidates": [
+      {
+        "terminal_id": "term_1",
+        "pane_id": "w1:p1",
+        "workspace_id": "w1",
+        "tab_id": "w1:t1",
+        "cwd": "/home/me/repo",
+        "agent_status": "idle"
+      },
+      {
+        "terminal_id": "term_2",
+        "pane_id": "w2:p1",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "cwd": "/home/me/other",
+        "agent_status": "working"
+      }
+    ]
+  }
+}
+```
+
 ## 协议稳定性
 
 由客户端渲染的 Orbix UI 对本地和 SSH 服务器使用稳定的端点代数。客户端和服务器构建不必一致。连接时，双方会协商核心快照、屏幕、输入和 blob 编解码器，服务器则公布支持的 API 方法和可选能力。已保存的 SSH 机器需要 `surface_interest` 来确保只有选中的机器传输窗格画面，并需要 `health_check` 来发现空闲连接的故障。缺少这些能力的服务器会显示 Attention，直到明确更新。详见[连接机器](/zh-cn/docs/connecting-machines/)。缺少方法时,只禁用该服务器上的对应操作并显示客户端本地通知;操作被拒绝或超时也不会断开连接。只有早于端点第 1 代的服务器需要最后更新一次。

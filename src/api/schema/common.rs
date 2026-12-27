@@ -35,6 +35,19 @@ pub struct PaneTarget {
     pub pane_id: String,
 }
 
+/// One pane an ambiguous target matched; `ambiguous_target` lists every one so the
+/// caller can pick a pane id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TargetCandidate {
+    pub terminal_id: String,
+    pub pane_id: String,
+    pub workspace_id: String,
+    pub tab_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    pub agent_status: super::AgentStatus,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProductAnnouncementDismissParams {
     pub version: String,

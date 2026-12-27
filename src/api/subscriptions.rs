@@ -175,6 +175,7 @@ impl ActiveSubscription {
                                 error: ErrorBody {
                                     code: "invalid_regex".into(),
                                     message: err.to_string(),
+                                    candidates: Vec::new(),
                                 },
                             });
                         }
@@ -330,12 +331,12 @@ fn subscription_events_after(
     event_hub.events_after_checked(sequence).map_err(|error| match error {
         EventHistoryError::Lost => ErrorBody {
             code: "events_lost".into(),
-            message: "event subscription fell behind retained history; resubscribe and resync with session.snapshot".into(),
-        },
+            message: "event subscription fell behind retained history; resubscribe and resync with session.snapshot".into(), candidates: Vec::new(),
+},
         EventHistoryError::Unavailable => ErrorBody {
             code: "server_unavailable".into(),
-            message: "event history is unavailable".into(),
-        },
+            message: "event history is unavailable".into(), candidates: Vec::new(),
+},
     })
 }
 
@@ -343,6 +344,7 @@ fn event_encoding_error(error: serde_json::Error) -> ErrorBody {
     ErrorBody {
         code: "internal_error".into(),
         message: format!("failed to encode subscription event: {error}"),
+        candidates: Vec::new(),
     }
 }
 
@@ -599,6 +601,7 @@ fn pane_read(
         error: ErrorBody {
             code: "internal_error".into(),
             message: "failed to decode pane read response".into(),
+            candidates: Vec::new(),
         },
     })?;
     if value.get("error").is_some() {
@@ -607,6 +610,7 @@ fn pane_read(
             error: ErrorBody {
                 code: "internal_error".into(),
                 message: "failed to decode pane read error".into(),
+                candidates: Vec::new(),
             },
         });
     }
@@ -615,6 +619,7 @@ fn pane_read(
         error: ErrorBody {
             code: "internal_error".into(),
             message: "failed to decode pane read result".into(),
+            candidates: Vec::new(),
         },
     })
 }
@@ -639,6 +644,7 @@ fn pane_get(
         error: ErrorBody {
             code: "internal_error".into(),
             message: "failed to decode pane get response".into(),
+            candidates: Vec::new(),
         },
     })?;
     if value.get("error").is_some() {
@@ -648,6 +654,7 @@ fn pane_get(
                 error: ErrorBody {
                     code: "internal_error".into(),
                     message: "failed to decode pane get error".into(),
+                    candidates: Vec::new(),
                 },
             })?;
         return Err(response);
@@ -657,6 +664,7 @@ fn pane_get(
         error: ErrorBody {
             code: "internal_error".into(),
             message: "failed to decode pane get result".into(),
+            candidates: Vec::new(),
         },
     })
 }
