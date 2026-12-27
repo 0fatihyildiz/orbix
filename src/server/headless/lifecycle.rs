@@ -315,7 +315,7 @@ impl HeadlessServer {
         info!(%reason, "server shutdown initiated");
         self.shutting_down = true;
         // A split drag cut short by the shutdown still gets its journal line.
-        self.flush_split_ratio_journal();
+        self.flush_split_ratio_journal(Duration::from_millis(50));
 
         // Clear client-local host graphics, then send ServerShutdown to all connected clients.
         let shutdown_msg = ServerMessage::ServerShutdown {

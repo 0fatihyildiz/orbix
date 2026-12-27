@@ -2,11 +2,25 @@ use super::*;
 use crate::server::client_shell::resize_popup_runtime;
 use crate::server::clients::ClientShellTopology;
 
-use super::split_ratio_journal::{SplitRatioJournal, SplitRatioKey};
+use super::split_ratio_journal::{SplitRatioJournal, SplitRatioKey, QUIET};
 use crate::security::audit::Outcome;
 
-/// Where the reply helper of a late split-ratio request records its outcome.
-type SplitRatioOutcome = std::sync::Arc<std::sync::Mutex<Option<(Outcome, Option<String>)>>>;
+/// Where the reply helper of a late split-ratio request records its outcome, and
+/// what wakes a flush waiting for it.
+type SplitRatioOutcome = std::sync::Arc<(
+    std::sync::Mutex<Option<(Outcome, Option<String>)>>,
+    std::sync::Condvar,
+)>;
+
+impl PendingSplitRatio {
+    fn recorded(outcome: &SplitRatioOutcome) -> Option<(Outcome, Option<String>)> {
+        outcome
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+}
 
 /// A split-ratio request of the drag in progress: its pending journal line, the
 /// request's reply channel, and where the reply goes once it arrived. The reply
@@ -29,15 +43,32 @@ impl PendingSplitRatio {
         }
     }
 
+    /// Waits up to `wait` for a reply a helper is still waiting for, then
+    /// returns the outcome.
+    fn take_outcome_after(&mut self, wait: Duration) -> Option<(Outcome, Option<String>)> {
+        if self.reply.is_none() {
+            let (lock, wake) = &*self.outcome;
+            let recorded = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if recorded.is_none() && !wait.is_zero() {
+                let (recorded, _) = wake
+                    .wait_timeout_while(recorded, wait, |outcome| outcome.is_none())
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                return recorded.clone();
+            }
+        }
+        Self::recorded(&self.outcome)
+    }
+
     /// Hands the reply to the client and remembers its outcome.
     fn deliver(
         response: String,
         outcome: &SplitRatioOutcome,
         client: &std::sync::mpsc::Sender<String>,
     ) {
-        *outcome
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Self::outcome_of(&response));
+        let (lock, wake) = &**outcome;
+        *lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(Self::outcome_of(&response));
+        wake.notify_all();
         let _ = client.send(response);
     }
 }
@@ -1019,13 +1050,15 @@ impl HeadlessServer {
         key: SplitRatioKey,
         msg: api::ApiRequestMessage,
     ) -> api::ApiRequestMessage {
-        let open = self.pending_split_ratio.take();
-        let previous_outcome = open.as_ref().and_then(|pending| {
-            pending
-                .outcome
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take()
+        let mut open = self.pending_split_ratio.take();
+        // A drag on another border: the previous record is written now; a reply
+        // its helper is still waiting for is given a moment to land first.
+        let previous_outcome = open.as_mut().and_then(|pending| {
+            pending.take_outcome_after(if pending.reply.is_none() {
+                QUIET
+            } else {
+                Duration::ZERO
+            })
         });
         let (journal, finished) = SplitRatioJournal::open(
             open.map(|pending| pending.journal),
@@ -1047,7 +1080,7 @@ impl HeadlessServer {
         let (respond_to, reply) = std::sync::mpsc::channel();
         self.pending_split_ratio = Some(PendingSplitRatio {
             journal,
-            outcome: Arc::new(std::sync::Mutex::new(None)),
+            outcome: Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new())),
             reply: Some(reply),
             client: msg.respond_to.clone(),
         });
@@ -1073,18 +1106,35 @@ impl HeadlessServer {
                     self.pending_split_ratio = Some(pending);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    let outcome = pending.outcome.clone();
-                    let client = pending.client.clone();
-                    let helper = std::thread::Builder::new()
-                        .name("orbix-split-ratio-reply".into())
-                        .spawn(move || {
-                            if let Ok(response) = reply.recv() {
-                                PendingSplitRatio::deliver(response, &outcome, &client);
-                            }
-                        });
-                    if helper.is_ok() {
+                    // A helper forwards the late reply. The receiver sits behind a
+                    // lock so that a helper that cannot start leaves it here.
+                    let reply = Arc::new(std::sync::Mutex::new(Some(reply)));
+                    let helper = {
+                        let reply = Arc::clone(&reply);
+                        let outcome = Arc::clone(&pending.outcome);
+                        let client = pending.client.clone();
+                        std::thread::Builder::new()
+                            .name("orbix-split-ratio-reply".into())
+                            .spawn(move || {
+                                let reply = reply.lock().unwrap_or_else(|p| p.into_inner()).take();
+                                if let Some(Ok(response)) = reply.map(|reply| reply.recv()) {
+                                    PendingSplitRatio::deliver(response, &outcome, &client);
+                                }
+                            })
+                    };
+                    if let Err(err) = helper {
+                        // No helper thread: the reply is awaited here, and the
+                        // record is written at once rather than dropped with it.
+                        warn!(error = %err, "could not start the split-ratio reply helper");
+                        let taken = reply.lock().unwrap_or_else(|p| p.into_inner()).take();
+                        if let Some(Ok(response)) = taken.map(|reply| reply.recv()) {
+                            PendingSplitRatio::deliver(response, &pending.outcome, &pending.client);
+                        }
                         self.pending_split_ratio = Some(pending);
+                        self.flush_split_ratio_journal(Duration::ZERO);
+                        return;
                     }
+                    self.pending_split_ratio = Some(pending);
                 }
                 // Never answered: no record, like the bridge of any other request.
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
@@ -1094,28 +1144,28 @@ impl HeadlessServer {
         }
     }
 
-    /// Writes the drag's journal line once no ratio followed for a while.
+    /// Writes the drag's journal line once no ratio followed for a while. A
+    /// reply still on its way is waited for, so a late success is not recorded
+    /// as `no_response`.
     pub(super) fn flush_due_split_ratio_journal(&mut self, now: Instant) {
         if self
             .pending_split_ratio
             .as_ref()
             .is_some_and(|pending| pending.journal.is_due(now))
         {
-            self.flush_split_ratio_journal();
+            self.flush_split_ratio_journal(QUIET);
         }
     }
 
-    pub(super) fn flush_split_ratio_journal(&mut self) {
-        let Some(pending) = self.pending_split_ratio.take() else {
+    /// Writes the open journal line, waiting up to `wait` for a reply a helper
+    /// is still waiting for.
+    pub(super) fn flush_split_ratio_journal(&mut self, wait: Duration) {
+        let Some(mut pending) = self.pending_split_ratio.take() else {
             return;
         };
+        let outcome = pending.take_outcome_after(wait);
         let mut journal = pending.journal;
-        if let Some((outcome, error)) = pending
-            .outcome
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-        {
+        if let Some((outcome, error)) = outcome {
             journal.set_outcome(outcome, error);
         }
         journal.write();
@@ -1176,5 +1226,84 @@ impl HeadlessServer {
                     || self.resize_shell_tab_if_controller(client_id, false)
             };
         changed | navigation_changed | geometry_changed
+    }
+}
+
+#[cfg(test)]
+mod split_ratio_outcome_tests {
+    use super::*;
+    use crate::api::schema::{LayoutSetSplitRatioParams, Method};
+    use crate::security::audit::AuditJournal;
+    use std::time::Instant;
+
+    /// An open record whose dispatch ended without a reply.
+    fn pending() -> PendingSplitRatio {
+        let method = Method::LayoutSetSplitRatio(LayoutSetSplitRatioParams {
+            tab_id: None,
+            pane_id: None,
+            path: vec![],
+            ratio: 0.5,
+        });
+        let dir = std::env::temp_dir().join(format!(
+            "orbix-split-ratio-outcome-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let (journal, _) = SplitRatioJournal::open(
+            None,
+            (7, None, None, vec![]),
+            &method,
+            Instant::now(),
+            |_| AuditJournal::open(dir).begin(&method),
+        );
+        let (_never_sent, reply) = std::sync::mpsc::channel::<String>();
+        let (client, _client_rx) = std::sync::mpsc::channel();
+        PendingSplitRatio {
+            journal: journal.expect("an audited request opens a record"),
+            outcome: Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new())),
+            reply: Some(reply),
+            client,
+        }
+    }
+
+    #[test]
+    fn a_flush_waits_for_a_late_reply_and_records_its_outcome() {
+        let mut pending = pending();
+        // The dispatch is over without a reply: a helper waits for it.
+        let outcome = pending.outcome.clone();
+        let client = pending.client.clone();
+        pending.reply = None;
+        let (_reply, receiver) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            let _ = receiver;
+            PendingSplitRatio::deliver(
+                r#"{"id":"x","result":{"type":"layout_split_ratio_set"}}"#.into(),
+                &outcome,
+                &client,
+            );
+        });
+        assert_eq!(
+            pending.take_outcome_after(Duration::ZERO),
+            None,
+            "without a wait the reply is not awaited"
+        );
+        let started = Instant::now();
+        let recorded = pending.take_outcome_after(Duration::from_secs(2)).unwrap();
+        assert_eq!(recorded, (Outcome::Ok, None));
+        assert!(started.elapsed() >= Duration::from_millis(40));
+    }
+
+    #[test]
+    fn a_reply_that_never_comes_ends_the_wait_at_its_bound() {
+        let mut pending = pending();
+        // A helper holds the reply channel; nothing will answer it.
+        pending.reply = None;
+        let started = Instant::now();
+        assert_eq!(pending.take_outcome_after(Duration::from_millis(30)), None);
+        assert!(started.elapsed() < Duration::from_millis(500));
     }
 }

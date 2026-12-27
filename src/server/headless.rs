@@ -2913,6 +2913,9 @@ impl HeadlessServer {
             };
             self.handle_api_request_with_shutdown_check(msg);
         }
+        // A ratio request refused above opened a record after the shutdown flush;
+        // its helper is given a moment to record the refusal.
+        self.flush_split_ratio_journal(Duration::from_millis(50));
     }
 
     fn reject_api_request_for_shutdown(msg: api::ApiRequestMessage) {

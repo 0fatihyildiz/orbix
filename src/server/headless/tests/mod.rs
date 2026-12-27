@@ -293,7 +293,7 @@ async fn a_split_drag_through_the_client_shell_is_one_journal_line() {
         );
         assert!(response.get("error").is_none(), "{response}");
     }
-    server.flush_split_ratio_journal();
+    server.flush_split_ratio_journal(Duration::ZERO);
     let path = journal_dir.join(crate::security::audit::JOURNAL_FILE_NAME);
     let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
         .unwrap_or_default()
