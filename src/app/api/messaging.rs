@@ -222,7 +222,7 @@ impl App {
                     tab.layout
                         .pane_ids()
                         .into_iter()
-                        .filter_map(move |pane_id| Some((ws_idx, pane_id)))
+                        .map(move |pane_id| (ws_idx, pane_id))
                 })
             })
             .filter(|(ws_idx, pane_id)| {
@@ -272,7 +272,7 @@ impl App {
                             to: message.to.clone(),
                             ok: true,
                             delivery: Some(delivery),
-                            agent_status: Some(agent.agent_status.clone()),
+                            agent_status: Some(agent.agent_status),
                             message: Some(message),
                             error: None,
                         },
@@ -563,7 +563,7 @@ mod tests {
         // The prompt path submits text and Enter as one ordered, bracketed-paste-aware write.
         assert_eq!(
             bytes.recv().await.unwrap(),
-            bytes::Bytes::from(format!("[message from lead] Review src/api.rs."))
+            bytes::Bytes::from("[message from lead] Review src/api.rs.".to_string())
         );
         assert_eq!(
             bytes.recv().await.unwrap(),

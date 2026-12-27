@@ -611,8 +611,7 @@ mod tests {
         let (mut app, pane_id, _bytes) = app_with_shell_pane();
         let err = app
             .start_agent(start_params(&pane_id, "mastracode", Some("x"), &[]))
-            .err()
-            .expect("mastracode has no model flag");
+            .expect_err("mastracode has no model flag");
         let body = app.agent_start_error_body(err);
         assert_eq!(body.code, "agent_model_unsupported");
     }

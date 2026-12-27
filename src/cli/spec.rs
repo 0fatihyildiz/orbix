@@ -645,7 +645,7 @@ mod tests {
             .any(|subcommand| subcommand.get_name() == "wait"));
         // `agent send` is the agent-to-agent messaging command, not the removed raw
         // text sender: it addresses a recipient and carries a message body.
-        let agent_send = command_path(&agent, &["send"]);
+        let agent_send = command_path(agent, &["send"]);
         let send_positionals: Vec<_> = agent_send.get_positionals().collect();
         assert_eq!(send_positionals.len(), 2);
         assert_eq!(send_positionals[0].get_id(), "to");

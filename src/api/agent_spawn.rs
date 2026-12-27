@@ -343,8 +343,7 @@ mod tests {
                     &tx,
                 )
             })
-            .err()
-            .expect("app errors are returned as encoded responses");
+            .expect_err("app errors are returned as encoded responses");
         let error: ErrorResponse = serde_json::from_str(&error).unwrap();
         assert_eq!(error.id, "req");
         assert_eq!(error.error.code, "agent_pane_busy");

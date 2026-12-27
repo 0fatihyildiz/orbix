@@ -730,8 +730,7 @@ fn collect_reply(
     ) {
         if let Some(reply) = messages
             .iter()
-            .filter(|message| message.from == worker_name && message.ts >= task_ts)
-            .last()
+            .rfind(|message| message.from == worker_name && message.ts >= task_ts)
         {
             return (Some(reply.body.clone()), Some("inbox".into()));
         }
