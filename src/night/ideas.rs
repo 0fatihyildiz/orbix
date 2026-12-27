@@ -10,9 +10,9 @@ use regex::Regex;
 use serde::Serialize;
 use time::OffsetDateTime;
 
-use super::redact::redact;
 use super::sources::Item;
 use super::util;
+use crate::redact::redact;
 
 /// One ranked idea, as `orbix night ideas` lists it and the picker reads it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
