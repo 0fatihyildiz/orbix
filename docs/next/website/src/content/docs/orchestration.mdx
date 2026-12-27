@@ -10,7 +10,7 @@ A lead agent can run other agents as workers without hand-rolling pane splits an
 - **Teams**: an in-memory tag on an agent, used to address several agents at once.
 - **Inboxes**: every agent terminal has one, and `user` has one global inbox. Read one with `orbix agent inbox`.
 
-Messages are never shown in the TUI; read them with `orbix agent inbox`. Inboxes, teams, models, and runs live in server memory, so a server restart forgets them.
+Messages are never shown in the TUI; read them with `orbix agent inbox`. Inboxes, models, and runs live in server memory, so a server restart forgets them; teams are saved with the agents and come back with them.
 
 All commands below print one JSON envelope on stdout. Server errors print `{"id": "...", "error": {"code": "...", "message": "..."}}` on stderr and exit 1; a bad flag exits 2.
 
@@ -204,7 +204,7 @@ orbix agent tag <TARGET> --team <T>
 orbix agent tag <TARGET> --clear
 ```
 
-A team is an in-memory tag for routing: `agent send --team`, `agent broadcast --team`, and `agent inbox`. It is not persisted across a server restart. `--team` at spawn tags the agent once it has started. The response is the agent's `agent_info`. A team cannot be tagged while the agent's launch is still pending (`agent_launch_pending`), and an unknown team fails with `team_not_found`.
+A team is a routing tag saved with its agents: `agent send --team`, `agent broadcast --team`, and `agent inbox` use it, and a server restart restores it with every agent it restores (a resumed or handed-off agent keeps its team; an agent that did not come back leaves it). `--team` at spawn tags the agent once it has started. The response is the agent's `agent_info`. A team cannot be tagged while the agent's launch is still pending (`agent_launch_pending`), and an unknown team fails with `team_not_found`.
 
 `agent list` and `agent get` show `team` only when the agent is tagged and `model` only when it was started with `--model`. Both are cleared with the agent's name when the agent exits, is released, or is replaced.
 
@@ -310,4 +310,4 @@ All of these exit 1:
 - `blocked` is never auto-injected, even with `--interrupt`. The human must clear the dialog; queue the message and ask.
 - `timeout` does not mean undelivered. The message stays queued or delivered, so read the agent's inbox and screen before resending.
 - `unknown`-state agents only receive messages with `--interrupt`.
-- Inboxes, teams, models, and runs are in server memory; a server restart forgets them.
+- Inboxes, models, and runs are in server memory; a server restart forgets them. Teams are saved with the agents and restored with them.

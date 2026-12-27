@@ -2531,6 +2531,14 @@ impl TerminalState {
         }
     }
 
+    /// Restores the saved team of a restored agent; an agent that did not come
+    /// back keeps no team, and `clear_agent_name` drops it with the name.
+    pub fn restore_agent_team(&mut self, team: Option<String>) {
+        if self.agent_name.is_some() {
+            self.agent_team = team;
+        }
+    }
+
     pub fn clear_agent_runtime_identity_after_respawn(&mut self) {
         self.reset_program_status_at(Instant::now());
         self.reset_process_detection();

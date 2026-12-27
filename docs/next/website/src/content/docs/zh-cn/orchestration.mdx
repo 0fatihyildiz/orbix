@@ -10,7 +10,7 @@ description: 让一个智能体带领其他智能体：指定模型启动工作�
 - **团队**：智能体上的内存标签，用于一次性寻址多个智能体。
 - **收件箱**：每个智能体终端一个，`user` 有一个全局收件箱。用 `orbix agent inbox` 读取。
 
-消息不会显示在 TUI 中；请用 `orbix agent inbox` 读取。收件箱、团队、模型和运行记录保存在服务器内存中，服务器重启后会丢失。
+消息不会显示在 TUI 中；请用 `orbix agent inbox` 读取。收件箱、模型和运行记录保存在服务器内存中，服务器重启后会丢失；团队随 agent 保存，并随之恢复。
 
 下面的命令都在标准输出打印一个 JSON 封套。服务器错误在标准错误打印 `{"id": "...", "error": {"code": "...", "message": "..."}}` 并以 1 退出；错误的标志以 2 退出。
 
@@ -204,7 +204,7 @@ orbix agent tag <TARGET> --team <T>
 orbix agent tag <TARGET> --clear
 ```
 
-团队是用于路由的内存标签：`agent send --team`、`agent broadcast --team` 和 `agent inbox`。它不会在服务器重启后保留。启动时的 `--team` 会在智能体启动后给它打标签。响应是该智能体的 `agent_info`。智能体的启动仍处于待定时不能打团队标签（`agent_launch_pending`），未知团队以 `team_not_found` 失败。
+团队是随其 agent 一起保存的路由标签：`agent send --team`、`agent broadcast --team` 和 `agent inbox` 使用它，服务器重启时会随每个恢复的 agent 一起恢复（恢复或交接的 agent 保留团队，未回来的 agent 离开团队）。启动时的 `--team` 会在智能体启动后给它打标签。响应是该智能体的 `agent_info`。智能体的启动仍处于待定时不能打团队标签（`agent_launch_pending`），未知团队以 `team_not_found` 失败。
 
 `agent list` 和 `agent get` 只在智能体带标签时显示 `team`，只在以 `--model` 启动时显示 `model`。智能体退出、释放或被替换时，两者会随其名字一起清除。
 
@@ -310,4 +310,4 @@ Orbix 创建 worktree（每个工作进程获得自己的工作区，且不取�
 - `blocked` 绝不自动注入，即使带 `--interrupt`。必须由人清除对话框；把消息排队并询问。
 - `timeout` 不代表未投递。消息仍处于排队或已投递状态，重发前先读取智能体的收件箱和屏幕。
 - `unknown` 状态的智能体只在 `--interrupt` 时才接收消息。
-- 收件箱、团队、模型和运行记录在服务器内存中；服务器重启后会丢失。
+- 收件箱、模型和运行记录在服务器内存中；服务器重启后会丢失。团队随 agent 保存并随之恢复。

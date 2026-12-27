@@ -20,5 +20,6 @@ mod protocol_guard;
 mod sessions;
 mod surface;
 mod targets;
+mod teams;
 mod tokens;
 mod workspace;

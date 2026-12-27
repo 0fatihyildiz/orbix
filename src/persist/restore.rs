@@ -468,6 +468,7 @@ fn unavailable_restored_terminal(
             _ => {}
         }
         terminal.restore_agent_slot(pane.agent_slot.clone());
+        terminal.restore_agent_team(pane.agent_team.clone());
     }
     terminal
 }
@@ -536,6 +537,7 @@ fn restore_tab(
         let saved_label = saved_pane.and_then(|p| p.label.clone());
         let saved_agent_name = saved_pane.and_then(|p| p.agent_name.clone());
         let saved_agent_slot = saved_pane.and_then(|p| p.agent_slot.clone());
+        let saved_agent_team = saved_pane.and_then(|p| p.agent_team.clone());
         let saved_managed_agent = saved_pane
             .and_then(|pane| pane.managed_agent_kind.as_deref())
             .and_then(crate::detect::parse_canonical_agent_label);
@@ -616,6 +618,7 @@ fn restore_tab(
                 (None, _) => {}
             }
             terminal.restore_agent_slot(saved_agent_slot.clone());
+            terminal.restore_agent_team(saved_agent_team.clone());
             if let Some(agent) = initial_restore_agent {
                 let _ = terminal.set_detected_state_with_screen_signals_at(
                     Some(agent),
@@ -719,6 +722,7 @@ fn restore_tab(
                     (None, _) => {}
                 }
                 terminal.restore_agent_slot(saved_agent_slot.clone());
+                terminal.restore_agent_team(saved_agent_team.clone());
                 if let Some(agent) = initial_restore_agent {
                     let _ = terminal.set_detected_state_with_screen_signals_at(
                         Some(agent),
@@ -1567,6 +1571,7 @@ mod tests {
                                 value: "opencode-session".into(),
                             }),
                             agent_resume: None,
+                            agent_team: None,
                             launch_argv: None,
                         },
                     )]),
@@ -1654,6 +1659,7 @@ mod tests {
                                 agent_slot: None,
                                 agent_session: None,
                                 agent_resume: None,
+                                agent_team: None,
                                 launch_argv: None,
                             },
                         ),
@@ -1667,6 +1673,7 @@ mod tests {
                                 agent_slot: None,
                                 agent_session: None,
                                 agent_resume: None,
+                                agent_team: None,
                                 launch_argv: None,
                             },
                         ),
@@ -1722,6 +1729,7 @@ mod tests {
                     agent_slot: None,
                     agent_session: None,
                     agent_resume: None,
+                    agent_team: None,
                     launch_argv: None,
                 },
             )
@@ -1739,6 +1747,7 @@ mod tests {
                 value: "codex-session".into(),
             }),
             agent_resume: None,
+            agent_team: None,
             launch_argv: None,
         };
         let snapshot = SessionSnapshot {
@@ -1823,6 +1832,100 @@ mod tests {
             .all(|detail| detail.pane_id != agent_pane));
     }
 
+    #[tokio::test]
+    async fn cold_restore_brings_a_team_back_only_with_its_agent() {
+        let cwd = std::env::current_dir().unwrap();
+        let pane = |label: &str, managed: Option<&str>, team: Option<&str>| {
+            super::super::snapshot::PaneSnapshot {
+                cwd: cwd.clone(),
+                label: Some(label.into()),
+                agent_name: Some(label.into()),
+                managed_agent_kind: managed.map(str::to_owned),
+                agent_slot: None,
+                agent_team: team.map(str::to_owned),
+                agent_session: managed.map(|agent| {
+                    super::super::snapshot::PaneAgentSessionSnapshot {
+                        source: format!("orbix:{agent}"),
+                        agent: agent.into(),
+                        kind: crate::agent_resume::AgentSessionRefKind::Id,
+                        value: format!("{agent}-session"),
+                    }
+                }),
+                agent_resume: None,
+                launch_argv: None,
+            }
+        };
+        let snapshot = SessionSnapshot {
+            version: super::super::snapshot::SNAPSHOT_VERSION,
+            workspaces: vec![WorkspaceSnapshot {
+                id: Some("w1".into()),
+                custom_name: None,
+                identity_cwd: cwd.clone(),
+                worktree_space: None,
+                public_pane_numbers: HashMap::from([(1, 1), (2, 2)]),
+                next_public_pane_number: 3,
+                public_tab_numbers: vec![1, 2],
+                next_public_tab_number: 3,
+                tabs: vec![
+                    TabSnapshot {
+                        custom_name: None,
+                        layout: LayoutSnapshot::Pane(1),
+                        panes: HashMap::from([(
+                            1,
+                            pane("resumed", Some("codex"), Some("backend")),
+                        )]),
+                        zoomed: false,
+                        focused: Some(1),
+                        root_pane: Some(1),
+                    },
+                    TabSnapshot {
+                        custom_name: None,
+                        layout: LayoutSnapshot::Pane(2),
+                        panes: HashMap::from([(2, pane("unmanaged", None, Some("backend")))]),
+                        zoomed: false,
+                        focused: Some(2),
+                        root_pane: Some(2),
+                    },
+                ],
+                active_tab: 0,
+            }],
+            active: Some(0),
+            selected: 0,
+            sidebar_width: None,
+            sidebar_section_split: None,
+            collapsed_space_keys: Default::default(),
+        };
+        let (events, _event_rx) = mpsc::channel(4);
+
+        let (_workspaces, terminals, _runtimes) = restore(
+            &snapshot,
+            None,
+            24,
+            80,
+            0,
+            test_restore_shell(),
+            crate::config::ShellModeConfig::NonLogin,
+            true,
+            events,
+            Arc::new(Notify::new()),
+            Arc::new(RenderSignal::new()),
+        );
+
+        // Restore assigns fresh pane ids, so the saved labels tell the terminals apart.
+        let by_label = |label: &str| {
+            terminals
+                .values()
+                .find(|terminal| terminal.manual_label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("no restored terminal labelled {label}"))
+        };
+        // The agent that resumes keeps its name and its team.
+        assert_eq!(by_label("resumed").agent_name.as_deref(), Some("resumed"));
+        assert_eq!(by_label("resumed").agent_team.as_deref(), Some("backend"));
+        // An agent that cannot come back loses its name, and the team goes with the name.
+        assert_eq!(by_label("unmanaged").agent_name, None);
+        assert_eq!(by_label("unmanaged").agent_team, None);
+    }
+
     #[test]
     fn legacy_restore_precomputes_missing_public_pane_numbers() {
         let cwd = std::env::current_dir().unwrap();
@@ -1892,6 +1995,7 @@ mod tests {
                                 value: "codex-session".into(),
                             }),
                             agent_resume: None,
+                            agent_team: None,
                             launch_argv: None,
                         },
                     )]),
@@ -2199,6 +2303,7 @@ mod tests {
                 agent_slot: None,
                 agent_session: None,
                 agent_resume: None,
+                agent_team: None,
                 launch_argv: None,
             },
         );

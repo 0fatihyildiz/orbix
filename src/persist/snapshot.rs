@@ -107,6 +107,9 @@ pub struct PaneSnapshot {
     pub managed_agent_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_slot: Option<String>,
+    /// The team the agent was tagged with; restored only with the agent's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_team: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<PaneAgentSessionSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -340,7 +343,7 @@ fn capture_tab(
             .or_else(|| terminal.map(|terminal| terminal.cwd.clone()))
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| "/".into()));
         let label = terminal.and_then(|terminal| terminal.manual_label.clone());
-        let (agent_name, managed_agent_kind, agent_slot) = terminal
+        let (agent_name, managed_agent_kind, agent_slot, agent_team) = terminal
             .filter(|terminal| !terminal.managed_agent_launch_pending())
             .map(|terminal| {
                 (
@@ -349,6 +352,7 @@ fn capture_tab(
                         .managed_agent_kind()
                         .map(|agent| crate::detect::agent_label(agent).to_string()),
                     terminal.agent_slot.clone(),
+                    terminal.agent_team.clone(),
                 )
             })
             .unwrap_or_default();
@@ -389,6 +393,7 @@ fn capture_tab(
                 agent_name,
                 managed_agent_kind,
                 agent_slot,
+                agent_team,
                 agent_session,
                 agent_resume,
                 launch_argv,
@@ -711,6 +716,7 @@ mod tests {
                 managed_agent_kind: None,
                 agent_session: None,
                 agent_resume: None,
+                agent_team: None,
                 launch_argv: None,
             },
         );
@@ -724,6 +730,7 @@ mod tests {
                 managed_agent_kind: None,
                 agent_session: None,
                 agent_resume: None,
+                agent_team: None,
                 launch_argv: None,
             },
         );
@@ -1356,10 +1363,12 @@ mod tests {
         let terminal = state.terminals.get_mut(&terminal_id).unwrap();
         terminal.restore_managed_agent("worker".into(), crate::detect::Agent::Claude);
         terminal.set_agent_slot(Some("work".into()));
+        terminal.restore_agent_team(Some("backend".into()));
         let snapshot = capture_from_state(&state);
         let pane = &snapshot.workspaces[0].tabs[0].panes[&root.raw()];
         assert_eq!(pane.managed_agent_kind.as_deref(), Some("claude"));
         assert_eq!(pane.agent_slot.as_deref(), Some("work"));
+        assert_eq!(pane.agent_team.as_deref(), Some("backend"));
 
         let terminal = state.terminals.get_mut(&terminal_id).unwrap();
         terminal.clear_agent_name();
@@ -1368,6 +1377,11 @@ mod tests {
             snapshot.workspaces[0].tabs[0].panes[&root.raw()].agent_slot,
             None,
             "the slot goes with the agent name"
+        );
+        assert_eq!(
+            snapshot.workspaces[0].tabs[0].panes[&root.raw()].agent_team,
+            None,
+            "the team goes with the agent name"
         );
     }
 
@@ -1437,6 +1451,7 @@ mod tests {
                 managed_agent_kind: None,
                 agent_session: None,
                 agent_resume: None,
+                agent_team: None,
                 launch_argv: None,
             },
         );
@@ -1452,6 +1467,7 @@ mod tests {
                 managed_agent_kind: None,
                 agent_session: None,
                 agent_resume: None,
+                agent_team: None,
                 launch_argv: None,
             },
         );

@@ -173,6 +173,9 @@ impl App {
             });
         };
         terminal.agent_team = team;
+        // The team is saved with the agent so a restart can restore it.
+        self.state.mark_session_dirty();
+        self.schedule_session_save();
         self.emit_pane_updated(resolved.ws_idx, resolved.pane_id);
         self.agent_info(resolved.ws_idx, resolved.pane_id)
             .ok_or_else(|| TerminalTargetError::NotFound {
