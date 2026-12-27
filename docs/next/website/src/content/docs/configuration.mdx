@@ -166,7 +166,7 @@ When enabled, `orbix --remote` writes a private temporary SSH config that includ
 
 For a guided introduction to the prefix and a vetted prefix-free setup, see [Keyboard](/docs/keyboard/).
 
-Orbix has a prefix mode similar to tmux. The default prefix is `ctrl+b`, except inside tmux (`$TMUX` is set), where tmux already owns `ctrl+b` and Orbix defaults to `ctrl+a` instead; inside Zellij the default stays `ctrl+b` because Zellij's prefix is `ctrl+p`. An explicit `keys.prefix` always wins, so one config file can be shared across nested and plain sessions. Keybinding strings are explicit: `prefix+n` means press the configured prefix and then `n`; `ctrl+alt+n` is a direct terminal-mode shortcut.
+Orbix has a prefix mode similar to tmux. The default prefix is `ctrl+b`, except inside tmux (`$TMUX` is set), where tmux already owns `ctrl+b` and Orbix defaults to `ctrl+a` instead; inside Zellij the default stays `ctrl+b` because Zellij's prefix is `ctrl+p`. An explicit `keys.prefix` always wins, so one config file can be shared across nested and plain sessions. `$TMUX` is read from the environment, so a tmux `SendEnv` that leaks it into a session that is not inside tmux switches that session's default prefix too; set `keys.prefix` where that matters. Keybinding strings are explicit: `prefix+n` means press the configured prefix and then `n`; `ctrl+alt+n` is a direct terminal-mode shortcut.
 
 A small keybinding override looks like this:
 
