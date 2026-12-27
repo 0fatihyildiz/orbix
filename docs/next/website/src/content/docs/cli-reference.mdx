@@ -356,6 +356,21 @@ Right-clicking the pane frame still opens Orbix's menu. `pane split
 
 After `pane move`, use `.result.move_result.pane.pane_id` for later commands. A cross-workspace move changes the workspace-qualified pane ID; the prior value remains at `.result.move_result.previous_pane_id`. The running process keeps its launch-time `ORBIX_PANE_ID`, `ORBIX_TAB_ID`, and `ORBIX_WORKSPACE_ID`; Orbix retains the old pane ID as an alias for that terminal, so pane commands using `--current` still resolve it. A live agent name follows the terminal and continues to resolve after the move.
 
+`pane mouse <pane_id> on|off|auto` decides whether mouse events reach the pane's
+program. The default `auto` forwards them only while the program requests mouse
+reporting and otherwise leaves focus, selection, and scrolling to Orbix's own
+mouse handling: the wheel scrolls Orbix's scrollback and a drag selects text.
+`off` keeps the mouse on Orbix's side even when the program asks for it. `on`
+forwards unconditionally, encoding SGR button-event reports when the program
+requested no mode. The setting is per pane, reported as `mouse` by `pane get`
+and `pane list`, needs the `write` grant, and is not journaled.
+
+When a full-screen program exits without restoring the terminal (killed,
+crashed), Orbix resets the pane's alternate screen, mouse tracking, cursor, and
+bracketed paste modes as soon as the shell is the foreground process again, so
+the next prompt renders normally instead of on the dead program's screen. A
+program that exits normally restores its modes itself and is left alone.
+
 Read output:
 
 ```bash
