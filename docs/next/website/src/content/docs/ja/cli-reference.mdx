@@ -216,9 +216,9 @@ orbix --session work tmux list-sessions
 
 | tmux コマンド | Orbix での動作 |
 | --- | --- |
-| `new-session -d -s NAME [-c DIR] [cmd]` | `NAME` というラベルのワークスペースをフォーカスせずに作成します。`cmd` は最初のペインに入力されます |
-| `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | 対象ワークスペースにタブを作成します（`-d` がなければフォーカス）。`session:window` を出力します |
-| `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [-c DIR] [cmd]` | 対象ペインを右（`-h`、既定）または下（`-v`）に `PCT` パーセントで分割します。新しい `%N` ペイン ID を出力します |
+| `new-session -d -s NAME [-c DIR] [cmd]` | `NAME` というラベルのワークスペースをフォーカスせずに作成し、`cmd` を最初のペインのシェルで実行します（入力して Enter） |
+| `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | 対象ワークスペースにタブを作成します（`-d` がなければフォーカス）。`cmd` はその最初のペインで実行されます。`session:window` を出力します |
+| `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [-c DIR] [cmd]` | 対象ペインを右（`-h`、既定）または下（`-v`）に `PCT` パーセントで分割し、`cmd` を新しいペインで実行します。新しい `%N` ペイン ID を出力します |
 | `send-keys [-t TARGET] [-l] KEYS…` | tmux のキー名はキーとして、それ以外の単語はリテラルテキストとして送ります。`-l` ですべての単語をリテラルにします |
 | `capture-pane -p [-t TARGET] [-S -N]` | 可視画面、または `-S -N` で直近 `N` 行を出力します |
 | `list-panes [-t TARGET] [-a] [-F FMT]` | ウィンドウのペイン、現在のウィンドウのペイン、`-a` で全ワークスペースのペインを一覧表示します |

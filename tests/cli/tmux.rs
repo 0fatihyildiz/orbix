@@ -36,6 +36,13 @@ fn tmux_err(socket_path: &Path, args: &[&str], expected: &str) {
     );
 }
 
+/// Waits until the shell of a pane the shim typed a command into has run it.
+fn ran(path: &Path) -> bool {
+    wait_until(Duration::from_secs(5), Duration::from_millis(50), || {
+        path.exists()
+    })
+}
+
 /// The tmux subset drives native Orbix panes: sessions are workspaces, windows are tabs,
 /// and `%N` pane ids, formats, capture, and kill all compose with `orbix pane`.
 #[test]
@@ -50,7 +57,9 @@ fn tmux_shim_drives_native_panes() {
     assert!(tmux(&socket_path, &["-V"]).status.success());
     assert!(tmux_ok(&socket_path, &["-V"]).starts_with("tmux (orbix shim "));
 
-    // new-session -d -s NAME [cmd]
+    // new-session -d -s NAME [cmd]: the command runs in the session's first pane.
+    let session_ran = base.join("session.ran");
+    let command = format!("touch {} && echo TMUX_SHIM_MARKER", session_ran.display());
     assert_eq!(
         tmux_ok(
             &socket_path,
@@ -61,11 +70,12 @@ fn tmux_shim_drives_native_panes() {
                 "proj",
                 "-c",
                 base.to_str().unwrap(),
-                "echo TMUX_SHIM_MARKER"
+                &command
             ]
         ),
         "proj\n"
     );
+    assert!(ran(&session_ran), "the new-session command never ran");
     assert_eq!(
         tmux(&socket_path, &["has-session", "-t", "proj"])
             .status
@@ -137,22 +147,17 @@ fn tmux_shim_drives_native_panes() {
         }
     ));
 
-    // new-window [-n NAME] [-d] [-t TARGET]
+    // new-window [-n NAME] [-d] [-t TARGET] [cmd]
+    let window_ran = base.join("window.ran");
+    let command = format!("touch {} && echo WINDOW_MARKER", window_ran.display());
     assert_eq!(
         tmux_ok(
             &socket_path,
-            &[
-                "new-window",
-                "-t",
-                "proj",
-                "-n",
-                "build",
-                "-d",
-                "echo WINDOW_MARKER"
-            ]
+            &["new-window", "-t", "proj", "-n", "build", "-d", &command]
         ),
         "proj:2\n"
     );
+    assert!(ran(&window_ran), "the new-window command never ran");
     assert!(tmux_ok(
         &socket_path,
         &[
@@ -173,13 +178,25 @@ fn tmux_shim_drives_native_panes() {
         }
     ));
 
-    // split-window [-h|-v] [-d] [-p PCT] [-t TARGET]
+    // split-window [-h|-v] [-d] [-p PCT] [-t TARGET] [cmd]
+    let split_ran = base.join("split.ran");
     let split = tmux_ok(
         &socket_path,
-        &["split-window", "-t", "proj:build", "-h", "-d", "-p", "40"],
+        &[
+            "split-window",
+            "-t",
+            "proj:build",
+            "-h",
+            "-d",
+            "-p",
+            "40",
+            "touch",
+            split_ran.to_str().unwrap(),
+        ],
     );
     let split = split.trim().to_string();
     assert_ne!(split, "");
+    assert!(ran(&split_ran), "the split-window command never ran");
     let rows = tmux_ok(&socket_path, &["list-panes", "-t", "proj:build", "-F", "#{pane_id} #{pane_index} #{pane_active} #{pane_width}x#{pane_height} #{pane_current_command}"]);
     let lines: Vec<&str> = rows.lines().collect();
     assert_eq!(lines.len(), 2, "{rows}");

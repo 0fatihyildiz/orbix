@@ -232,9 +232,9 @@ Supported subset:
 
 | tmux command | what it does in Orbix |
 | --- | --- |
-| `new-session -d -s NAME [-c DIR] [cmd]` | creates a workspace labelled `NAME`, not focused; `cmd` is typed into its first pane |
-| `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | creates a tab in the targeted workspace, focused unless `-d`; prints `session:window` |
-| `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [-c DIR] [cmd]` | splits the target pane right (`-h`, the default) or down (`-v`) by `PCT` percent; prints the new `%N` pane id |
+| `new-session -d -s NAME [-c DIR] [cmd]` | creates a workspace labelled `NAME`, not focused, and runs `cmd` in its first pane's shell (typed, then Enter) |
+| `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | creates a tab in the targeted workspace, focused unless `-d`, and runs `cmd` in its first pane; prints `session:window` |
+| `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [-c DIR] [cmd]` | splits the target pane right (`-h`, the default) or down (`-v`) by `PCT` percent and runs `cmd` in the new pane; prints the new `%N` pane id |
 | `send-keys [-t TARGET] [-l] KEYS…` | sends tmux key names as keys and every other word as literal text; `-l` makes every word literal |
 | `capture-pane -p [-t TARGET] [-S -N]` | prints the visible screen, or the last `N` rendered rows with `-S -N` |
 | `list-panes [-t TARGET] [-a] [-F FMT]` | lists the panes of a window, of the current window, or of every workspace with `-a` |

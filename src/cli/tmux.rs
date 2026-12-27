@@ -774,7 +774,8 @@ fn send_keys_request(pane_id: &str, keys: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Types a tmux `[cmd]` into a pane: an Orbix pane always owns a shell, so the command runs there.
+/// Runs a tmux `[cmd]` in a pane as tmux does: an Orbix pane always owns a shell, so the
+/// words are typed into it joined with spaces and Enter is pressed, like `orbix pane run`.
 fn run_command_words(pane_id: &str, words: &[String]) -> Result<()> {
     if words.is_empty() {
         return Ok(());
@@ -784,7 +785,7 @@ fn run_command_words(pane_id: &str, words: &[String]) -> Result<()> {
         method: Method::PaneSendInput(PaneSendInputParams {
             pane_id: pane_id.to_owned(),
             text: words.join(" "),
-            keys: Vec::new(),
+            keys: vec!["enter".to_owned()],
         }),
     })?;
     Ok(())
