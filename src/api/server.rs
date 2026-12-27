@@ -417,22 +417,7 @@ fn handle_connection_with_stop(
                     token_id.map_or(Actor::User, |token_id| Actor::Token { token_id }),
                     Some(&response),
                 );
-                let result = write_text_line_allow_disconnect(&mut stream, &response);
-                return match result {
-                    Ok(()) => {
-                        crate::logging::api_request_completed(
-                            &request_id,
-                            method,
-                            "error",
-                            changes_ui,
-                        );
-                        Ok(())
-                    }
-                    Err(err) => {
-                        crate::logging::api_request_failed(&request_id, method, &err.to_string());
-                        Err(err)
-                    }
-                };
+                return write_refusal(&mut stream, &response, &request_id, method, changes_ui);
             }
         },
         None => caller::resolve(security, &context, &request.method),
