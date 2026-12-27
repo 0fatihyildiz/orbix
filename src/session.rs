@@ -279,9 +279,8 @@ fn stop_socket_with_timeout(
         "params": {}
     });
     // A caller inside a pane, or a token, is subject to grants like any other request.
-    if let Ok(serde_json::Value::Object(envelope)) =
-        serde_json::to_value(crate::cli::request_context_from_env())
-    {
+    let context = crate::cli::request_context_from_env().map_err(|err| err.to_string())?;
+    if let Ok(serde_json::Value::Object(envelope)) = serde_json::to_value(context) {
         if let Some(request) = request.as_object_mut() {
             request.extend(envelope);
         }

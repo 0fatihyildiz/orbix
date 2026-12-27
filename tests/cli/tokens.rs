@@ -395,3 +395,145 @@ fn tokens_expire_are_scoped_and_a_pane_context_caller_needs_manage_to_mint() {
 
     cleanup_spawned_orbix(server.orbix, server.base);
 }
+
+/// A fake `pi` that records whether an api token reached it, then reports idle.
+fn write_env_recording_pi(base: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = base.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let seen = base.join("agent-env.txt");
+    let fake_pi = bin.join("pi");
+    fs::write(
+        &fake_pi,
+        format!(
+            "#!/bin/sh\nprintf 'ORBIX_TOKEN=%s\\n' \"${{ORBIX_TOKEN:-<unset>}}\" > '{}'\n'{}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-pi --agent pi --state idle >/dev/null\nwhile IFS= read -r line; do :; done\n",
+            seen.display(),
+            env!("CARGO_BIN_EXE_orbix"),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+#[test]
+fn a_token_in_the_server_environment_never_reaches_a_pane() {
+    let base = unique_test_dir();
+    let bin = write_env_recording_pi(&base);
+    let socket_path = base.join("runtime").join("orbix.sock");
+    let state_envs = state_envs(&base);
+    let server_token = "orbix_server_side_secret";
+    let orbix = spawn_orbix_with_bin_ahead_and_env(
+        &base.join("config"),
+        &base.join("runtime"),
+        &socket_path,
+        &bin,
+        &[
+            ("ORBIX_TOKEN", server_token),
+            (state_envs[0].0, state_envs[0].1.as_str()),
+        ],
+        "onboarding = false\n",
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let envs: [(&str, &str); 1] = [(state_envs[0].0, state_envs[0].1.as_str())];
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let root_pane = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A real token, created as the user and used from outside any pane, still
+    // works: a read grant may list panes.
+    let minted = run_cli_with_env(
+        &socket_path,
+        &["token", "create", "--grants", "read"],
+        &envs,
+    );
+    assert!(minted.status.success());
+    let token = String::from_utf8_lossy(&minted.stdout).trim().to_string();
+    let listed = run_cli_with_env(
+        &socket_path,
+        &["pane", "list"],
+        &[("ORBIX_TOKEN", token.as_str()), envs[0]],
+    );
+    assert_eq!(
+        listed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+
+    let started = run_cli_with_env(
+        &socket_path,
+        &[
+            "agent",
+            "start",
+            "recorder",
+            "--kind",
+            "pi",
+            "--pane",
+            &root_pane,
+            "--timeout",
+            "15000",
+        ],
+        &envs,
+    );
+    assert_eq!(
+        started.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    let seen = fs::read_to_string(base.join("agent-env.txt")).unwrap();
+    assert_eq!(
+        seen, "ORBIX_TOKEN=<unset>\n",
+        "the server's token reached the agent"
+    );
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
+fn a_cli_inside_a_pane_refuses_to_send_a_token() {
+    let server = spawn();
+    let envs = state_envs(&server.base);
+    let envs: [(&str, &str); 1] = [(envs[0].0, envs[0].1.as_str())];
+    let token = create_token(&server, &["--grants", "read"]);
+    let refused = run_cli_with_env(
+        &server.socket_path,
+        &["pane", "list"],
+        &[
+            ("ORBIX_PANE_ID", server.root_pane.as_str()),
+            ("ORBIX_TOKEN", &token),
+            envs[0],
+        ],
+    );
+    assert_eq!(refused.status.code(), Some(2));
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "token_in_pane_context", "{error}");
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("ORBIX_PANE_ID"),
+        "{error}"
+    );
+    // The pane alone, with no token in the environment, is still the caller.
+    let pane = run_cli_with_env(
+        &server.socket_path,
+        &["pane", "list"],
+        &[("ORBIX_PANE_ID", server.root_pane.as_str()), envs[0]],
+    );
+    assert_eq!(
+        pane.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&pane.stderr)
+    );
+
+    cleanup_spawned_orbix(server.orbix, server.base);
+}

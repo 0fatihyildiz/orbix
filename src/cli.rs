@@ -781,8 +781,25 @@ pub(super) fn print_clap_error(error: &clap::Error) -> std::io::Result<i32> {
 }
 
 /// The caller pane and credential every request of this CLI run carries.
-pub(crate) fn request_context_from_env() -> crate::security::caller::RequestContext {
+pub(crate) fn request_context_from_env() -> std::io::Result<crate::security::caller::RequestContext>
+{
     target::request_context_from_env()
+}
+
+/// True when the CLI refused to run: it is inside a pane and holds a token.
+pub(crate) fn token_in_pane_context_was_reported(err: &std::io::Error) -> bool {
+    target::token_in_pane_context_was_reported(err)
+}
+
+/// The error response printed for a refused pane-plus-token run (exit 2).
+pub(crate) fn token_in_pane_context_response() -> crate::api::schema::ErrorResponse {
+    crate::api::schema::ErrorResponse {
+        id: "cli:caller".into(),
+        error: crate::api::schema::ErrorBody {
+            code: "token_in_pane_context".into(),
+            message: crate::security::tokens::TOKEN_IN_PANE_CONTEXT_MESSAGE.into(),
+        },
+    }
 }
 
 pub(super) fn send_ok_request(method: Method) -> std::io::Result<i32> {

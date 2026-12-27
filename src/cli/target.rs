@@ -76,7 +76,7 @@ pub(super) fn is_remote() -> bool {
 pub(super) fn api_client() -> io::Result<ApiClient> {
     // Read before the thread-local target is borrowed: the context reads the
     // target too, to tell a local run from a `--machine` run.
-    let context = request_context_from_env();
+    let context = request_context_from_env()?;
     TARGET.with(|target| {
         let mut target = target.borrow_mut();
         let Some(target) = target.as_mut() else {
@@ -229,13 +229,45 @@ pub(super) fn caller_pane_id() -> Option<String> {
 /// Caller identity and credential the CLI attaches to every request of a local
 /// run. A `--machine` run attaches neither: the remote Orbix reads its own
 /// environment, so a token reaches it only when it is set there too.
-pub(crate) fn request_context_from_env() -> crate::security::caller::RequestContext {
-    crate::security::caller::RequestContext {
-        caller_pane_id: caller_pane_id(),
-        auth: std::env::var("ORBIX_TOKEN")
-            .ok()
-            .filter(|value| !value.trim().is_empty()),
+/// `Result` because the two identities exclude each other: a process that
+/// states a pane and also holds a token is refused before any request is sent
+/// (see [`TokenInPaneContext`]).
+pub(crate) fn request_context_from_env() -> io::Result<crate::security::caller::RequestContext> {
+    let caller_pane_id = caller_pane_id();
+    let auth = std::env::var(crate::security::tokens::TOKEN_ENV_VAR)
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    if caller_pane_id.is_some() && auth.is_some() {
+        return Err(token_in_pane_context());
     }
+    Ok(crate::security::caller::RequestContext {
+        caller_pane_id,
+        auth,
+    })
+}
+
+/// A client inside a pane that also carries `ORBIX_TOKEN`. The server strips
+/// tokens from pane environments, so this is a token exported after the pane
+/// started; honoring it would let a pane opt out of its own grants.
+#[derive(Debug)]
+pub(crate) struct TokenInPaneContext;
+
+impl std::fmt::Display for TokenInPaneContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::security::tokens::TOKEN_IN_PANE_CONTEXT_MESSAGE)
+    }
+}
+
+impl std::error::Error for TokenInPaneContext {}
+
+fn token_in_pane_context() -> io::Error {
+    io::Error::other(TokenInPaneContext)
+}
+
+pub(crate) fn token_in_pane_context_was_reported(err: &io::Error) -> bool {
+    err.get_ref()
+        .and_then(|source| source.downcast_ref::<TokenInPaneContext>())
+        .is_some()
 }
 
 fn parse_machine_prefix(args: &[String]) -> Result<Option<(String, Vec<String>)>, String> {

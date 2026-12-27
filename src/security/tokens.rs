@@ -22,6 +22,21 @@ const TOKEN_PREFIX: &str = "orbix_";
 const ID_BYTES: usize = 6;
 const SECRET_BYTES: usize = 32;
 
+/// The environment variable a client sends its token in.
+pub(crate) const TOKEN_ENV_VAR: &str = "ORBIX_TOKEN";
+
+/// The message a client gets when it runs inside a pane with a token in its
+/// environment; a pane-context process must identify by its pane alone.
+pub(crate) const TOKEN_IN_PANE_CONTEXT_MESSAGE: &str = "ORBIX_TOKEN is set in a process that runs inside an Orbix pane; a pane identifies by ORBIX_PANE_ID alone, so unset the token or run from outside the pane";
+
+/// Removes an api token the server itself inherited from a pane's child
+/// environment. A pane never carries a token: whatever runs in it is held to
+/// the pane's grants, so a lead cannot hand a wider token to a worker by
+/// exporting one where the server starts.
+pub(crate) fn strip_inherited_token(cmd: &mut portable_pty::CommandBuilder) {
+    cmd.env_remove(TOKEN_ENV_VAR);
+}
+
 /// What a request presenting a token may do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AuthToken {
@@ -339,6 +354,14 @@ pub(crate) fn parse_ttl(raw: &str) -> Result<u64, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pane_child_never_inherits_the_servers_token() {
+        let mut cmd = portable_pty::CommandBuilder::new("sh");
+        cmd.env(super::TOKEN_ENV_VAR, "orbix_inherited_secret");
+        strip_inherited_token(&mut cmd);
+        assert_eq!(cmd.get_env(super::TOKEN_ENV_VAR), None);
+    }
+
     use super::*;
     use crate::security::grants::Grant;
 

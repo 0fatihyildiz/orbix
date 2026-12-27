@@ -2787,6 +2787,8 @@ impl PaneRuntime {
         if let Some(token) = &resume_token {
             cmd.env(crate::resume_hint::TOKEN_ENV_VAR, token);
         }
+        // An api token in the server's environment never reaches a pane.
+        crate::security::tokens::strip_inherited_token(&mut cmd);
         let (response_tx, _response_rx) = mpsc::channel::<Bytes>(1);
         let mut terminal = crate::ghostty::Terminal::new(cols, rows, scrollback_limit_bytes)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
