@@ -33,13 +33,15 @@ fn spawn_with_agents() -> Server {
     let socket_path = base.join("runtime").join("orbix.sock");
     let state_envs = [("XDG_STATE_HOME", base.join("state").display().to_string())];
     let state: [(&str, &str); 1] = [(state_envs[0].0, state_envs[0].1.as_str())];
-    let orbix = spawn_orbix_with_env(
+    // The fake agent runs behind the real `sh` and `env` the allow-listed launch
+    // line needs.
+    let orbix = spawn_orbix_with_bin_ahead_and_env(
         &base.join("config"),
         &base.join("runtime"),
         &socket_path,
-        Some(&bin),
-        "onboarding = false\n",
+        &bin,
         &state,
+        "onboarding = false\n",
     );
     wait_for_socket(&socket_path, Duration::from_secs(5));
     let created = run_cli_json(
