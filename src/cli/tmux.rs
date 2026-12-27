@@ -1049,15 +1049,21 @@ fn send_keys(args: &[String], session: &Session) -> Result<()> {
     args.check("send-keys", &["-t", "-l"])?;
     let pane = active_pane(session, &Target::parse(args.value("-t")))?.pane()?;
     let literal = args.flag("-l");
+    // Every word is validated before anything is sent, as tmux does: a refused
+    // key name leaves the pane untouched.
+    if let Some(word) = args
+        .words
+        .iter()
+        .find(|word| !literal && unmapped_key_name(word))
+    {
+        return Err(TmuxError::Unsupported(format!(
+            "send-keys {word}: no Orbix key maps this tmux key name; -l sends it as literal text"
+        )));
+    }
     // Consecutive literals share one send-text and consecutive keys one send-keys.
     let mut text = String::new();
     let mut keys: Vec<String> = Vec::new();
     for word in &args.words {
-        if !literal && unmapped_key_name(word) {
-            return Err(TmuxError::Unsupported(format!(
-                "send-keys {word}: no Orbix key maps this tmux key name; -l sends it as literal text"
-            )));
-        }
         match if literal { None } else { orbix_key(word) } {
             Some(key) => {
                 send_text(&pane.pane_id, &std::mem::take(&mut text))?;

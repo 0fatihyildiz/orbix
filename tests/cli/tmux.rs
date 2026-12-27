@@ -595,6 +595,24 @@ fn tmux_shim_refuses_unmapped_keys_taken_sessions_and_untargetable_names() {
         !screen.contains("C-Up") && !screen.contains("F13"),
         "a refused key name was typed: {screen:?}"
     );
+    // A refused name later in the command refuses the whole command: the words
+    // before it are not typed either.
+    tmux_err(
+        &socket_path,
+        &[
+            "send-keys",
+            "-t",
+            &pane,
+            "echo SENTINEL_BEFORE_BAD_KEY",
+            "C-Up",
+        ],
+        "orbix tmux shim: unsupported send-keys C-Up",
+    );
+    let screen = tmux_ok(&socket_path, &["capture-pane", "-p", "-t", &pane]);
+    assert!(
+        !screen.contains("SENTINEL_BEFORE_BAD_KEY"),
+        "words before a refused key name were typed: {screen:?}"
+    );
     // `-l` asks for the words as text, which still works.
     tmux_ok(&socket_path, &["send-keys", "-t", &pane, "-l", "echo C-Up"]);
     tmux_ok(&socket_path, &["send-keys", "-t", &pane, "Enter"]);
