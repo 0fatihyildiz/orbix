@@ -115,7 +115,7 @@ pub(crate) fn spawn_agent(
         request_id,
         ResponseResult::AgentSpawned {
             pane,
-            agent: started.agent,
+            agent: Box::new(started.agent),
             argv: started.argv,
             slot: started.slot,
             slot_dir: started.slot_dir,

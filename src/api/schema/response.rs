@@ -120,7 +120,7 @@ pub enum ResponseResult {
     },
     AgentSpawned {
         pane: PaneInfo,
-        agent: AgentInfo,
+        agent: Box<AgentInfo>,
         argv: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slot: Option<String>,
