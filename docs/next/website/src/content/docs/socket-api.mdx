@@ -803,6 +803,9 @@ Use `ttl_ms` for short-lived metadata. It must be between `1` and `86400000` mil
 
 Use `seq` when a hook may send updates out of order. For the same `source`, reports with a sequence number less than or equal to the last accepted sequence are accepted by the API but ignored by the pane state. A pane or workspace accepts sequenced token reports from at most 32 distinct sources during its lifetime; clearing or expiry does not release those source slots.
 
+Programs can tell Orbix how to bring them back with the [OSC 7577 Program Resume protocol](https://www.superlogical.com/rex/docs/build/program-resume). Orbix sets a fresh `OSC7577_TOKEN` in every pane it spawns (32 characters of `[A-Za-z0-9_-]`, never the token of Orbix's own environment; not set while the server runs as root unless `ORBIX_OSC7577_ALLOW_ELEVATED` is). A report `ESC ] 7577 ; pid=<pid>:time=<unix-seconds>:argv=<base64>,<base64>…:mac=<hex>` is accepted only when `mac` is the SHA-256 of the body before `:mac=`, a `:`, and the pane token, and `time` is within 60 seconds of the server clock; anything else is ignored without touching the stored record. An accepted report replaces the pane's previous one (last write wins), and `clear=1` from the same `pid` removes it. The stored report is exposed as `resume_hint` (`argv`, `pid`, `time`, `received_at`) on every pane in `pane.list`, `pane.get`, and `pane.current`, and on `agent.get` and `agent.list`; it never contains the token. Orbix never runs a hint by itself.
+
+
 ## Event subscriptions
 
 Subscribe to events when you need a long-lived stream:

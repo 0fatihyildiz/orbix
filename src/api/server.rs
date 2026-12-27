@@ -1431,6 +1431,7 @@ mod tests {
             agent_session: None,
             scroll: None,
             revision: 0,
+            resume_hint: None,
         }
     }
 

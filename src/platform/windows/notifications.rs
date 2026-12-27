@@ -81,6 +81,15 @@ fn random_token() -> io::Result<u128> {
     winrt(unsafe { CoCreateGuid() }).map(|guid| guid.to_u128())
 }
 
+/// Fills `buffer` with random bytes; `CoCreateGuid` draws from the system random source.
+pub(crate) fn fill_random_bytes(buffer: &mut [u8]) -> io::Result<()> {
+    for chunk in buffer.chunks_mut(16) {
+        let token = random_token()?.to_ne_bytes();
+        chunk.copy_from_slice(&token[..chunk.len()]);
+    }
+    Ok(())
+}
+
 fn issue_activation(
     activations: &mut HashMap<String, Activation>,
     key: &str,

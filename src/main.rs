@@ -52,6 +52,7 @@ mod release_notes;
 mod remote;
 mod render_prof;
 mod render_signal;
+mod resume_hint;
 mod security;
 mod selection;
 mod server;

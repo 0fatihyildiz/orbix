@@ -493,6 +493,18 @@ pub struct PaneClearAgentAuthorityParams {
     pub seq: Option<u64>,
 }
 
+/// The last accepted OSC 7577 resume report of a pane: its `argv`, `pid`, `time`, and when
+/// Orbix received it. Never the token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ResumeHintInfo {
+    pub argv: Vec<String>,
+    pub pid: u32,
+    /// The report's `time`, in seconds since the epoch.
+    pub time: u64,
+    /// When Orbix accepted the report, in milliseconds since the epoch.
+    pub received_at: u64,
+}
+
 crate::cli::projection::cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct PaneReleaseAgentParams => PaneReleaseProjection {
@@ -544,6 +556,9 @@ pub struct PaneInfo {
     /// pane created without pane context; a subset for a pane an agent created.
     #[serde(default = "Grants::all")]
     pub grants: Grants,
+    /// The last accepted OSC 7577 resume report, when the pane's program sent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_hint: Option<ResumeHintInfo>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -504,6 +504,7 @@ pub(super) struct AgentOscStateTracker {
     latest_progress: Option<String>,
     status_queries: Vec<ProgramStatusQuery>,
     status_reports: Vec<Option<ProgramStatus>>,
+    resume_reports: Vec<crate::resume_hint::ResumeReport>,
 }
 
 #[derive(Debug)]
@@ -542,6 +543,10 @@ impl AgentOscStateTracker {
                         .push(ProgramStatusQuery { end_offset, bel });
                 }
                 b"7501" => self.status_reports.extend(parse_program_status(payload)),
+                // OSC 7577 bodies are parsed here and checked against the pane token when drained.
+                b"7577" => self
+                    .resume_reports
+                    .extend(crate::resume_hint::parse_report(payload)),
                 _ => {}
             }
         });
@@ -554,6 +559,10 @@ impl AgentOscStateTracker {
 
     pub(super) fn take_status_reports(&mut self) -> Vec<Option<ProgramStatus>> {
         std::mem::take(&mut self.status_reports)
+    }
+
+    pub(super) fn take_resume_reports(&mut self) -> Vec<crate::resume_hint::ResumeReport> {
+        std::mem::take(&mut self.resume_reports)
     }
 
     pub(super) fn terminal_title(&self) -> Option<&str> {

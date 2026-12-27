@@ -89,6 +89,11 @@ Git 拒绝在属于其他用户的仓库中操作。`orbix worktree` 命令遵�
 - 对你某个仓库的修复在本地分支（`orbix/night/<date>-<task>`）的 git worktree 中进行；Orbix 从不推送它。检查点提交和 worktree 会跳过你的 git 钩子，所以合并前先在该分支上运行你的检查。
 - `orbix night serve` 只监听 `127.0.0.1`，不存储任何东西。
 
+## 程序恢复提示经过 token 校验
+
+Orbix 接收 [OSC 7577 Program Resume](https://www.superlogical.com/rex/docs/build/program-resume) 报告：程序声明可将自己恢复的命令，Orbix 为每个窗格保留最后一条有效报告作为 `resume_hint`。原始输出无法注册提示。每个窗格都有自己的随机 `OSC7577_TOKEN`，报告必须携带用它计算出的 `mac`，且与时钟相差超过 60 秒的报告会被忽略，因此 `cat` 文件或 `ssh` 会话无法植入恢复命令。协议声明的信任边界是用户账户：同一用户的其他程序可以读取 token。当服务器以 root 运行时，按照规范建议，除非设置了 `ORBIX_OSC7577_ALLOW_ELEVATED`，否则 Orbix 不会设置 token。
+
+
 ## 哪些数据会离开本机
 
 `orbix` 运行时没有遥测，也没有分析端点。

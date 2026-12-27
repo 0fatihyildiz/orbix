@@ -715,6 +715,7 @@ mod tests {
             agent_session: None,
             scroll,
             revision: 0,
+            resume_hint: None,
         }
     }
 

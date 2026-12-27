@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::common::{AgentStatus, ReadFormat, ReadSource, SplitDirection};
+use super::panes::ResumeHintInfo;
 use crate::cli::agent::bindings;
 use crate::cli::projection::{
     boolean, choices, cli_params, optional_text, parse_choice, Field, Input,
@@ -477,6 +478,9 @@ pub struct AgentInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground_cwd: Option<String>,
     pub revision: u64,
+    /// The last accepted OSC 7577 resume report of the agent's pane, when any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_hint: Option<ResumeHintInfo>,
 }
 
 /// One supported interactive agent kind and how it selects a model.

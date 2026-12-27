@@ -870,6 +870,17 @@
                 "null"
               ]
             },
+            "resume_hint": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/event/$defs/ResumeHintInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last accepted OSC 7577 resume report, when the pane's program sent one."
+            },
             "revision": {
               "format": "uint64",
               "minimum": 0,
@@ -1081,6 +1092,41 @@
             "offset_from_bottom",
             "max_offset_from_bottom",
             "viewport_rows"
+          ],
+          "type": "object"
+        },
+        "ResumeHintInfo": {
+          "description": "The last accepted OSC 7577 resume report of a pane: its `argv`, `pid`, `time`, and when\nOrbix received it. Never the token.",
+          "properties": {
+            "argv": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "pid": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "received_at": {
+              "description": "When Orbix accepted the report, in milliseconds since the epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "time": {
+              "description": "The report's `time`, in seconds since the epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "argv",
+            "pid",
+            "time",
+            "received_at"
           ],
           "type": "object"
         },
@@ -7571,6 +7617,17 @@
             "pane_id": {
               "type": "string"
             },
+            "resume_hint": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/ResumeHintInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last accepted OSC 7577 resume report of the agent's pane, when any."
+            },
             "revision": {
               "format": "uint64",
               "minimum": 0,
@@ -9353,6 +9410,17 @@
                 "string",
                 "null"
               ]
+            },
+            "resume_hint": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/ResumeHintInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last accepted OSC 7577 resume report, when the pane's program sent one."
             },
             "revision": {
               "format": "uint64",
@@ -12222,6 +12290,41 @@
               "type": "object"
             }
           ]
+        },
+        "ResumeHintInfo": {
+          "description": "The last accepted OSC 7577 resume report of a pane: its `argv`, `pid`, `time`, and when\nOrbix received it. Never the token.",
+          "properties": {
+            "argv": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "pid": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "received_at": {
+              "description": "When Orbix accepted the report, in milliseconds since the epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "time": {
+              "description": "The report's `time`, in seconds since the epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "argv",
+            "pid",
+            "time",
+            "received_at"
+          ],
+          "type": "object"
         },
         "ServerCapabilities": {
           "properties": {

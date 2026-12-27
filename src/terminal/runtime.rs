@@ -59,6 +59,17 @@ impl TerminalRuntime {
         self.0.latest_program_status_report()
     }
 
+    /// Arms OSC 7577 reports on a test runtime, whose pane was never spawned.
+    #[cfg(test)]
+    pub(crate) fn test_set_resume_token(&self, token: Option<String>) {
+        self.0.test_set_resume_token(token)
+    }
+
+    /// The last accepted OSC 7577 resume report of this pane, when any.
+    pub(crate) fn resume_hint(&self) -> Option<std::sync::Arc<crate::resume_hint::ResumeHint>> {
+        self.0.resume_hint()
+    }
+
     #[cfg(unix)]
     pub fn handoff_history_ansi(&self) -> Option<String> {
         self.0.handoff_history_ansi()

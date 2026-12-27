@@ -555,6 +555,7 @@ impl App {
             cwd: pane.cwd,
             foreground_cwd: pane.foreground_cwd,
             revision: pane.revision,
+            resume_hint: pane.resume_hint,
         })
     }
 
@@ -572,7 +573,7 @@ impl App {
     }
 }
 
-fn available_shell_name(runtime: &crate::terminal::TerminalRuntime) -> Option<String> {
+pub(super) fn available_shell_name(runtime: &crate::terminal::TerminalRuntime) -> Option<String> {
     #[cfg(test)]
     if runtime.child_pid().is_none() {
         return Some("sh".into());
@@ -849,6 +850,129 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    fn osc_7577(argv: &[&str], token: &str, pid: u32) -> Vec<u8> {
+        use base64::Engine as _;
+        use sha2::{Digest, Sha256};
+
+        let args = argv
+            .iter()
+            .map(|arg| base64::engine::general_purpose::STANDARD.encode(arg))
+            .collect::<Vec<_>>()
+            .join(",");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_secs())
+            .unwrap_or(0);
+        let body = format!("pid={pid}:time={now}:argv={args}");
+        let mut hasher = Sha256::new();
+        hasher.update(body.as_bytes());
+        hasher.update(b":");
+        hasher.update(token.as_bytes());
+        let mac: String = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!("\x1b]7577;{body}:mac={mac}\x1b\\").into_bytes()
+    }
+
+    fn osc_7577_clear(token: &str, pid: u32) -> Vec<u8> {
+        use sha2::{Digest, Sha256};
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_secs())
+            .unwrap_or(0);
+        let body = format!("pid={pid}:time={now}:clear=1");
+        let mut hasher = Sha256::new();
+        hasher.update(body.as_bytes());
+        hasher.update(b":");
+        hasher.update(token.as_bytes());
+        let mac: String = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!("\x1b]7577;{body}:mac={mac}\x1b\\").into_bytes()
+    }
+
+    #[tokio::test]
+    async fn pane_output_captures_only_verified_osc_7577_hints() {
+        let (app, _pane_id, _bytes) = app_with_shell_pane();
+        let root = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = app.state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        let token = "unit-test-osc7577-token-0123456789";
+        let report = osc_7577(&["/opt/bin/mytool", "--resume", "s1"], token, 4242);
+
+        // Without a token (an imported handoff runtime, or Orbix running elevated) every
+        // report is refused.
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_process_pty_bytes(&report);
+        assert!(app.pane_info(0, root).unwrap().resume_hint.is_none());
+
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_set_resume_token(Some(token.into()));
+        let wrong_mac = osc_7577(&["/opt/bin/mytool"], "another-token-value-0123456789", 4242);
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_process_pty_bytes(&wrong_mac);
+        assert!(
+            app.pane_info(0, root).unwrap().resume_hint.is_none(),
+            "a report with the wrong token's mac is ignored"
+        );
+
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_process_pty_bytes(&report);
+        let info = app.pane_info(0, root).unwrap();
+        let hint = info
+            .resume_hint
+            .as_ref()
+            .expect("a verified report is stored");
+        assert_eq!(hint.argv, ["/opt/bin/mytool", "--resume", "s1"]);
+        assert_eq!(hint.pid, 4242);
+        assert!(hint.received_at > 0);
+
+        // Last write wins: a verified report from another owner replaces the hint; a clear
+        // only ever removes the record of the owner that sent it.
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_process_pty_bytes(&osc_7577(&["other"], token, 5));
+        assert_eq!(
+            app.pane_info(0, root)
+                .unwrap()
+                .resume_hint
+                .map(|hint| hint.argv),
+            Some(vec!["other".to_string()])
+        );
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_process_pty_bytes(&osc_7577_clear(token, 4242));
+        assert_eq!(
+            app.pane_info(0, root)
+                .unwrap()
+                .resume_hint
+                .map(|hint| hint.argv),
+            Some(vec!["other".to_string()]),
+            "a clear only removes the record of the owner that sent it"
+        );
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_process_pty_bytes(&osc_7577_clear(token, 5));
+        assert!(app.pane_info(0, root).unwrap().resume_hint.is_none());
     }
 
     #[tokio::test]

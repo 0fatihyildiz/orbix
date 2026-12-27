@@ -192,6 +192,32 @@ pub(crate) fn local_stream_peer_description(_stream: &crate::ipc::LocalStream) -
     None
 }
 
+/// Whether this process runs with elevated rights. OSC 7577 reports are not accepted then,
+/// as the spec recommends without an explicit opt-in.
+#[cfg(unix)]
+pub(crate) fn running_elevated() -> bool {
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn running_elevated() -> bool {
+    // Elevation detection is not wired on Windows; reports are accepted.
+    false
+}
+
+/// Fills `buffer` from the operating system's random source, for per-pane secrets.
+#[cfg(unix)]
+pub(crate) fn random_bytes(buffer: &mut [u8]) -> std::io::Result<()> {
+    use std::io::Read as _;
+
+    std::fs::File::open("/dev/urandom")?.read_exact(buffer)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn random_bytes(buffer: &mut [u8]) -> std::io::Result<()> {
+    windows::fill_random_bytes(buffer)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signal {
     Hangup,

@@ -652,6 +652,9 @@ workspace の get/list 応答は結果の `tokens` マップを公開し、ス�
 
 フックが順不同で更新を送る可能性がある場合は `seq` を使ってください。同じ `source` について、最後に受理されたシーケンス以下のシーケンス番号を持つ報告は、API には受理されますがペイン状態には無視されます。ペインまたはワークスペースが存続する間、シーケンス付きトークン報告を送れる異なるソースは最大 32 個です。クリアや失効でもそのソース枠は解放されません。
 
+プログラムは [OSC 7577 Program Resume プロトコル](https://www.superlogical.com/rex/docs/build/program-resume) で自分を再開する方法を Orbix に伝えられます。Orbix は起動する各ペインに新しい `OSC7577_TOKEN` を設定します（`[A-Za-z0-9_-]` 32 文字。Orbix 自身の環境のトークンは使わず、サーバーが root で動く場合は `ORBIX_OSC7577_ALLOW_ELEVATED` がない限り設定しません）。レポート `ESC ] 7577 ; pid=<pid>:time=<unix-seconds>:argv=<base64>,<base64>…:mac=<hex>` は、`mac` が `:mac=` より前の本文、`:`、ペインのトークンを連結したものの SHA-256 であり、`time` がサーバー時計から 60 秒以内のときだけ受け入れます。それ以外は保存済みのレコードに触れず無視されます。受け入れられたレポートはペインの以前のものを置き換え（後勝ち）、同じ `pid` の `clear=1` が取り除きます。保存されたレポートは `pane.list`、`pane.get`、`pane.current` の各ペインと、`agent.get`、`agent.list` に `resume_hint`（`argv`、`pid`、`time`、`received_at`）として公開されます。トークンは決して含まれません。Orbix がヒントを勝手に実行することはありません。
+
+
 ## イベント購読
 
 長寿命のストリームが必要なときはイベントを購読します:

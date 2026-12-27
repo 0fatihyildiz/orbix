@@ -89,6 +89,11 @@ Approval, sandbox, and auto-approve settings belong to each agent and are passed
 - A fix to one of your repositories is made in a git worktree on a local branch (`orbix/night/<date>-<task>`); Orbix never pushes it. Checkpoint commits and the worktree skip your git hooks, so run your checks on the branch before merging it.
 - `orbix night serve` listens on `127.0.0.1` only and stores nothing.
 
+## Program resume hints are token-checked
+
+Orbix receives [OSC 7577 Program Resume](https://www.superlogical.com/rex/docs/build/program-resume) reports: a program states the command that would bring it back, and Orbix keeps the last valid one per pane as `resume_hint`. Raw output cannot register one. Every pane gets its own random `OSC7577_TOKEN`, a report must carry a `mac` computed with it, and a report more than 60 seconds from the clock is ignored, so `cat`ting a file or an `ssh` session cannot plant a resume command. The protocol's stated trust boundary is the user account: other programs of the same user can read the token. When the server runs as root, Orbix does not set the token unless `ORBIX_OSC7577_ALLOW_ELEVATED` is set, as the spec recommends.
+
+
 ## What leaves the machine
 
 The `orbix` runtime has no telemetry and no analytics endpoint.

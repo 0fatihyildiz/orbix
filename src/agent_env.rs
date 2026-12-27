@@ -37,6 +37,8 @@ pub(crate) const PASSTHROUGH_NAMES: &[&str] = &[
     "NO_COLOR",
     "FORCE_COLOR",
     "DO_NOT_TRACK",
+    // Per-pane OSC 7577 token, so a resumed program can report its resume command again.
+    "OSC7577_TOKEN",
     // Windows process basics that PowerShell children and Node-based agents need.
     "SystemRoot",
     "WINDIR",

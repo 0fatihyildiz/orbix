@@ -2379,6 +2379,15 @@ impl PaneRuntime {
         self.terminal.latest_program_status_report()
     }
 
+    pub(crate) fn resume_hint(&self) -> Option<std::sync::Arc<crate::resume_hint::ResumeHint>> {
+        self.terminal.resume_hint()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_resume_token(&self, token: Option<String>) {
+        self.terminal.set_resume_token(token)
+    }
+
     #[cfg(unix)]
     pub fn handoff_history_ansi(&self) -> Option<String> {
         if self.terminal.alternate_screen_active() {
@@ -2772,7 +2781,12 @@ impl PaneRuntime {
         agent_detection: AgentDetection,
     ) -> std::io::Result<Self> {
         crate::logging::pane_spawn_started(pane_id.raw(), rows, cols, scrollback_limit_bytes);
-
+        // Every pane gets its own OSC 7577 token, replacing any token Orbix itself inherited.
+        let mut cmd = cmd;
+        let resume_token = crate::resume_hint::generate_token();
+        if let Some(token) = &resume_token {
+            cmd.env(crate::resume_hint::TOKEN_ENV_VAR, token);
+        }
         let (response_tx, _response_rx) = mpsc::channel::<Bytes>(1);
         let mut terminal = crate::ghostty::Terminal::new(cols, rows, scrollback_limit_bytes)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -2787,6 +2801,7 @@ impl PaneRuntime {
         pane_terminal.set_windows_powershell_prompt_cwd_reporting(
             initial_state.windows_powershell_prompt_cwd_reporting,
         );
+        pane_terminal.set_resume_token(resume_token);
         if let Some(ansi) = initial_state.history_ansi {
             pane_terminal.seed_history_ansi(ansi);
         }

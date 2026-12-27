@@ -220,6 +220,10 @@ pub(crate) struct GhosttyPaneCore {
     pub child_default_background_changed: bool,
     pub osc_debug_tracker: OscDebugTracker,
     pub agent_osc_state: AgentOscStateTracker,
+    /// Per-pane `OSC7577_TOKEN`; `None` refuses every resume report.
+    pub resume_token: Option<String>,
+    /// The last accepted OSC 7577 report, shared with the runtime handle.
+    pub resume_hint: Option<std::sync::Arc<crate::resume_hint::ResumeHint>>,
     decscusr_tracker: DecscusrTracker,
     cursor_settle_state: CursorPositionSettleState,
     windows_powershell_prompt_cwd_reporting: bool,
@@ -291,6 +295,15 @@ impl PaneTerminal {
     #[cfg(unix)]
     pub(super) fn latest_program_status_report(&self) -> Option<ProgramStatusReport> {
         self.program_status.lock().ok()?.latest
+    }
+
+    pub(super) fn resume_hint(&self) -> Option<std::sync::Arc<crate::resume_hint::ResumeHint>> {
+        self.ghostty.resume_hint()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_resume_token(&self, token: Option<String>) {
+        self.ghostty.set_resume_token(token)
     }
 
     pub(super) fn accept_reported_shell_return(&self, observed_at: Instant) -> bool {
@@ -1278,6 +1291,8 @@ impl GhosttyPaneTerminal {
                 child_default_background_changed: false,
                 osc_debug_tracker: OscDebugTracker::default(),
                 agent_osc_state: AgentOscStateTracker::default(),
+                resume_token: None,
+                resume_hint: None,
                 decscusr_tracker: DecscusrTracker::default(),
                 cursor_settle_state: CursorPositionSettleState::default(),
                 windows_powershell_prompt_cwd_reporting: false,
@@ -1291,6 +1306,17 @@ impl GhosttyPaneTerminal {
         if let Ok(mut core) = self.core.lock() {
             core.windows_powershell_prompt_cwd_reporting = enabled;
         }
+    }
+
+    /// Arms OSC 7577 reports for this pane with a fresh token; `None` keeps them refused.
+    pub(super) fn set_resume_token(&self, token: Option<String>) {
+        if let Ok(mut core) = self.core.lock() {
+            core.resume_token = token;
+        }
+    }
+
+    pub fn resume_hint(&self) -> Option<std::sync::Arc<crate::resume_hint::ResumeHint>> {
+        self.core.lock().ok()?.resume_hint.clone()
     }
 
     pub fn apply_host_terminal_theme(&self, theme: crate::terminal_theme::TerminalTheme) {
@@ -1501,6 +1527,7 @@ impl GhosttyPaneTerminal {
             )
             .collect();
         let program_status_reports = core.agent_osc_state.take_status_reports();
+        let resume_reports = core.agent_osc_state.take_resume_reports();
         let synchronized_output_before = core
             .terminal
             .mode_get(crate::ghostty::MODE_SYNCHRONIZED_OUTPUT)
@@ -1513,6 +1540,26 @@ impl GhosttyPaneTerminal {
             in_progress_default_color_event,
             &mut terminal_responses,
         );
+        if !resume_reports.is_empty() {
+            // Checked here, where the pane token lives; a report that fails the `mac` or
+            // `time` check leaves the stored hint untouched.
+            let now = std::time::SystemTime::now();
+            let token = core.resume_token.clone();
+            for report in resume_reports {
+                match crate::resume_hint::accept(
+                    report,
+                    token.as_deref(),
+                    now,
+                    core.resume_hint.as_deref(),
+                ) {
+                    Some(crate::resume_hint::ResumeUpdate::Set(hint)) => {
+                        core.resume_hint = Some(std::sync::Arc::new(hint));
+                    }
+                    Some(crate::resume_hint::ResumeUpdate::Clear) => core.resume_hint = None,
+                    None => {}
+                }
+            }
+        }
         let terminal_bells = core.terminal.take_bell_count();
         let clipboard_writes = core.terminal.take_clipboard_writes();
         let reported_cwd = core

@@ -648,6 +648,9 @@ workspace 的 get/list 响应会公开生成的 `tokens` 映射,空间侧边栏�
 
 钩子可能乱序发送更新时,使用 `seq`。对同一 `source`,序号小于等于最后接受序号的上报会被 API 接受,但被窗格状态忽略。每个窗格或工作区在其生命周期内最多接受来自 32 个不同来源的带序号令牌上报;清除或过期不会释放这些来源名额。
 
+程序可以通过 [OSC 7577 Program Resume 协议](https://www.superlogical.com/rex/docs/build/program-resume) 告知 Orbix 如何将自己恢复。Orbix 为它启动的每个窗格设置一个新的 `OSC7577_TOKEN`（32 个 `[A-Za-z0-9_-]` 字符；绝不使用 Orbix 自身环境中的 token；当服务器以 root 运行时，除非设置了 `ORBIX_OSC7577_ALLOW_ELEVATED`，否则不会设置）。报告 `ESC ] 7577 ; pid=<pid>:time=<unix-seconds>:argv=<base64>,<base64>…:mac=<hex>` 仅在 `mac` 等于 `:mac=` 之前的正文、一个 `:` 和窗格 token 拼接后的 SHA-256，且 `time` 与服务器时钟相差 60 秒以内时才会被接受；其他任何情况都会被忽略，且不会改动已保存的记录。被接受的报告会替换窗格之前的记录（后写覆盖），来自同一 `pid` 的 `clear=1` 会将其移除。保存的报告以 `resume_hint`（`argv`、`pid`、`time`、`received_at`）的形式随 `pane.list`、`pane.get`、`pane.current` 中的每个窗格以及 `agent.get`、`agent.list` 一起暴露；它绝不包含 token。Orbix 绝不会自行运行提示。
+
+
 ## 事件订阅
 
 需要长期数据流时订阅事件:

@@ -365,6 +365,16 @@ impl App {
             scroll: None,
             revision: terminal.revision,
             grants,
+            resume_hint: self
+                .state
+                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+                .and_then(|runtime| runtime.resume_hint())
+                .map(|hint| crate::api::schema::ResumeHintInfo {
+                    argv: hint.argv.clone(),
+                    pid: hint.pid,
+                    time: hint.time,
+                    received_at: hint.received_at_ms,
+                }),
         })
     }
 
