@@ -130,6 +130,14 @@ fn mutating_requests_are_journaled_redacted_and_chained() {
     assert!(records[0].get("error").is_none());
     assert!(!fs::read_to_string(&journal).unwrap().contains("abc123def"));
 
+    let verify = run_cli_json_with_env(&socket_path, &["audit", "verify", "--json"], &envs);
+    assert_eq!(verify["id"], "cli:audit:verify");
+    assert_eq!(verify["ok"], true);
+    assert_eq!(verify["count"], 4);
+    assert_eq!(verify["path"], journal.display().to_string());
+    assert!(verify.get("error").is_none());
+    assert!(verify["first_ts"].as_u64() <= verify["last_ts"].as_u64());
+
     let tail_text = run_cli_with_env(&socket_path, &["audit", "tail", "-n", "1"], &envs);
     assert!(tail_text.status.success());
     let text = String::from_utf8_lossy(&tail_text.stdout);
@@ -141,5 +149,77 @@ fn mutating_requests_are_journaled_redacted_and_chained() {
     );
     assert!(text.contains("{\"pane_id\":\"w999-1\"}"), "{text}");
 
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
+fn verify_reports_the_first_broken_record() {
+    let base = unique_test_dir();
+    let socket_path = base.join("runtime").join("orbix.sock");
+    let orbix = spawn(&base, &socket_path);
+    let envs = envs(&base);
+    let envs = as_envs(&envs);
+    // No journal yet: an absent file is a valid empty chain.
+    let empty = run_cli_with_env(&socket_path, &["audit", "verify"], &envs);
+    assert!(empty.status.success());
+    let missing = run_cli_with_env(&socket_path, &["audit", "status"], &envs);
+    assert!(missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stdout).contains("no audit journal"));
+
+    run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let split = run_cli_json(
+        &socket_path,
+        &["pane", "split", "--direction", "right", "--no-focus"],
+    );
+    let new_pane = split["result"]["pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    run_cli_json(&socket_path, &["pane", "rename", &new_pane, "work"]);
+    let journal = journal_path(&base);
+    let original = fs::read_to_string(&journal).unwrap();
+    assert_eq!(original.lines().count(), 3);
+
+    // One byte changed in the third record.
+    let tampered = original.replacen("\"pane.rename\"", "\"pane.renamf\"", 1);
+    assert_eq!(tampered.len(), original.len());
+    fs::write(&journal, &tampered).unwrap();
+    let verify = run_cli_with_env(&socket_path, &["audit", "verify", "--json"], &envs);
+    assert_eq!(verify.status.code(), Some(1));
+    assert!(verify.stdout.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&verify.stderr).unwrap();
+    assert_eq!(report["id"], "cli:audit:verify");
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["broken_seq"], 3);
+    assert_eq!(report["count"], 2);
+    assert_eq!(report["error"]["code"], "audit_chain_broken");
+    assert!(report["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("record 3: hash"));
+
+    // A record removed in the middle.
+    let lines: Vec<&str> = original.lines().collect();
+    fs::write(&journal, format!("{}\n{}\n", lines[0], lines[2])).unwrap();
+    let verify = run_cli_with_env(&socket_path, &["audit", "verify"], &envs);
+    assert_eq!(verify.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&verify.stderr).contains("expected seq 2, found 3"));
+
+    // Restored.
+    fs::write(&journal, &original).unwrap();
+    let verify = run_cli_with_env(&socket_path, &["audit", "verify", "--json"], &envs);
+    assert_eq!(verify.status.code(), Some(0));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&verify.stdout).unwrap()["count"],
+        3
+    );
+
+    let usage = run_cli_with_env(&socket_path, &["audit", "tail", "-n", "0"], &envs);
+    assert_eq!(usage.status.code(), Some(2));
+    let usage = run_cli_with_env(&socket_path, &["audit", "bogus"], &envs);
+    assert_eq!(usage.status.code(), Some(2));
     cleanup_spawned_orbix(orbix, base);
 }

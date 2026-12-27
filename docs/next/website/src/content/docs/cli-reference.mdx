@@ -162,6 +162,7 @@ orbix server reload-agent-manifests
 
 ```bash
 orbix audit tail [-n N] [--json]
+orbix audit verify [--json]
 orbix audit status [--json]
 ```
 
@@ -173,7 +174,7 @@ Every mutating socket method — panes, agents, keystrokes, layout, workspaces, 
 
 `seq` counts from 1. `actor` is `user`, the calling pane (`ORBIX_PANE_ID`) with its agent name when the server knows it, or a token. `params` is redacted: secrets become `[redacted]`, and prompts, messages, and commands are stored as `{redacted_preview, length, sha256}`, never in full. `outcome` is `ok` or `error`, with the error `code` when it failed. `hash` is `sha256(prev_hash || canonical_json(record without hash))`, so the records form a chain.
 
-`audit tail` prints the last N records (default 20) as text, or the records as a JSON array with `--json`. `audit status` shows the path, size, record count, and last record. The commands read the file on the machine they run on and refuse `--machine`. Reads, waits, and the `pane report-*` methods panes send are not journaled, and a failed append is logged without failing the request.
+`audit tail` prints the last N records (default 20) as text, or the records as a JSON array with `--json`. `audit verify` walks the chain: it exits 0 with the record count and time span, or exits 1 with `audit_chain_broken` and the first bad `seq` when a record was edited, inserted, reordered, or deleted in the middle. `audit status` shows the path, size, record count, and last record. The commands read the file on the machine they run on and refuse `--machine`. Reads, waits, and the `pane report-*` methods panes send are not journaled, and a failed append is logged without failing the request.
 
 ## Notifications
 

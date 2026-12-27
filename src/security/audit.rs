@@ -94,6 +94,23 @@ pub struct Record {
     pub hash: String,
 }
 
+/// What [`verify`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verification {
+    /// Records read before the chain broke, or all of them.
+    pub count: u64,
+    pub first_ts: Option<u64>,
+    pub last_ts: Option<u64>,
+    pub broken: Option<Broken>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Broken {
+    /// `seq` of the first bad record.
+    pub seq: u64,
+    pub reason: String,
+}
+
 #[derive(Default)]
 struct ChainState {
     seq: u64,
@@ -253,6 +270,73 @@ fn read_tail(path: &Path) -> io::Result<Option<(u64, String)>> {
     Ok(None)
 }
 
+/// Walks the chain in `path`. An absent file is a valid empty journal.
+pub fn verify(path: &Path) -> io::Result<Verification> {
+    let mut verification = Verification {
+        count: 0,
+        first_ts: None,
+        last_ts: None,
+        broken: None,
+    };
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(verification),
+        Err(err) => return Err(err),
+    };
+    let mut expected_seq = 1_u64;
+    let mut prev_hash = GENESIS_HASH.to_string();
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let broken = |reason: String| Broken {
+            seq: expected_seq,
+            reason,
+        };
+        let record: Record = match serde_json::from_str(&line) {
+            Ok(record) => record,
+            Err(err) => {
+                verification.broken = Some(broken(format!(
+                    "record {expected_seq} is not a valid record: {err}"
+                )));
+                return Ok(verification);
+            }
+        };
+        let body = &record.body;
+        if body.seq != expected_seq {
+            verification.broken = Some(broken(format!(
+                "expected seq {expected_seq}, found {}",
+                body.seq
+            )));
+            return Ok(verification);
+        }
+        if body.prev_hash != prev_hash {
+            verification.broken = Some(broken(format!(
+                "prev_hash {} does not match the previous record's hash {}",
+                body.prev_hash, prev_hash
+            )));
+            return Ok(verification);
+        }
+        let computed = body.compute_hash();
+        if computed != record.hash {
+            verification.broken = Some(broken(format!(
+                "hash {} does not match the record's content (computed {computed})",
+                record.hash
+            )));
+            return Ok(verification);
+        }
+        if verification.first_ts.is_none() {
+            verification.first_ts = Some(body.ts);
+        }
+        verification.last_ts = Some(body.ts);
+        verification.count = body.seq;
+        prev_hash = record.hash;
+        expected_seq += 1;
+    }
+    Ok(verification)
+}
+
 /// The last `limit` records, oldest first.
 pub fn tail(path: &Path, limit: usize) -> io::Result<Vec<Record>> {
     if limit == 0 {
@@ -341,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn records_form_a_hash_chain() {
+    fn records_form_a_hash_chain_that_verifies() {
         let (journal, path) = journal("chain");
         journal.append(Actor::User, "pane.split", params(), Outcome::Ok, None);
         journal.append(
@@ -380,6 +464,10 @@ mod tests {
         )));
         assert_eq!(line.matches('"').count() % 2, 0);
 
+        let verified = verify(&path).unwrap();
+        assert_eq!(verified.count, 2);
+        assert_eq!(verified.broken, None);
+        assert!(verified.first_ts.unwrap() <= verified.last_ts.unwrap());
         assert_eq!(status(&path).unwrap().unwrap().records, 2);
         assert_eq!(
             status(&path).unwrap().unwrap().last.unwrap().hash,
@@ -399,6 +487,45 @@ mod tests {
         assert_eq!(records.len(), 2);
         assert_eq!(records[1].body.seq, 2);
         assert_eq!(records[1].body.prev_hash, records[0].hash);
+        assert_eq!(verify(&path).unwrap().broken, None);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn tampering_breaks_the_chain_at_the_edited_record() {
+        let (journal, path) = journal("tamper");
+        for seq in 0..4 {
+            journal.append(
+                Actor::User,
+                &format!("method{seq}"),
+                params(),
+                Outcome::Ok,
+                None,
+            );
+        }
+        let original = std::fs::read_to_string(&path).unwrap();
+
+        // One byte of a method name changes.
+        let tampered = original.replacen("method1", "method2", 1);
+        std::fs::write(&path, &tampered).unwrap();
+        let verified = verify(&path).unwrap();
+        assert_eq!(verified.count, 1);
+        assert_eq!(verified.broken.as_ref().unwrap().seq, 2);
+        assert!(verified.broken.as_ref().unwrap().reason.contains("hash"));
+
+        // A record deleted in the middle.
+        let lines: Vec<&str> = original.lines().collect();
+        std::fs::write(&path, format!("{}\n{}\n", lines[0], lines[2])).unwrap();
+        assert_eq!(verify(&path).unwrap().broken.unwrap().seq, 2);
+
+        // The genesis prev_hash.
+        std::fs::write(&path, original.replacen(GENESIS_HASH, &"0".repeat(63), 1)).unwrap();
+        assert_eq!(verify(&path).unwrap().broken.unwrap().seq, 1);
+
+        // Restored.
+        std::fs::write(&path, &original).unwrap();
+        assert_eq!(verify(&path).unwrap().broken, None);
+        assert_eq!(verify(&path).unwrap().count, 4);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -407,6 +534,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("orbix-audit-{}-absent", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join(JOURNAL_FILE_NAME);
+        assert_eq!(verify(&path).unwrap().count, 0);
         assert!(status(&path).unwrap().is_none());
         assert!(tail(&path, 5).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);

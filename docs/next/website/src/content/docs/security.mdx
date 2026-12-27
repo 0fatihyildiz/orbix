@@ -26,7 +26,7 @@ Never run one Orbix server for several users. Each user runs their own server, a
 
 Every api request that changes what runs or where — panes, agents, keystrokes, layout, workspaces, tabs, worktrees, plugins, integrations, tokens, `server.stop` — is appended to `audit.jsonl` in the state directory as one hash-chained line: who asked (`user`, the calling pane and its agent, or a token), the method, a redacted summary of the parameters, and the outcome.
 
-- Each record's `hash` is `sha256(prev_hash || record)`, so an edited, inserted, or reordered record breaks the chain at a known point.
+- Each record's `hash` is `sha256(prev_hash || record)`, so `orbix audit verify` detects an edited, inserted, or reordered record and reports the first bad one. Truncating the file at the end is not detectable: nothing outside the file anchors its length.
 - Secrets are redacted before anything is written, and prompts, messages, and commands are stored only as a short preview, a length, and a digest. The match is pattern-based and does not catch everything.
 - A failed write is logged and never fails the request, so a journal that stops early means records are missing, not that nothing happened.
 - Reads, waits, and the agent state reports panes send are not recorded.

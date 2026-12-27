@@ -1,15 +1,16 @@
-//! `orbix audit tail|status`: read the hash-chained journal the server keeps
-//! under the state directory. The commands read the file directly, so they
-//! describe the machine they run on, not a `--machine` target.
+//! `orbix audit tail|verify|status`: read the hash-chained journal the server
+//! keeps under the state directory. The commands read the file directly, so
+//! they describe the machine they run on, not a `--machine` target.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::security::audit::{self, Record};
+use crate::security::audit::{self, Record, Verification};
 
+const VERIFY_ID: &str = "cli:audit:verify";
 const DEFAULT_TAIL_LINES: usize = 20;
-const USAGE: &str = "usage: orbix audit tail [-n N] [--json] | status [--json]";
+const USAGE: &str = "usage: orbix audit tail [-n N] [--json] | verify [--json] | status [--json]";
 
 pub(super) fn run_audit_command(args: &[String]) -> std::io::Result<i32> {
     if crate::cli::target::is_remote() {
@@ -24,11 +25,13 @@ pub(super) fn run_audit_command(args: &[String]) -> std::io::Result<i32> {
     };
     match subcommand {
         "tail" => tail(&args[1..]),
+        "verify" => verify(&args[1..]),
         "status" => status(&args[1..]),
         "help" | "--help" | "-h" => {
             eprintln!("{USAGE}");
             eprintln!();
             eprintln!("  tail    print the last N journal records (default {DEFAULT_TAIL_LINES})");
+            eprintln!("  verify  walk the hash chain; exit 1 with audit_chain_broken at the first bad record");
             eprintln!("  status  show the journal path, size, and last record");
             eprintln!();
             eprintln!("  --json  print JSON");
@@ -106,6 +109,50 @@ fn tail(args: &[String]) -> std::io::Result<i32> {
     Ok(0)
 }
 
+fn verify(args: &[String]) -> std::io::Result<i32> {
+    let flags = match parse_flags(args, false) {
+        Ok(flags) => flags,
+        Err(error) => return usage_error(error),
+    };
+    let path = journal_path();
+    let verification = audit::verify(&path)?;
+    if let Some(broken) = &verification.broken {
+        let message = format!(
+            "audit chain broken at record {}: {}",
+            broken.seq, broken.reason
+        );
+        if flags.json {
+            eprintln!(
+                "{}",
+                serde_json::to_string(&VerifyReport::broken(
+                    VERIFY_ID,
+                    &path,
+                    &verification,
+                    &message
+                ))?
+            );
+        } else {
+            eprintln!("audit chain broken: {message}");
+            eprintln!("journal: {}", path.display());
+        }
+        return Ok(1);
+    }
+    if flags.json {
+        println!(
+            "{}",
+            serde_json::to_string(&VerifyReport::ok(VERIFY_ID, &path, &verification))?
+        );
+    } else {
+        println!(
+            "ok  {} records  {}  {}",
+            verification.count,
+            span(&verification),
+            path.display()
+        );
+    }
+    Ok(0)
+}
+
 fn status(args: &[String]) -> std::io::Result<i32> {
     let flags = match parse_flags(args, false) {
         Ok(flags) => flags,
@@ -150,6 +197,50 @@ fn status(args: &[String]) -> std::io::Result<i32> {
 }
 
 #[derive(Serialize)]
+struct VerifyReport {
+    id: &'static str,
+    ok: bool,
+    path: String,
+    count: u64,
+    first_ts: Option<u64>,
+    last_ts: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    broken_seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<serde_json::Value>,
+}
+
+impl VerifyReport {
+    fn base(id: &'static str, path: &Path, verification: &Verification) -> Self {
+        Self {
+            id,
+            ok: true,
+            path: path.display().to_string(),
+            count: verification.count,
+            first_ts: verification.first_ts,
+            last_ts: verification.last_ts,
+            broken_seq: None,
+            error: None,
+        }
+    }
+
+    fn ok(id: &'static str, path: &Path, verification: &Verification) -> Self {
+        Self::base(id, path, verification)
+    }
+
+    fn broken(id: &'static str, path: &Path, verification: &Verification, message: &str) -> Self {
+        let mut report = Self::base(id, path, verification);
+        report.ok = false;
+        report.broken_seq = verification.broken.as_ref().map(|broken| broken.seq);
+        report.error = Some(serde_json::json!({
+            "code": "audit_chain_broken",
+            "message": message,
+        }));
+        report
+    }
+}
+
+#[derive(Serialize)]
 struct StatusReport {
     id: String,
     path: String,
@@ -174,6 +265,14 @@ fn timestamp(unix_ms: u64) -> String {
                 .ok()
         })
         .unwrap_or_else(|| unix_ms.to_string())
+}
+
+fn span(verification: &Verification) -> String {
+    match (verification.first_ts, verification.last_ts) {
+        (Some(first), Some(last)) if first == last => timestamp(first),
+        (Some(first), Some(last)) => format!("{} to {}", timestamp(first), timestamp(last)),
+        _ => String::from("no records"),
+    }
 }
 
 fn format_record(record: &Record) -> String {

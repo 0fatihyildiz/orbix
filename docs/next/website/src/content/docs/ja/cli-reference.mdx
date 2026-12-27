@@ -158,6 +158,7 @@ orbix server reload-agent-manifests
 
 ```bash
 orbix audit tail [-n N] [--json]
+orbix audit verify [--json]
 orbix audit status [--json]
 ```
 
@@ -169,7 +170,7 @@ orbix audit status [--json]
 
 `seq` は 1 から数えます。`actor` は `user`、呼び出し元のペイン（`ORBIX_PANE_ID`、サーバーが知っていればエージェント名付き）、またはトークンです。`params` はマスキング済みで、シークレットは `[redacted]` になり、プロンプト・メッセージ・コマンドは `{redacted_preview, length, sha256}` として保存され、全文は保存されません。`outcome` は `ok` か `error` で、失敗時はエラーの `code` を含みます。`hash` は `sha256(prev_hash || canonical_json(hash を除くレコード))` なので、レコードはチェーンを形成します。
 
-`audit tail` は最後の N 件（デフォルト 20）をテキストで、`--json` では JSON 配列で出力します。`audit status` はパス、サイズ、レコード数、最後のレコードを表示します。これらのコマンドは実行したマシン上のファイルを読むため、`--machine` は拒否されます。読み取り、待機、ペインが送る `pane report-*` は記録されず、追記の失敗はログに残るだけでリクエストを失敗させません。
+`audit tail` は最後の N 件（デフォルト 20）をテキストで、`--json` では JSON 配列で出力します。`audit verify` はチェーンを検証し、レコード数と期間を出力して終了コード 0、途中のレコードが編集・挿入・並べ替え・削除されている場合は `audit_chain_broken` と最初に壊れた `seq` を出力して終了コード 1 になります。`audit status` はパス、サイズ、レコード数、最後のレコードを表示します。これらのコマンドは実行したマシン上のファイルを読むため、`--machine` は拒否されます。読み取り、待機、ペインが送る `pane report-*` は記録されず、追記の失敗はログに残るだけでリクエストを失敗させません。
 
 ## 通知
 
