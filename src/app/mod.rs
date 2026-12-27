@@ -747,6 +747,8 @@ impl App {
         app.configure_tab_bar_status(&config.ui.tab_bar_right, &config.ui.tab_bar_right_separator);
         app.configure_window_title(&config.ui.window_title);
         app.refresh_restored_workspace_git_metadata();
+        // Spooled hook mail outlives the server; its pending counts start from disk.
+        app.refresh_pending_mail();
         Ok(app)
     }
 
@@ -810,6 +812,8 @@ impl App {
                 .and_then(|ws| ws.focused_pane_id().map(|pane_id| (idx, pane_id)))
         });
         app.refresh_restored_workspace_git_metadata();
+        // Spooled hook mail outlives the server; its pending counts start from disk.
+        app.refresh_pending_mail();
         Ok(app)
     }
 

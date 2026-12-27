@@ -553,8 +553,7 @@ impl App {
                 .state
                 .pending_mail
                 .get(terminal.id.as_str())
-                .copied()
-                .unwrap_or(0),
+                .map_or(0, |mail| mail.count),
             completion_seq: terminal.last_agent_completion_seq,
             cwd: pane.cwd,
             foreground_cwd: pane.foreground_cwd,

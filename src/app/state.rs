@@ -974,8 +974,9 @@ pub struct AppState {
     pub approvals_policy: crate::config::ApprovalsConfig,
     /// `<state_dir>/mail`: per-pane spools that `--mode hook` writes and hooks take.
     pub mail_spool_dir: std::path::PathBuf,
-    /// Spooled messages per terminal id, since the server started.
-    pub pending_mail: std::collections::HashMap<String, usize>,
+    /// Spooled messages per terminal id: which pane's hook takes them and how
+    /// many wait. Rebuilt from disk at startup and dropped with the terminal.
+    pub pending_mail: std::collections::HashMap<String, crate::app::mail_spool::SpooledMail>,
     /// When each agent became blocked and which dialog was last answered for it.
     pub approvals: crate::approvals::BlockedEpisodes,
     /// `[worktrees] max_per_repo`; `0` is unlimited.

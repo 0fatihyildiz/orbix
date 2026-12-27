@@ -27,6 +27,7 @@ import json
 import os
 import random
 import socket
+import sys
 import time
 
 source = "orbix:claude"
@@ -53,30 +54,32 @@ if "CURSOR_VERSION" in os.environ or "cursor_version" in hook_input:
 hook_event_name = str(hook_input.get("hook_event_name") or "")
 if action == "mail":
     # Take the mail spooled for this pane and hand it to the agent as fenced,
-    # untrusted context. The server empties the spool before answering, so a
-    # message is emitted at most once.
-    request = {
-        "id": f"{source}:mail:{int(time.time() * 1000)}",
-        "method": "agent.mail_take",
-        "params": {},
-        "caller_pane_id": pane_id,
-    }
-    try:
-        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client.settimeout(0.5)
-        client.connect(socket_path)
-        client.sendall((json.dumps(request) + "\n").encode())
-        data = b""
-        while b"\n" not in data:
-            chunk = client.recv(65536)
-            if not chunk:
-                break
-            data += chunk
-        client.close()
-        response = json.loads(data.decode()) if data else {}
-    except Exception:
-        response = {}
-    messages = (response.get("result") or {}).get("messages") or []
+    # untrusted context. The server moves the spool aside and keeps it until this
+    # script acknowledges after printing, so a run that dies in between hands the
+    # same mail out again next time instead of losing it.
+    def mail_request(params):
+        request = {
+            "id": f"{source}:mail:{int(time.time() * 1000)}",
+            "method": "agent.mail_take",
+            "params": params,
+            "caller_pane_id": pane_id,
+        }
+        try:
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            client.settimeout(5.0)
+            client.connect(socket_path)
+            client.sendall((json.dumps(request) + "\n").encode())
+            data = b""
+            while b"\n" not in data:
+                chunk = client.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+            client.close()
+            return json.loads(data.decode()) if data else {}
+        except Exception:
+            return {}
+    messages = (mail_request({}).get("result") or {}).get("messages") or []
     if not messages:
         raise SystemExit(0)
     context = "\n\n".join(str(message.get("fenced_text") or "") for message in messages)
@@ -86,6 +89,8 @@ if action == "mail":
             "additionalContext": context,
         }
     }))
+    sys.stdout.flush()
+    mail_request({"ack": True})
     raise SystemExit(0)
 if hook_event_name != "SessionStart":
     raise SystemExit(0)

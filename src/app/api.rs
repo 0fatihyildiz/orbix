@@ -782,6 +782,7 @@ impl App {
             if update.agent_released {
                 self.state.agent_inboxes.remove(&terminal_id);
                 self.state.approvals.remove(&terminal_id);
+                self.discard_mail_spool(update.ws_idx, update.pane_id);
             } else {
                 if update.state == crate::detect::AgentState::Idle {
                     self.deliver_pending_agent_messages(update.ws_idx, update.pane_id);

@@ -637,11 +637,14 @@ impl AppState {
                         .any(|pane| pane.attached_terminal_id == terminal_id)
                 })
             });
-            if !still_attached
-                && self.terminals.remove(&terminal_id).is_some()
-                && !self.terminal_runtime_shutdowns.contains(&terminal_id)
-            {
-                self.terminal_runtime_shutdowns.push(terminal_id);
+            if !still_attached && self.terminals.remove(&terminal_id).is_some() {
+                // The pane is gone everywhere: its spooled mail, taken or not, goes with it.
+                if let Some(mail) = self.pending_mail.remove(terminal_id.as_str()) {
+                    crate::app::mail_spool::discard(&self.mail_spool_dir, &mail.pane);
+                }
+                if !self.terminal_runtime_shutdowns.contains(&terminal_id) {
+                    self.terminal_runtime_shutdowns.push(terminal_id);
+                }
             }
         }
     }

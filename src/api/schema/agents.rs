@@ -339,12 +339,17 @@ pub struct AgentMailRecord {
     pub mode: String,
 }
 
-/// `agent.mail_take`: a pane's own hook takes the messages waiting for it.
+/// `agent.mail_take`: a pane's own hook takes the messages waiting for it, then
+/// acknowledges them once it has emitted them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentMailTakeParams {
     /// The pane the caller runs in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller_pane_id: Option<String>,
+    /// `true` once the hook emitted the messages it was handed: they are deleted.
+    /// Without it the messages are handed out and kept until acknowledged.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub ack: bool,
 }
 
 /// Who a message came from, derived by the server from the authenticated caller

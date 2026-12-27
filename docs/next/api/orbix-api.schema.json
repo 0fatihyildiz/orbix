@@ -1508,8 +1508,12 @@
           "type": "object"
         },
         "AgentMailTakeParams": {
-          "description": "`agent.mail_take`: a pane's own hook takes the messages waiting for it.",
+          "description": "`agent.mail_take`: a pane's own hook takes the messages waiting for it, then\nacknowledges them once it has emitted them.",
           "properties": {
+            "ack": {
+              "description": "`true` once the hook emitted the messages it was handed: they are deleted.\nWithout it the messages are handed out and kept until acknowledged.",
+              "type": "boolean"
+            },
             "caller_pane_id": {
               "description": "The pane the caller runs in.",
               "type": [

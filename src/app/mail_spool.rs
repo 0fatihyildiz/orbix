@@ -1,21 +1,39 @@
 //! The per-pane mail spool: where `agent send --mode hook` puts a message for
 //! the recipient's own hooks to deliver. One JSON-lines file per pane under
-//! `<state_dir>/mail/`, created `0600`; a hook takes the pending messages and
-//! the file is emptied only after they were read out (write-ahead), so a hook
-//! that dies mid-way leaves the message for its next run.
+//! `<state_dir>/mail/`, created `0600`. A hook takes the pending messages with
+//! `agent.mail_take`, which moves the spool to `<pane>.taking` and answers with
+//! its records; the hook acknowledges with `agent.mail_take {ack: true}` once it
+//! has emitted them, and only then is the `.taking` file removed. A hook that
+//! dies before acknowledging leaves the file, and its next run is handed the
+//! same messages again: mail is never lost, and is handed out again only after
+//! a crash. A pane's spool goes away when the pane closes or its agent is
+//! released.
 
 use std::io::Write;
 use std::path::PathBuf;
 
 use crate::api::schema::AgentMailRecord;
 
+/// What one pane's spool holds, keyed by terminal id: the pane whose hook takes
+/// it, and how many messages wait for that hook.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SpooledMail {
+    pub pane: String,
+    pub count: usize,
+}
+
 /// `<pane id with : replaced by ->.jsonl`: the hooks compute the same name.
 pub(crate) fn spool_file(dir: &std::path::Path, pane_id: &str) -> PathBuf {
     dir.join(format!("{}.jsonl", pane_id.replace(':', "-")))
 }
 
-fn read(dir: &std::path::Path, pane_id: &str) -> Vec<AgentMailRecord> {
-    std::fs::read_to_string(spool_file(dir, pane_id))
+/// The spool a hook has taken but not acknowledged yet.
+fn taking_file(dir: &std::path::Path, pane_id: &str) -> PathBuf {
+    dir.join(format!("{}.taking", pane_id.replace(':', "-")))
+}
+
+fn records_of(path: &std::path::Path) -> Vec<AgentMailRecord> {
+    std::fs::read_to_string(path)
         .map(|text| {
             text.lines()
                 .filter_map(|line| serde_json::from_str(line).ok())
@@ -24,8 +42,12 @@ fn read(dir: &std::path::Path, pane_id: &str) -> Vec<AgentMailRecord> {
         .unwrap_or_default()
 }
 
-/// Appends one record. The line is one `write` on a file opened for append, so
-/// concurrent writers never interleave partial records.
+fn read(dir: &std::path::Path, pane_id: &str) -> Vec<AgentMailRecord> {
+    records_of(&spool_file(dir, pane_id))
+}
+
+/// Appends one record. The record and its newline go to a file opened for
+/// append, so concurrent writers never interleave partial records.
 pub(crate) fn append(
     dir: &std::path::Path,
     pane_id: &str,
@@ -48,22 +70,78 @@ pub(crate) fn append(
     file.flush()
 }
 
-/// How many messages wait in the pane's spool.
-#[cfg(test)]
+/// How many messages wait for the pane's hook: in the spool, or taken by a hook
+/// that has not acknowledged them yet.
 pub(crate) fn pending(dir: &std::path::Path, pane_id: &str) -> usize {
+    read(dir, pane_id).len() + records_of(&taking_file(dir, pane_id)).len()
+}
+
+/// How many messages sit in the spool itself, not yet taken.
+#[cfg(test)]
+fn spooled(dir: &std::path::Path, pane_id: &str) -> usize {
     read(dir, pane_id).len()
 }
 
-/// Takes every pending message: the spool is emptied first, then the messages
-/// are returned to be emitted.
+/// Hands out every message waiting for the pane: those an earlier hook took but
+/// never acknowledged, oldest first, then the spool, which moves to the
+/// `.taking` file in the same step. Nothing is deleted until `ack`.
 pub(crate) fn take(dir: &std::path::Path, pane_id: &str) -> std::io::Result<Vec<AgentMailRecord>> {
     let path = spool_file(dir, pane_id);
-    let messages = read(dir, pane_id);
-    if messages.is_empty() {
-        return Ok(messages);
+    let taking = taking_file(dir, pane_id);
+    let mut messages = records_of(&taking);
+    match std::fs::read(&path) {
+        Ok(spooled) if !spooled.is_empty() => {
+            let mut file = crate::security::open_private_append(&taking)?;
+            if !spooled.starts_with(b"\n") && file.metadata().is_ok_and(|m| m.len() > 0) {
+                // Keep records on separate lines whichever file ends torn.
+                file.write_all(b"\n")?;
+            }
+            file.write_all(&spooled)?;
+            file.flush()?;
+            messages.extend(records_of(&path));
+            std::fs::write(&path, "")?;
+        }
+        _ => {}
     }
-    std::fs::write(&path, "")?;
     Ok(messages)
+}
+
+/// The hook acknowledged what it was handed: the taken messages are gone.
+pub(crate) fn ack(dir: &std::path::Path, pane_id: &str) -> std::io::Result<()> {
+    match std::fs::remove_file(taking_file(dir, pane_id)) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
+/// The pane is gone or its agent was released: its mail goes with it.
+pub(crate) fn discard(dir: &std::path::Path, pane_id: &str) {
+    for path in [spool_file(dir, pane_id), taking_file(dir, pane_id)] {
+        match std::fs::remove_file(&path) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!(path = %path.display(), error = %err, "could not remove a mail spool");
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Every pane id with a spool file or an unacknowledged take under `dir`.
+pub(crate) fn spooled_panes(dir: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let stem = name
+                .strip_suffix(".jsonl")
+                .or_else(|| name.strip_suffix(".taking"))?;
+            Some(stem.replace('-', ":"))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -82,19 +160,26 @@ mod tests {
         }
     }
 
-    #[test]
-    fn records_append_private_and_take_empties_the_spool() {
+    fn temp_dir(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir =
-            std::env::temp_dir().join(format!("orbix-mail-spool-{}-{nanos}", std::process::id()));
+        std::env::temp_dir().join(format!(
+            "orbix-mail-spool-{tag}-{}-{nanos}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn records_append_private_and_take_hands_them_out_until_acked() {
+        let dir = temp_dir("take");
         assert_eq!(pending(&dir, "w1:p2"), 0);
         assert!(take(&dir, "w1:p2").unwrap().is_empty());
         append(&dir, "w1:p2", &record("a")).unwrap();
         append(&dir, "w1:p2", &record("b")).unwrap();
         append(&dir, "w1:p3", &record("c")).unwrap();
+        assert_eq!(spooled(&dir, "w1:p2"), 2);
         assert_eq!(pending(&dir, "w1:p2"), 2);
         let path = spool_file(&dir, "w1:p2");
         assert!(path.ends_with("w1-p2.jsonl"));
@@ -111,8 +196,36 @@ mod tests {
             taken.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
             ["a", "b"]
         );
-        assert_eq!(pending(&dir, "w1:p2"), 0);
+        assert_eq!(spooled(&dir, "w1:p2"), 0, "the spool moved aside");
+        assert_eq!(
+            pending(&dir, "w1:p2"),
+            2,
+            "mail taken but not acknowledged still waits"
+        );
         assert_eq!(pending(&dir, "w1:p3"), 1, "other panes keep their mail");
+        // A hook that dies before acknowledging leaves the mail for its next run.
+        let again = take(&dir, "w1:p2").unwrap();
+        assert_eq!(
+            again.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b"],
+            "an unacknowledged take is handed out again"
+        );
+        append(&dir, "w1:p2", &record("d")).unwrap();
+        let merged = take(&dir, "w1:p2").unwrap();
+        assert_eq!(
+            merged.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b", "d"],
+            "new mail joins the unacknowledged mail, oldest first"
+        );
+        ack(&dir, "w1:p2").unwrap();
+        assert!(
+            take(&dir, "w1:p2").unwrap().is_empty(),
+            "acked mail is gone"
+        );
+        assert_eq!(pending(&dir, "w1:p2"), 0);
+        ack(&dir, "w1:p2").unwrap();
+        assert_eq!(pending(&dir, "w1:p3"), 1, "an ack touches one pane only");
+
         // A torn last line is repaired before the next record.
         use std::io::Write;
         std::fs::OpenOptions::new()
@@ -121,9 +234,32 @@ mod tests {
             .unwrap()
             .write_all(b"{\"id\":")
             .unwrap();
-        append(&dir, "w1:p2", &record("d")).unwrap();
-        assert_eq!(pending(&dir, "w1:p2"), 1);
-        assert_eq!(take(&dir, "w1:p2").unwrap()[0].id, "d");
+        append(&dir, "w1:p2", &record("f")).unwrap();
+        assert_eq!(spooled(&dir, "w1:p2"), 1);
+        assert_eq!(take(&dir, "w1:p2").unwrap()[0].id, "f");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn discard_removes_the_spool_and_the_unacknowledged_take() {
+        let dir = temp_dir("discard");
+        append(&dir, "w1:p2", &record("a")).unwrap();
+        assert_eq!(take(&dir, "w1:p2").unwrap().len(), 1);
+        assert_eq!(pending(&dir, "w1:p2"), 1, "a take alone delivers nothing");
+        append(&dir, "w1:p2", &record("b")).unwrap();
+        append(&dir, "w1:p3", &record("c")).unwrap();
+        assert_eq!(
+            spooled_panes(&dir)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            ["w1:p2".to_owned(), "w1:p3".to_owned()].into()
+        );
+        discard(&dir, "w1:p2");
+        discard(&dir, "w9:p9");
+        assert!(take(&dir, "w1:p2").unwrap().is_empty());
+        assert_eq!(spooled_panes(&dir), ["w1:p3"]);
+        assert_eq!(pending(&dir, "w1:p3"), 1);
+        assert_eq!(pending(&dir, "w1:p2"), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
