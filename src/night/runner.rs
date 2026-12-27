@@ -350,11 +350,16 @@ mod tests {
         let (outcome, tmp) = run("echo ran > out.txt", "p", at(22, 0), &clock);
         assert_eq!(outcome, Outcome::Timeout(at(23, 0)));
         assert!(!tmp.path().join("out.txt").exists());
-        // The tick stops a long run, and the process group goes with it.
+        // The tick stops a long run, and the process group goes with it. The tool
+        // writes its own pid, so the check never matches an unrelated process.
         let tmp = TempDir::new("runner-stop");
+        let tool_pid = tmp.path().join("tool.pid");
         let mut ticks = 0;
         let outcome = invoke(
-            &sh("sleep 30 & wait"),
+            &sh(&format!(
+                "sleep 30 & echo $! > '{}'; wait",
+                tool_pid.display()
+            )),
             &Matcher::new(&[]),
             "p",
             tmp.path(),
@@ -373,15 +378,24 @@ mod tests {
         );
         assert_eq!(outcome, Outcome::Stopped);
         assert!(ticks >= 2);
-        let left = std::process::Command::new("pgrep")
-            .args(["-f", "sleep 30"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
-        assert!(
-            left.is_empty(),
-            "a tool the agent started is still running: {left}"
-        );
+        let tool: libc::pid_t = std::fs::read_to_string(&tool_pid)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let alive = || {
+            // SAFETY: signal 0 only checks that the process exists.
+            unsafe { libc::kill(tool, 0) == 0 }
+        };
+        let mut left = alive();
+        for _ in 0..20 {
+            if !left {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            left = alive();
+        }
+        assert!(!left, "a tool the agent started is still running: {tool}");
         // Ctrl-C: the stop flag ends the run before anything starts.
         let stop = Stop::default();
         stop.stop();
