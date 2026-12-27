@@ -180,7 +180,21 @@ fn writable_directory_does_not_bypass_read_only_config() {
     fs::write(&path, b"original").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
     fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o777)).unwrap();
+    // Root bypasses Unix mode checks. Test the real user path in a child instead, run as
+    // `nobody`: it cannot cross a private ancestor such as a 0700 home directory to reach
+    // the test binary, so the child runs a copy in a directory of the test's own that
+    // anyone may read and cross but only the test may write.
+    let mut bin = Option::<Directory>::None;
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    if unsafe { libc::geteuid() } == 0 {
+        let owned = Directory::new();
+        let exe = owned.0.join("orbix-config-read-only-test");
+        fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        fs::set_permissions(&owned.0, fs::Permissions::from_mode(0o755)).unwrap();
+        child = std::process::Command::new(exe);
+        child.gid(65534).uid(65534);
+        bin = Some(owned);
+    }
     child
         .args([
             "--exact",
@@ -188,11 +202,8 @@ fn writable_directory_does_not_bypass_read_only_config() {
             "--nocapture",
         ])
         .env(CHILD, &path);
-    // Root bypasses Unix mode checks. Test the real user path in a child instead.
-    if unsafe { libc::geteuid() } == 0 {
-        child.gid(65534).uid(65534);
-    }
     let output = child.output().unwrap();
+    drop(bin);
     assert!(output.status.success(), "child failed: {output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("read-only rejection executed"));
     assert_eq!(fs::read(&path).unwrap(), b"original");
