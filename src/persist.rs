@@ -8,6 +8,7 @@ mod io;
 pub mod plugin_registry;
 mod restore;
 mod snapshot;
+pub mod worktree_registry;
 mod writer;
 
 pub use self::io::{clear_history, load, load_history};

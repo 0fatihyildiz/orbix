@@ -872,6 +872,9 @@ pub struct IndexedKeysConfig {
 pub struct WorktreesConfig {
     /// Root directory under which Orbix creates <repo>/<branch-slug> checkouts.
     pub directory: String,
+    /// Most Orbix-created worktrees per repository; `worktree create` and `orchestrate run`
+    /// worktree workers fail with `worktree_limit_reached` beyond it. `0` is unlimited.
+    pub max_per_repo: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
@@ -1193,6 +1196,7 @@ impl Default for WorktreesConfig {
     fn default() -> Self {
         Self {
             directory: "~/.orbix/worktrees".into(),
+            max_per_repo: 0,
         }
     }
 }

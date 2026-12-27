@@ -275,6 +275,7 @@ impl ClientShellState {
                 label: None,
                 focus: false,
                 trust_repository: false,
+                managed_by: Default::default(),
             }),
             PendingEndpointKind::WorktreeCreate,
             outcome,

@@ -793,6 +793,15 @@
           },
           "type": "array"
         },
+                "ManagedBy": {
+          "description": "Who created a worktree checkout. Kinds other than `user` come from Orbix automation\n(`orchestrate run` workers, night runs) and are the only ones `worktree prune` removes.",
+          "enum": [
+            "user",
+            "orchestrate",
+            "night"
+          ],
+          "type": "string"
+        },
         "PaneInfo": {
           "properties": {
             "agent": {
@@ -1221,6 +1230,15 @@
                 "null"
               ]
             },
+            "created_at": {
+              "description": "Creation time in milliseconds since the Unix epoch, from the registry or the directory.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "is_bare": {
               "type": "boolean"
             },
@@ -1235,6 +1253,25 @@
             },
             "label": {
               "type": "string"
+            },
+            "managed_by": {
+              "$ref": "#/schemas/event/$defs/ManagedBy",
+              "default": "user",
+              "description": "Who created the checkout. Checkouts without a registry record are `user`."
+            },
+            "merged": {
+              "description": "Whether the checkout's branch is fully contained in the parent checkout's head.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "open_panes": {
+              "default": 0,
+              "description": "Panes whose working directory is inside the checkout.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             },
             "open_workspace_id": {
               "type": [
@@ -2703,6 +2740,15 @@
             "ratio"
           ],
           "type": "object"
+        },
+        "ManagedBy": {
+          "description": "Who created a worktree checkout. Kinds other than `user` come from Orbix automation\n(`orchestrate run` workers, night runs) and are the only ones `worktree prune` removes.",
+          "enum": [
+            "user",
+            "orchestrate",
+            "night"
+          ],
+          "type": "string"
         },
         "NotificationShowParams": {
           "properties": {
@@ -5188,6 +5234,10 @@
                 "null"
               ]
             },
+            "managed_by": {
+              "$ref": "#/schemas/request/$defs/ManagedBy",
+              "description": "Who the checkout is for; `orchestrate run` records its workers so `worktree prune`\ncan collect them later. API-only."
+            },
             "path": {
               "type": [
                 "string",
@@ -5258,6 +5308,44 @@
               ]
             },
             "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "trust_repository": {
+              "type": "boolean"
+            },
+            "workspace_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "WorktreePruneParams": {
+          "properties": {
+            "dry_run": {
+              "description": "Report what would be removed without removing anything.",
+              "type": "boolean"
+            },
+            "merged": {
+              "description": "Only remove merged checkouts, even with `--older-than`.",
+              "type": "boolean"
+            },
+            "older_than_days": {
+              "description": "Also remove unmerged checkouts older than this many days. Without it only merged\ncheckouts are removed.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "repo": {
+              "description": "Repository to prune: any path inside it. Defaults to the active workspace's repo.",
               "type": [
                 "string",
                 "null"
@@ -7135,6 +7223,22 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "worktree.prune",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/WorktreePruneParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -8865,6 +8969,15 @@
               "type": "object"
             }
           ]
+        },
+        "ManagedBy": {
+          "description": "Who created a worktree checkout. Kinds other than `user` come from Orbix automation\n(`orchestrate run` workers, night runs) and are the only ones `worktree prune` removes.",
+          "enum": [
+            "user",
+            "orchestrate",
+            "night"
+          ],
+          "type": "string"
         },
         "NotificationShowReason": {
           "enum": [
@@ -10703,6 +10816,44 @@
             },
             {
               "properties": {
+                "dry_run": {
+                  "type": "boolean"
+                },
+                "removed": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/WorktreePruneEntry"
+                  },
+                  "type": "array"
+                },
+                "repo_key": {
+                  "type": "string"
+                },
+                "repo_root": {
+                  "type": "string"
+                },
+                "skipped": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/WorktreePruneEntry"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "worktree_pruned",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "repo_key",
+                "repo_root",
+                "dry_run",
+                "removed",
+                "skipped"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "tab": {
                   "$ref": "#/schemas/success_response/$defs/TabInfo"
                 },
@@ -12384,6 +12535,15 @@
                 "null"
               ]
             },
+            "created_at": {
+              "description": "Creation time in milliseconds since the Unix epoch, from the registry or the directory.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "is_bare": {
               "type": "boolean"
             },
@@ -12398,6 +12558,25 @@
             },
             "label": {
               "type": "string"
+            },
+            "managed_by": {
+              "$ref": "#/schemas/success_response/$defs/ManagedBy",
+              "default": "user",
+              "description": "Who created the checkout. Checkouts without a registry record are `user`."
+            },
+            "merged": {
+              "description": "Whether the checkout's branch is fully contained in the parent checkout's head.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "open_panes": {
+              "default": 0,
+              "description": "Panes whose working directory is inside the checkout.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             },
             "open_workspace_id": {
               "type": [
@@ -12418,6 +12597,55 @@
             "label"
           ],
           "type": "object"
+        },
+        "WorktreePruneEntry": {
+          "description": "One worktree the prune pass removed or skipped.",
+          "properties": {
+            "branch": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "managed_by": {
+              "$ref": "#/schemas/success_response/$defs/ManagedBy"
+            },
+            "message": {
+              "description": "The removal error, for `failed` entries.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/schemas/success_response/$defs/WorktreePruneReason"
+            }
+          },
+          "required": [
+            "path",
+            "managed_by",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "WorktreePruneReason": {
+          "description": "Why a worktree was removed or skipped by `worktree prune`.",
+          "enum": [
+            "merged",
+            "older_than",
+            "stale",
+            "open_panes",
+            "in_progress",
+            "unmerged",
+            "user_managed",
+            "not_worktree",
+            "dirty",
+            "failed"
+          ],
+          "type": "string"
         },
         "WorktreeSourceInfo": {
           "properties": {

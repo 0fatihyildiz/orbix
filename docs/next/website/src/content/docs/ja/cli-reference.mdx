@@ -218,11 +218,16 @@ orbix worktree list [--workspace ID | --cwd PATH] [--trust-repository]
 orbix worktree create [--workspace ID | --cwd PATH] [--branch NAME] [--base REF] [--path PATH] [--label TEXT] [--focus] [--no-focus] [--trust-repository]
 orbix worktree open [--workspace ID | --cwd PATH] (--path PATH | --branch NAME) [--label TEXT] [--focus] [--no-focus] [--trust-repository]
 orbix worktree remove --workspace ID [--force] [--trust-repository]
+orbix worktree prune [--workspace ID | --repo PATH] [--older-than DAYS] [--merged] [--dry-run] [--trust-repository]
 ```
 
 worktree は、Git チェックアウトの出自情報を持つ通常の Orbix ワークスペースです。`worktree create` は Git worktree のチェックアウトを作成し、ワークスペースとして開き、親リポジトリのワークスペースとグループ化します。`--branch` が既存のローカルブランチを指す場合はそれをチェックアウトし、そうでなければ `--base` または `HEAD` からブランチを作成します。`--path` がない場合、チェックアウトは `<worktrees.directory>/<repo>/<branch-slug>` の下に作成されます。
 
 `workspace close` は Orbix の状態だけを閉じます。リンクされた worktree ワークスペースが開いている間に親ワークスペースを閉じるには `--group` が必要です。指定しない場合、グループは開いたままになり `workspace_group_close_required` が返されます。`worktree remove` が明示的なチェックアウト削除の経路です。`git worktree remove` を実行し、ブランチは決して削除せず、Git がダーティなチェックアウトを拒否する場合は `--force` が必要です。
+
+Orbix は自分が作成した worktree を `<state_dir>/worktrees.json` に記録します。`managed_by` は `worktree create` なら `user`、`orchestrate run` のワーカーなら `orchestrate`、night モードの fix worktree なら `night` で、それぞれに `created_at` と `last_used_at` が付きます。`worktree list --json` は既存のフィールドに加えて、`managed_by`、`created_at`（Unix ミリ秒。Orbix が作成していないチェックアウトではディレクトリ自身の時刻）、`merged`（ブランチが親チェックアウトの head に完全に含まれるか。Git が判定できない場合は `null`）、`open_panes`（作業ディレクトリがそのチェックアウト内にあるペインの数）を報告します。`[worktrees] max_per_repo` はリポジトリごとの Orbix 作成 worktree の上限で、`worktree create` と `orchestrate run` の worktree ワーカーは上限に達すると `worktree_limit_reached` で失敗し、何も作成しません。
+
+`worktree prune` が削除するのは、開いているペインがなく、親チェックアウトの head にマージ済みの、Orbix 自動化由来（`orchestrate`、`night`）の worktree だけです。`--older-than DAYS` を指定すると、それより古い未マージのものも削除します。`--merged` は `--older-than` と併用してもマージ済みのみのルールを保ちます。`--repo PATH` はリポジトリ内の任意のパスでリポジトリを指定し（省略時はアクティブなワークスペースのリポジトリ）、`--dry-run` は報告だけを行います。Git がそのリポジトリの worktree として列挙するチェックアウトだけが `git worktree remove` に渡され、レジストリ内のそれ以外はスキップされます（`not_a_worktree`）。ブランチが削除されることはなく、未コミットの作業があるチェックアウトはスキップされます（`dirty`）。`worktree_pruned` の結果は `removed` と `skipped` の一覧を `reason`（`merged`、`older_than`、`stale`、`open_panes`、`in_progress`、`unmerged`、`user_managed`、`not_a_worktree`、`dirty`、`failed`）付きで返します。テキスト出力はタブ区切りで、`removed`、`would remove`、または `skipped`、パス、理由を並べ、集計は stderr に出ます。
 
 Git はデフォルトで、別のユーザーが所有するリポジトリを拒否します。リポジトリを別途確認済みの場合は `--trust-repository` を渡すと、解決されたパスをそのコマンドでのみ信頼します。Orbix は Git 設定を変更しません。
 

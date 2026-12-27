@@ -374,8 +374,9 @@ fn unique_branch(repo: &Path, base: &str) -> String {
 
 /// Makes the task's folder: a git worktree of `repo` on a new branch for a fix,
 /// or a fresh folder with its own git repository for a checkpoint after every
-/// run. `TASK.md` is written when it is not there yet.
-pub(crate) fn prepare(task: &mut Task, date: &str) -> io::Result<()> {
+/// run. `TASK.md` is written when it is not there yet. A new fix worktree is
+/// recorded in `registry` so `worktree prune` can see it.
+pub(crate) fn prepare(task: &mut Task, date: &str, registry: Option<&Path>) -> io::Result<()> {
     // A continued fix is already in its worktree, on its branch.
     let continued_fix = task.kind == "fix" && task.branch.is_some();
     let fix = task.kind == "fix" && task.branch.is_none();
@@ -396,7 +397,10 @@ pub(crate) fn prepare(task: &mut Task, date: &str) -> io::Result<()> {
                 Duration::from_secs(60),
             );
             if out.is_some_and(|o| o.ok) && task.dir.is_dir() {
-                task.branch = Some(branch);
+                task.branch = Some(branch.clone());
+                if let Some(registry) = registry {
+                    record_fix_worktree(registry, task, &branch);
+                }
             } else {
                 task.kind = "build".into();
                 task.repo = None;
@@ -434,6 +438,31 @@ pub(crate) fn prepare(task: &mut Task, date: &str) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Best effort: a night that cannot write the registry still runs, it just cannot be pruned.
+fn record_fix_worktree(registry: &Path, task: &Task, branch: &str) {
+    let Some(repo) = task.repo.as_deref() else {
+        return;
+    };
+    let now = crate::persist::worktree_registry::now_ms();
+    let record = crate::persist::worktree_registry::WorktreeRecord {
+        path: crate::worktree::canonical_or_original(&task.dir)
+            .display()
+            .to_string(),
+        repo_key: crate::workspace::git_space_metadata(&task.dir)
+            .map(|space| space.key)
+            .unwrap_or_else(|| repo.display().to_string()),
+        repo_root: repo.display().to_string(),
+        branch: Some(branch.to_string()),
+        base: crate::worktree::worktree_head_commit(&task.dir, false),
+        created_at: now,
+        last_used_at: now,
+        managed_by: crate::api::schema::ManagedBy::Night,
+    };
+    if let Err(err) = crate::persist::worktree_registry::record(registry, record) {
+        tracing::warn!(%err, "could not record the night worktree");
+    }
 }
 
 /// Keeps `.orbix-night/` out of the user's commits while a fix worktree exists:

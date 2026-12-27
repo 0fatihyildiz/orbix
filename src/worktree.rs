@@ -1,7 +1,134 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+mod prune;
+
+pub(crate) use prune::{prune, PruneInput, PruneOutcome};
+
 const DEFAULT_WORKTREE_PREFIX: &str = "worktree";
+
+/// What a `worktree list` entry says about its origin and state, gathered next to Git's
+/// own listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WorktreeInspection {
+    pub managed_by: crate::api::schema::ManagedBy,
+    /// Creation time in milliseconds since the epoch; the directory's own time when the
+    /// checkout has no registry record.
+    pub created_at: Option<u64>,
+    /// Whether the checkout's branch is fully contained in the parent checkout's head;
+    /// `None` when Git cannot tell (bare, prunable, or detached without a checkout).
+    pub merged: Option<bool>,
+}
+
+impl Default for WorktreeInspection {
+    fn default() -> Self {
+        Self {
+            managed_by: crate::api::schema::ManagedBy::User,
+            created_at: None,
+            merged: None,
+        }
+    }
+}
+
+/// Inspects every listed checkout: registry record, directory creation time, and whether
+/// its branch is merged into the head of `parent_checkout`.
+pub(crate) fn inspect_worktrees(
+    parent_checkout: &Path,
+    entries: &[ExistingWorktree],
+    records: &[crate::persist::worktree_registry::WorktreeRecord],
+    trust_repository: bool,
+) -> Vec<WorktreeInspection> {
+    entries
+        .iter()
+        .map(|entry| {
+            let canonical = canonical_or_original(&entry.path);
+            let record = records.iter().find(|record| {
+                Path::new(&record.path) == canonical
+                    || record.path == entry.path.display().to_string()
+            });
+            let merged = if entry.is_bare {
+                None
+            } else {
+                worktree_merged(
+                    parent_checkout,
+                    parent_checkout,
+                    &entry.path,
+                    entry.branch.as_deref(),
+                    trust_repository,
+                )
+            };
+            WorktreeInspection {
+                managed_by: record.map_or(crate::api::schema::ManagedBy::User, |record| {
+                    record.managed_by
+                }),
+                created_at: record
+                    .map(|record| record.created_at)
+                    .or_else(|| directory_created_ms(&entry.path)),
+                merged,
+            }
+        })
+        .collect()
+}
+
+/// Whether `branch` (or the commit checked out at `path` when detached) is an ancestor of
+/// the head of `base_checkout`; `None` when Git cannot answer.
+pub(crate) fn worktree_merged(
+    repo_root: &Path,
+    base_checkout: &Path,
+    path: &Path,
+    branch: Option<&str>,
+    trust_repository: bool,
+) -> Option<bool> {
+    let reference = match branch.filter(|branch| !branch.is_empty()) {
+        Some(branch) => format!("refs/heads/{branch}"),
+        None => worktree_head_commit(path, trust_repository)?,
+    };
+    let head = git_stdout(
+        repo_root,
+        &[
+            "-C",
+            &base_checkout.display().to_string(),
+            "rev-parse",
+            "HEAD",
+        ],
+        trust_repository,
+    )?;
+    let status = repository_git_command(repo_root, trust_repository)
+        .args(["merge-base", "--is-ancestor", &reference, head.trim()])
+        .status()
+        .ok()?;
+    match status.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+/// The commit a checkout is on, for detached checkouts and for recording a base.
+pub(crate) fn worktree_head_commit(path: &Path, trust_repository: bool) -> Option<String> {
+    git_stdout(path, &["rev-parse", "HEAD"], trust_repository)
+}
+
+fn git_stdout(repo_root: &Path, args: &[&str], trust_repository: bool) -> Option<String> {
+    let output = repository_git_command(repo_root, trust_repository)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!stdout.is_empty()).then_some(stdout)
+}
+
+fn directory_created_ms(path: &Path) -> Option<u64> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let created = metadata.created().or_else(|_| metadata.modified()).ok()?;
+    created
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WorktreeCommand {

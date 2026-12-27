@@ -893,6 +893,10 @@ fn worktree_request_and_response_round_trip() {
                 is_linked_worktree: true,
                 open_workspace_id: Some("w_1".into()),
                 label: "orbix".into(),
+                managed_by: Default::default(),
+                created_at: None,
+                merged: None,
+                open_panes: 0,
             },
         },
     };
@@ -949,6 +953,10 @@ fn worktree_lifecycle_events_round_trip() {
         is_linked_worktree: true,
         open_workspace_id: Some("w_2".into()),
         label: "orbix".into(),
+        managed_by: Default::default(),
+        created_at: None,
+        merged: None,
+        open_panes: 0,
     };
 
     for event in [

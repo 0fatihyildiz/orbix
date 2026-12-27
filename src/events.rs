@@ -24,6 +24,7 @@ pub struct ApiWorktreeAddRequest {
     pub focus: bool,
     /// The pane the request came from; a workspace it creates inherits its grants.
     pub caller_pane_id: Option<String>,
+    pub managed_by: crate::api::schema::ManagedBy,
     pub respond_to: std::sync::mpsc::Sender<String>,
 }
 
@@ -32,6 +33,8 @@ pub struct WorktreeAddResult {
     pub path: std::path::PathBuf,
     pub api_request: Option<ApiWorktreeAddRequest>,
     pub result: Result<(), String>,
+    /// Registry entry for the new checkout, filled in by the worker after Git succeeded.
+    pub record: Option<crate::persist::worktree_registry::WorktreeRecord>,
 }
 
 #[derive(Debug)]
@@ -67,12 +70,23 @@ pub struct WorktreeReadResult {
 }
 
 #[derive(Debug)]
+pub(crate) struct WorktreePruneResult {
+    // Keep the slot until completion is consumed, like the read path.
+    pub(crate) _permit: tokio::sync::OwnedSemaphorePermit,
+    pub(crate) request: crate::api::schema::Request,
+    pub(crate) result: Result<crate::worktree::PruneOutcome, (String, String)>,
+    pub(crate) respond_to: std::sync::mpsc::Sender<String>,
+}
+
+#[derive(Debug)]
 pub(crate) struct WorktreeReadData {
     pub source_checkout_path: std::path::PathBuf,
     pub source_repo_root: std::path::PathBuf,
     pub repo_key: String,
     pub repo_name: String,
     pub entries: Vec<crate::worktree::ExistingWorktree>,
+    /// Aligned with `entries`; filled in for `worktree.list` only.
+    pub inspections: Vec<crate::worktree::WorktreeInspection>,
 }
 
 /// An event from a background task to the main loop.
@@ -84,7 +98,10 @@ pub enum AppEvent {
         exit_reason: crate::platform::ChildExitReason,
     },
     /// A worktree-removal runtime could not be restored normally.
-    WorktreeRuntimeRestoreFailed { pane_id: PaneId, operation_id: u64 },
+    WorktreeRuntimeRestoreFailed {
+        pane_id: PaneId,
+        operation_id: u64,
+    },
     /// Process detection identified an agent before its screen state was confirmed.
     AgentProcessDetected {
         pane_id: PaneId,
@@ -92,7 +109,10 @@ pub enum AppEvent {
         observed_at: Instant,
     },
     /// The current Codex input screen is visible during managed startup.
-    CodexPromptObserved { pane_id: PaneId, ready: bool },
+    CodexPromptObserved {
+        pane_id: PaneId,
+        ready: bool,
+    },
     /// Fallback detector state changed in a pane.
     StateChanged {
         pane_id: PaneId,
@@ -183,10 +203,15 @@ pub enum AppEvent {
     },
     /// A pane child emitted one or more executable BEL characters.
     /// The host-facing process forwards them to its outer terminal.
-    TerminalBell { pane_id: PaneId, count: u16 },
+    TerminalBell {
+        pane_id: PaneId,
+        count: u16,
+    },
     /// A pane child emitted a valid OSC 52 clipboard write. The main loop
     /// re-emits it through orbix's own clipboard writer.
-    ClipboardWrite { content: Vec<u8> },
+    ClipboardWrite {
+        content: Vec<u8>,
+    },
     /// A pane child reported its shell current directory through terminal
     /// metadata such as OSC 7.
     TerminalCwdReported {
@@ -225,4 +250,5 @@ pub enum AppEvent {
     WorktreeRemoveFinished(Box<WorktreeRemoveResult>),
     /// Background worktree discovery completed for an API list/open request.
     WorktreeReadFinished(Box<WorktreeReadResult>),
+    WorktreePruneFinished(Box<WorktreePruneResult>),
 }

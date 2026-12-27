@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::events::{AppEvent, WorktreeReadData, WorktreeReadResult};
 use crate::workspace::{GitSpaceMetadata, WorktreeSpaceMembership};
 
-use super::super::responses::encode_error;
+use super::super::responses::{encode_error, encode_success};
 use super::{absolute_user_path, find_worktree_entry, ApiFailure, WorktreeSource};
 
 // Capture only source provenance. Filesystem discovery and Git run on the worker;
@@ -140,6 +140,10 @@ impl App {
         respond_to: std::sync::mpsc::Sender<String>,
         client_local: bool,
     ) {
+        if matches!(&request.method, Method::WorktreePrune(_)) {
+            self.start_api_worktree_prune(request, respond_to);
+            return;
+        }
         let (workspace_id, cwd, allow_linked, trust_repository) = match &request.method {
             Method::WorktreeList(params) => (
                 &params.workspace_id,
@@ -183,6 +187,7 @@ impl App {
         let event_tx = self.event_tx.clone();
         let spawn_error_response = respond_to.clone();
         let request_id = request.id.clone();
+        let registry_path = self.state.worktree_registry_path.clone();
         let spawned = std::thread::Builder::new()
             .name("worktree-read".into())
             .spawn(move || {
@@ -197,12 +202,21 @@ impl App {
                             trust_repository,
                         )
                         .map_err(|err| ApiFailure::new("worktree_list_failed", err))?;
+                        let mut inspections = Vec::new();
                         if let Method::WorktreeOpen(params) = &request.method {
                             entries = vec![find_worktree_entry(
                                 entries,
                                 params.path.clone(),
                                 params.branch.clone(),
                             )?];
+                        } else {
+                            // `worktree list` reports origin and merge state next to Git's data.
+                            inspections = crate::worktree::inspect_worktrees(
+                                &source.source_checkout_path,
+                                &entries,
+                                &crate::persist::worktree_registry::load(&registry_path),
+                                trust_repository,
+                            );
                         }
                         Ok(WorktreeReadData {
                             source_checkout_path: source.source_checkout_path,
@@ -210,6 +224,7 @@ impl App {
                             repo_key: source.repo_key,
                             repo_name: source.repo_name,
                             entries,
+                            inspections,
                         })
                     })
                     .map_err(|err| (err.code.to_string(), err.message));
@@ -232,6 +247,129 @@ impl App {
                 format!("could not start worktree discovery: {err}"),
             ));
         }
+    }
+
+    /// Captures everything the prune pass needs from the app state, then lets a worker run
+    /// Git and update the registry.
+    pub(crate) fn start_api_worktree_prune(
+        &mut self,
+        request: Request,
+        respond_to: std::sync::mpsc::Sender<String>,
+    ) {
+        let Method::WorktreePrune(params) = &request.method else {
+            unreachable!("only worktree.prune starts a prune");
+        };
+        if params.workspace_id.is_some() && params.repo.is_some() {
+            let _ = respond_to.send(encode_error(
+                request.id,
+                "invalid_request",
+                "only one of workspace_id or repo may be supplied",
+            ));
+            return;
+        }
+        let input = match self.capture_worktree_read_source(&params.workspace_id, &params.repo) {
+            Ok(input) => input,
+            Err(err) => {
+                let _ = respond_to.send(encode_error(request.id, err.code, err.message));
+                return;
+            }
+        };
+        let Ok(permit) = self.worktree_read_slots.clone().try_acquire_owned() else {
+            let _ = respond_to.send(encode_error(
+                request.id,
+                "worktree_busy",
+                "too many worktree checks are pending; retry shortly",
+            ));
+            return;
+        };
+        let pane_cwds = self.pane_cwds();
+        let in_flight = self
+            .pending_api_worktree_creates
+            .keys()
+            .chain(self.pending_api_worktree_remove_paths.keys())
+            .cloned()
+            .collect();
+        let registry_path = self.state.worktree_registry_path.clone();
+        let records = crate::persist::worktree_registry::load(&registry_path);
+        let (older_than_days, merged_only, dry_run, trust_repository) = (
+            params.older_than_days,
+            params.merged,
+            params.dry_run,
+            params.trust_repository,
+        );
+        let event_tx = self.event_tx.clone();
+        let spawn_error_response = respond_to.clone();
+        let request_id = request.id.clone();
+        let spawned = std::thread::Builder::new()
+            .name("worktree-prune".into())
+            .spawn(move || {
+                let result = input
+                    .resolve(true, trust_repository)
+                    .map(|(_, source)| {
+                        let records: Vec<_> = records
+                            .into_iter()
+                            .filter(|record| record.repo_key == source.repo_key)
+                            .collect();
+                        let report = crate::worktree::prune(crate::worktree::PruneInput {
+                            registry_path,
+                            parent_checkout: source.source_checkout_path.clone(),
+                            repo_root: source.source_repo_root.clone(),
+                            records,
+                            pane_cwds,
+                            in_flight,
+                            older_than_days,
+                            merged_only,
+                            dry_run,
+                            trust_repository,
+                            now_ms: crate::persist::worktree_registry::now_ms(),
+                        });
+                        crate::worktree::PruneOutcome {
+                            repo_key: source.repo_key,
+                            repo_root: source.source_repo_root,
+                            report,
+                        }
+                    })
+                    .map_err(|err: ApiFailure| (err.code.to_string(), err.message));
+                let _ = event_tx.blocking_send(AppEvent::WorktreePruneFinished(Box::new(
+                    crate::events::WorktreePruneResult {
+                        _permit: permit,
+                        request,
+                        result,
+                        respond_to,
+                    },
+                )));
+            });
+        if let Err(err) = spawned {
+            let _ = spawn_error_response.send(encode_error(
+                request_id,
+                "worktree_prune_failed",
+                format!("could not start worktree prune: {err}"),
+            ));
+        }
+    }
+
+    pub(crate) fn handle_api_worktree_prune_finished(
+        &mut self,
+        result: crate::events::WorktreePruneResult,
+    ) {
+        let dry_run = matches!(
+            &result.request.method,
+            Method::WorktreePrune(params) if params.dry_run
+        );
+        let response = match result.result {
+            Err((code, message)) => encode_error(result.request.id, &code, message),
+            Ok(outcome) => encode_success(
+                result.request.id,
+                crate::api::schema::ResponseResult::WorktreePruned {
+                    repo_key: outcome.repo_key,
+                    repo_root: outcome.repo_root.display().to_string(),
+                    dry_run,
+                    removed: outcome.report.removed,
+                    skipped: outcome.report.skipped,
+                },
+            ),
+        };
+        let _ = result.respond_to.send(response);
     }
 
     pub(crate) fn handle_api_worktree_read_finished(&mut self, result: WorktreeReadResult) {
@@ -277,9 +415,12 @@ impl App {
                     .or_else(|| self.find_parent_workspace_by_key(&source.repo_key))
                     .or_else(|| self.open_workspace_idx_for_checkout(&source.source_checkout_path));
                 match result.request.method {
-                    Method::WorktreeList(_) => {
-                        self.finish_worktree_list(result.request.id, source, data.entries)
-                    }
+                    Method::WorktreeList(_) => self.finish_worktree_list(
+                        result.request.id,
+                        source,
+                        data.entries,
+                        data.inspections,
+                    ),
                     Method::WorktreeOpen(params) => self.finish_worktree_open(
                         result.request.id,
                         params,

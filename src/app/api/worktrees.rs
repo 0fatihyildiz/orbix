@@ -11,6 +11,7 @@ use super::responses::{encode_error, encode_success};
 mod deferred;
 mod reads;
 
+#[derive(Debug)]
 struct ApiFailure {
     code: &'static str,
     message: String,
@@ -51,10 +52,12 @@ impl App {
         id: String,
         source: WorktreeSource,
         entries: Vec<crate::worktree::ExistingWorktree>,
+        inspections: Vec<crate::worktree::WorktreeInspection>,
     ) -> String {
         let worktrees = entries
             .into_iter()
-            .map(|entry| self.worktree_info_for_entry(&source, entry))
+            .zip(inspections)
+            .map(|(entry, inspection)| self.worktree_info_for_entry(&source, entry, inspection))
             .collect();
 
         encode_success(
@@ -159,7 +162,8 @@ impl App {
         }
 
         let tab_idx = self.state.workspaces[ws_idx].active_tab;
-        let worktree = self.worktree_info_for_entry(&source, entry);
+        self.touch_worktree(&canonical_path);
+        let worktree = self.worktree_info_for_entry(&source, entry, Default::default());
         self.emit_worktree_opened_event(ws_idx, worktree.clone(), already_open.is_some());
         encode_success(
             id,
@@ -416,10 +420,15 @@ impl App {
         &self,
         source: &WorktreeSource,
         entry: crate::worktree::ExistingWorktree,
+        inspection: crate::worktree::WorktreeInspection,
     ) -> WorktreeInfo {
         let canonical_path = crate::worktree::canonical_or_original(&entry.path);
         let repo_root = crate::worktree::canonical_or_original(&source.source_repo_root);
         WorktreeInfo {
+            open_panes: self.open_pane_count(&canonical_path),
+            managed_by: inspection.managed_by,
+            created_at: inspection.created_at,
+            merged: inspection.merged,
             path: entry.path.display().to_string(),
             branch: entry.branch,
             is_bare: entry.is_bare,
@@ -441,6 +450,10 @@ impl App {
         let branch = crate::workspace::git_branch(&membership.checkout_path);
         let is_detached = branch.is_none();
         WorktreeInfo {
+            open_panes: self.open_pane_count(&membership.checkout_path),
+            managed_by: crate::api::schema::ManagedBy::User,
+            created_at: None,
+            merged: None,
             path: membership.checkout_path.display().to_string(),
             branch,
             is_bare: false,
@@ -449,6 +462,91 @@ impl App {
             is_linked_worktree: membership.is_linked_worktree,
             open_workspace_id,
             label: membership.label.clone(),
+        }
+    }
+
+    /// Panes whose working directory lies inside `checkout`.
+    pub(crate) fn open_pane_count(&self, checkout: &Path) -> u32 {
+        let checkout = crate::worktree::canonical_or_original(checkout);
+        self.pane_cwds()
+            .iter()
+            .filter(|cwd| cwd.starts_with(&checkout))
+            .count()
+            .try_into()
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Canonical working directories of every live pane.
+    pub(crate) fn pane_cwds(&self) -> Vec<std::path::PathBuf> {
+        self.state
+            .terminals
+            .values()
+            .map(|terminal| crate::worktree::canonical_or_original(&terminal.cwd))
+            .collect()
+    }
+
+    /// Enforces `[worktrees] max_per_repo` before anything is created.
+    fn check_worktree_limit(&self, repo_key: &str) -> Result<(), ApiFailure> {
+        let max = self.state.worktree_max_per_repo;
+        if max == 0 || !self.policy.persist_worktree_registry {
+            return Ok(());
+        }
+        let managed = crate::persist::worktree_registry::load(&self.state.worktree_registry_path)
+            .into_iter()
+            .filter(|record| {
+                record.repo_key == repo_key && std::path::Path::new(&record.path).exists()
+            })
+            .count();
+        if managed >= max {
+            return Err(ApiFailure::new(
+                "worktree_limit_reached",
+                format!(
+                    "worktree limit of {max} reached for this repository; remove or prune worktrees or raise worktrees.max_per_repo"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn record_worktree(&self, record: crate::persist::worktree_registry::WorktreeRecord) {
+        if !self.policy.persist_worktree_registry {
+            return;
+        }
+        if let Err(err) =
+            crate::persist::worktree_registry::record(&self.state.worktree_registry_path, record)
+        {
+            tracing::warn!(%err, "failed to record worktree in the registry");
+        }
+    }
+
+    /// Notes that a managed checkout is in use, so `worktree list` can show it.
+    fn touch_worktree(&self, checkout: &Path) {
+        if !self.policy.persist_worktree_registry {
+            return;
+        }
+        let path = crate::worktree::canonical_or_original(checkout)
+            .display()
+            .to_string();
+        if let Err(err) = crate::persist::worktree_registry::touch(
+            &self.state.worktree_registry_path,
+            &path,
+            crate::persist::worktree_registry::now_ms(),
+        ) {
+            tracing::warn!(%err, "failed to note worktree use in the registry");
+        }
+    }
+
+    fn forget_worktree(&self, checkout: &Path) {
+        if !self.policy.persist_worktree_registry {
+            return;
+        }
+        let path = crate::worktree::canonical_or_original(checkout)
+            .display()
+            .to_string();
+        if let Err(err) =
+            crate::persist::worktree_registry::forget(&self.state.worktree_registry_path, &path)
+        {
+            tracing::warn!(%err, "failed to drop worktree from the registry");
         }
     }
 
@@ -1163,9 +1261,11 @@ mod tests {
                 label: None,
                 focus: false,
                 caller_pane_id: None,
+                managed_by: Default::default(),
                 respond_to,
             }),
             result: Ok(()),
+            record: None,
         });
 
         let response = response_rx
@@ -2463,6 +2563,7 @@ mod tests {
                     label: None,
                     focus: false,
                     trust_repository: false,
+                    managed_by: Default::default(),
                 }),
             },
             respond_to,
@@ -2794,5 +2895,372 @@ mod tests {
             app.state.terminals[&child_terminal_id].cwd,
             PathBuf::from("/repo/other")
         );
+    }
+
+    fn app_with_registry(repo: &Path) -> App {
+        let mut app = app_with_parent(repo);
+        app.policy.persist_worktree_registry = true;
+        app.state.worktree_directory = unique_temp_path("worktree-root");
+        app.state.worktree_registry_path = app.state.worktree_directory.join("worktrees.json");
+        app
+    }
+
+    fn create_worktree(
+        app: &mut App,
+        repo: &Path,
+        branch: &str,
+        managed_by: crate::api::schema::ManagedBy,
+    ) -> String {
+        run_deferred_api_request(
+            app,
+            Request {
+                id: "req".into(),
+                method: crate::api::schema::Method::WorktreeCreate(WorktreeCreateParams {
+                    workspace_id: None,
+                    cwd: Some(repo.display().to_string()),
+                    branch: Some(branch.into()),
+                    base: None,
+                    path: None,
+                    label: None,
+                    focus: false,
+                    trust_repository: false,
+                    managed_by,
+                    caller_pane_id: None,
+                }),
+            },
+        )
+    }
+
+    struct PruneReport {
+        removed: Vec<crate::api::schema::WorktreePruneEntry>,
+        skipped: Vec<crate::api::schema::WorktreePruneEntry>,
+    }
+
+    fn prune(
+        app: &mut App,
+        repo: &Path,
+        older_than_days: Option<u32>,
+        dry_run: bool,
+    ) -> PruneReport {
+        let response = run_deferred_api_request(
+            app,
+            Request {
+                id: "req".into(),
+                method: crate::api::schema::Method::WorktreePrune(
+                    crate::api::schema::WorktreePruneParams {
+                        repo: Some(repo.display().to_string()),
+                        older_than_days,
+                        dry_run,
+                        ..Default::default()
+                    },
+                ),
+            },
+        );
+        let success: SuccessResponse =
+            serde_json::from_str(&response).unwrap_or_else(|err| panic!("{err}: {response}"));
+        match success.result {
+            ResponseResult::WorktreePruned {
+                removed,
+                skipped,
+                dry_run: reported_dry_run,
+                ..
+            } => {
+                assert_eq!(reported_dry_run, dry_run);
+                PruneReport { removed, skipped }
+            }
+            other => panic!("expected worktree_pruned, got {other:?}"),
+        }
+    }
+
+    fn prune_paths(
+        entries: &[crate::api::schema::WorktreePruneEntry],
+    ) -> Vec<(String, crate::api::schema::WorktreePruneReason)> {
+        let mut paths: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                (
+                    crate::worktree::canonical_or_original(Path::new(&entry.path))
+                        .display()
+                        .to_string(),
+                    entry.reason,
+                )
+            })
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    #[tokio::test]
+    async fn api_worktree_list_reports_origin_merge_state_and_open_panes() {
+        let repo = create_committed_repo("api-worktree-list-state-repo");
+        let mut app = app_with_registry(&repo);
+        let created = create_worktree(&mut app, &repo, "worktree/registered", Default::default());
+        assert!(created.contains("worktree_created"), "{created}");
+        let registered = crate::worktree::canonical_or_original(
+            &app.state
+                .worktree_directory
+                .join(repo.file_name().unwrap())
+                .join("worktree-registered"),
+        );
+        let merged = unique_temp_path("api-worktree-list-merged");
+        let unmerged = unique_temp_path("api-worktree-list-unmerged");
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "worktree/merged",
+                merged.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        std::fs::write(merged.join("change.md"), "merged work\n").unwrap();
+        run_git(&merged, &["add", "change.md"]);
+        run_git(&merged, &["commit", "--quiet", "-m", "merged work"]);
+        run_git(&repo, &["merge", "--quiet", "--no-ff", "worktree/merged"]);
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "worktree/unmerged",
+                unmerged.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        std::fs::write(unmerged.join("change.md"), "open work\n").unwrap();
+        run_git(&unmerged, &["add", "change.md"]);
+        run_git(&unmerged, &["commit", "--quiet", "-m", "open work"]);
+
+        let workspace_id = app.state.workspaces[0].id.clone();
+        let response = run_deferred_api_request(
+            &mut app,
+            Request {
+                id: "req".into(),
+                method: crate::api::schema::Method::WorktreeList(WorktreeListParams {
+                    workspace_id: Some(workspace_id),
+                    cwd: None,
+                    trust_repository: false,
+                }),
+            },
+        );
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::WorktreeList { worktrees, .. } = success.result else {
+            panic!("expected worktree_list response");
+        };
+        let entry = |branch: &str| {
+            worktrees
+                .iter()
+                .find(|entry| entry.branch.as_deref() == Some(branch))
+                .unwrap_or_else(|| panic!("missing {branch}"))
+        };
+        let registered_entry = entry("worktree/registered");
+        assert_eq!(registered_entry.path, registered.display().to_string());
+        assert_eq!(
+            registered_entry.managed_by,
+            crate::api::schema::ManagedBy::User
+        );
+        assert!(
+            registered_entry.created_at.is_some(),
+            "registry records carry the creation time"
+        );
+        assert_eq!(
+            registered_entry.merged,
+            Some(true),
+            "no commits beyond the base"
+        );
+        assert_eq!(registered_entry.open_panes, 1, "its workspace is open");
+        assert_eq!(entry("worktree/merged").merged, Some(true));
+        assert_eq!(entry("worktree/merged").open_panes, 0);
+        assert_eq!(entry("worktree/unmerged").merged, Some(false));
+        assert_eq!(
+            entry("worktree/merged").managed_by,
+            crate::api::schema::ManagedBy::User,
+            "checkouts without a registry record are user-managed"
+        );
+        assert!(
+            entry("worktree/merged").created_at.is_some(),
+            "the directory time stands in"
+        );
+        let _ = crate::worktree::run_worktree_command(
+            &crate::worktree::build_worktree_remove_command(&repo, &merged, true, false),
+        );
+        let _ = crate::worktree::run_worktree_command(
+            &crate::worktree::build_worktree_remove_command(&repo, &unmerged, true, false),
+        );
+        let _ = std::fs::remove_dir_all(app.state.worktree_directory);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[tokio::test]
+    async fn api_worktree_create_refuses_beyond_max_per_repo() {
+        let repo = create_committed_repo("api-worktree-cap-repo");
+        let mut app = app_with_registry(&repo);
+        app.state.worktree_max_per_repo = 1;
+        let first = create_worktree(&mut app, &repo, "worktree/first", Default::default());
+        assert!(first.contains("worktree_created"), "{first}");
+        let second = create_worktree(&mut app, &repo, "worktree/second", Default::default());
+        let error: ErrorResponse = serde_json::from_str(&second).unwrap();
+        assert_eq!(error.error.code, "worktree_limit_reached");
+        assert!(
+            !app.state
+                .worktree_directory
+                .join(repo.file_name().unwrap())
+                .join("second")
+                .exists(),
+            "nothing is created beyond the limit"
+        );
+        assert_eq!(
+            crate::persist::worktree_registry::load(&app.state.worktree_registry_path).len(),
+            1
+        );
+
+        app.state.worktree_max_per_repo = 0;
+        let unlimited = create_worktree(&mut app, &repo, "worktree/second", Default::default());
+        assert!(
+            unlimited.contains("worktree_created"),
+            "0 means unlimited: {unlimited}"
+        );
+        let _ = std::fs::remove_dir_all(app.state.worktree_directory);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[tokio::test]
+    async fn api_worktree_prune_removes_only_merged_orchestrate_trees_without_panes() {
+        let repo = create_committed_repo("api-worktree-prune-repo");
+        let mut app = app_with_registry(&repo);
+        let merged = unique_temp_path("api-worktree-prune-merged");
+        let unmerged = unique_temp_path("api-worktree-prune-unmerged");
+        let theirs = unique_temp_path("api-worktree-prune-user");
+        for (branch, path) in [
+            ("worktree/pruned", &merged),
+            ("worktree/open-work", &unmerged),
+            ("worktree/mine", &theirs),
+        ] {
+            run_git(
+                &repo,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "-b",
+                    branch,
+                    path.to_str().unwrap(),
+                    "HEAD",
+                ],
+            );
+        }
+        std::fs::write(unmerged.join("change.md"), "open work\n").unwrap();
+        run_git(&unmerged, &["add", "change.md"]);
+        run_git(&unmerged, &["commit", "--quiet", "-m", "open work"]);
+        let now = crate::persist::worktree_registry::now_ms();
+        for (path, branch, managed_by) in [
+            (
+                &merged,
+                "worktree/pruned",
+                crate::api::schema::ManagedBy::Orchestrate,
+            ),
+            (
+                &unmerged,
+                "worktree/open-work",
+                crate::api::schema::ManagedBy::Orchestrate,
+            ),
+            (
+                &theirs,
+                "worktree/mine",
+                crate::api::schema::ManagedBy::User,
+            ),
+        ] {
+            crate::persist::worktree_registry::record(
+                &app.state.worktree_registry_path,
+                crate::persist::worktree_registry::WorktreeRecord {
+                    path: crate::worktree::canonical_or_original(path)
+                        .display()
+                        .to_string(),
+                    repo_key: String::new(),
+                    repo_root: repo.display().to_string(),
+                    branch: Some(branch.into()),
+                    base: None,
+                    created_at: now,
+                    last_used_at: now,
+                    managed_by,
+                },
+            )
+            .unwrap();
+        }
+        // The records need the repo key the API resolves; rewrite them with it.
+        let source = app
+            .resolve_worktree_source(Some(app.state.workspaces[0].id.clone()), None)
+            .unwrap();
+        let registry_path = app.state.worktree_registry_path.clone();
+        crate::persist::worktree_registry::update(&registry_path, |records| {
+            for record in records.iter_mut() {
+                record.repo_key = source.repo_key.clone();
+            }
+        })
+        .unwrap();
+
+        let mut child = Workspace::test_new("child");
+        child.identity_cwd = merged.clone();
+        app.state.workspaces.push(child);
+        app.state.ensure_test_terminals();
+        use crate::api::schema::WorktreePruneReason as Reason;
+        let report = prune(&mut app, &repo, None, true);
+        assert_eq!(
+            prune_paths(&report.removed),
+            Vec::<(String, Reason)>::new(),
+            "an open pane keeps a merged checkout, even in a dry run"
+        );
+        assert_eq!(
+            prune_paths(&report.skipped),
+            [
+                (merged.display().to_string(), Reason::OpenPanes),
+                (unmerged.display().to_string(), Reason::Unmerged),
+                (theirs.display().to_string(), Reason::UserManaged),
+            ]
+        );
+
+        app.state.workspaces.pop();
+        app.state
+            .terminals
+            .retain(|_, terminal| !terminal.cwd.starts_with(&merged));
+        let report = prune(&mut app, &repo, None, true);
+        assert_eq!(
+            prune_paths(&report.removed),
+            [(merged.display().to_string(), Reason::Merged)]
+        );
+        assert!(merged.exists(), "a dry run removes nothing");
+
+        let report = prune(&mut app, &repo, None, false);
+        assert_eq!(
+            prune_paths(&report.removed),
+            [(merged.display().to_string(), Reason::Merged)]
+        );
+        assert!(!merged.exists(), "git worktree remove ran");
+        assert!(
+            unmerged.exists() && theirs.exists(),
+            "unmerged and user checkouts stay"
+        );
+        for leftover in [&unmerged, &theirs] {
+            let _ = crate::worktree::run_worktree_command(
+                &crate::worktree::build_worktree_remove_command(&repo, leftover, true, false),
+            );
+        }
+        let remaining: Vec<_> = crate::persist::worktree_registry::load(&registry_path)
+            .into_iter()
+            .map(|record| record.path)
+            .collect();
+        assert_eq!(
+            remaining.len(),
+            2,
+            "only the removed checkout's record is dropped"
+        );
+        run_git(&repo, &["worktree", "prune"]);
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(app.state.worktree_directory);
     }
 }

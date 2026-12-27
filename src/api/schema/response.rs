@@ -23,7 +23,7 @@ use super::session::SessionSnapshot;
 use super::tabs::TabInfo;
 use super::tokens::TokenInfo;
 use super::workspaces::WorkspaceInfo;
-use super::worktrees::{WorktreeInfo, WorktreeSourceInfo};
+use super::worktrees::{WorktreeInfo, WorktreePruneEntry, WorktreeSourceInfo};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SuccessResponse {
@@ -87,6 +87,13 @@ pub enum ResponseResult {
         workspace_id: String,
         path: String,
         forced: bool,
+    },
+    WorktreePruned {
+        repo_key: String,
+        repo_root: String,
+        dry_run: bool,
+        removed: Vec<WorktreePruneEntry>,
+        skipped: Vec<WorktreePruneEntry>,
     },
     TabInfo {
         tab: TabInfo,

@@ -497,6 +497,7 @@ fn spawn_worker(
                     label,
                     focus: false,
                     trust_repository: false,
+                    managed_by: crate::api::schema::ManagedBy::Orchestrate,
                 }),
                 api_tx,
             )

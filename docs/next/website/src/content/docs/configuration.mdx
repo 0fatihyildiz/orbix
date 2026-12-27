@@ -104,6 +104,13 @@ directory = "~/.orbix/worktrees"
 
 Orbix creates checkouts under `<directory>/<repo>/<branch-slug>`. For sibling-style checkouts, set this to a directory such as `~/Projects/orbix-worktrees`. Relative values are resolved to an absolute path when the app applies the config.
 
+```toml
+[worktrees]
+max_per_repo = 0
+```
+
+`max_per_repo` caps how many worktrees Orbix may create for one repository (`0` is unlimited). `worktree create` and `orchestrate run` worktree workers fail with `worktree_limit_reached` once the cap is reached; `worktree prune` and `worktree remove` free room. Orbix remembers the worktrees it creates (and night-mode fix worktrees) in `<state_dir>/worktrees.json` with who created them and when; `worktree prune` only ever removes the ones `orchestrate run` and night mode created, once they are merged and no pane is inside them.
+
 Worktree actions are available from Git workspace rows. `New worktree` creates a checkout. It checks out an existing local branch when the entered branch exists; otherwise, it creates the branch. It then opens the checkout as a new Orbix workspace and groups it under the source workspace. `Open worktree...` lists existing Git worktree checkouts for that repo. Choosing an already-open checkout focuses it, while choosing a closed checkout opens it in the same group.
 
 Grouped worktrees still behave like normal Orbix workspaces: they can be focused, renamed, closed, and contain their own tabs and panes. The parent row is the original workspace. Closing the parent row closes the whole Orbix group, but it does not delete checkout folders or branches.

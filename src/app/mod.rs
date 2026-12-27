@@ -76,6 +76,8 @@ pub(crate) struct AppPolicy {
     pub(crate) persist_session: bool,
     pub(crate) persist_plugin_registry: bool,
     pub(crate) background_updates: bool,
+    /// Record Orbix-created worktrees in the on-disk registry.
+    pub(crate) persist_worktree_registry: bool,
 }
 
 impl AppPolicy {
@@ -84,6 +86,7 @@ impl AppPolicy {
         persist_session: true,
         persist_plugin_registry: true,
         background_updates: true,
+        persist_worktree_registry: true,
     };
 
     #[cfg(test)]
@@ -92,6 +95,7 @@ impl AppPolicy {
         persist_session: false,
         persist_plugin_registry: false,
         background_updates: false,
+        persist_worktree_registry: false,
     };
 
     #[cfg(unix)]
@@ -100,6 +104,7 @@ impl AppPolicy {
         persist_session: true,
         persist_plugin_registry: true,
         background_updates: true,
+        persist_worktree_registry: true,
     };
 }
 
@@ -487,6 +492,7 @@ impl App {
             &config.agents.env_passthrough,
             &config.agents.env,
         );
+        let worktree_registry_path = crate::persist::worktree_registry::default_path();
 
         info!(
             pane_scrollback_limit_bytes = config.advanced.scrollback_limit_bytes,
@@ -531,6 +537,8 @@ impl App {
             should_quit: false,
             request_client_config_reload: false,
             worktree_directory,
+            worktree_max_per_repo: config.worktrees.max_per_repo,
+            worktree_registry_path,
             slots_directory,
             agent_env_policy,
             latest_release_notes,
@@ -1045,6 +1053,7 @@ impl App {
         if !invalid_section("worktrees") {
             self.state.worktree_directory =
                 crate::worktree::expand_tilde_absolute_path(&config.worktrees.directory);
+            self.state.worktree_max_per_repo = config.worktrees.max_per_repo;
         }
 
         if !invalid_section("agents") {

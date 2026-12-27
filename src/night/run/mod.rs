@@ -694,7 +694,12 @@ pub(crate) fn run(
     }
 
     for task in &mut task_list {
-        tasks::prepare(task, &date).map_err(|e| format!("could not prepare {}: {e}", task.slug))?;
+        tasks::prepare(
+            task,
+            &date,
+            Some(&crate::persist::worktree_registry::default_path()),
+        )
+        .map_err(|e| format!("could not prepare {}: {e}", task.slug))?;
         let detail = if task.kind == "fix" {
             format!("· fix on branch {}", task.branch.as_deref().unwrap_or("?"))
         } else {

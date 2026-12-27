@@ -162,6 +162,7 @@ operations::define_operations! {
     TokenList(EmptyParams) => "token.list", false, false;
     TokenRevoke(TokenTarget) => "token.revoke", false, false;
     AgentSlots(AgentSlotsParams) => "agent.slots", false, false;
+    WorktreePrune(WorktreePruneParams) => "worktree.prune", false, true;
 }
 
 #[cfg(test)]

@@ -218,11 +218,16 @@ orbix worktree list [--workspace ID | --cwd PATH] [--trust-repository]
 orbix worktree create [--workspace ID | --cwd PATH] [--branch NAME] [--base REF] [--path PATH] [--label TEXT] [--focus] [--no-focus] [--trust-repository]
 orbix worktree open [--workspace ID | --cwd PATH] (--path PATH | --branch NAME) [--label TEXT] [--focus] [--no-focus] [--trust-repository]
 orbix worktree remove --workspace ID [--force] [--trust-repository]
+orbix worktree prune [--workspace ID | --repo PATH] [--older-than DAYS] [--merged] [--dry-run] [--trust-repository]
 ```
 
 worktree 是带有 Git 检出来源信息的普通 Orbix 工作区。`worktree create` 创建一个 Git worktree 检出,作为工作区打开,并与父仓库工作区分到一组。如果 `--branch` 指向已有的本地分支,Orbix 检出它;否则从 `--base` 或 `HEAD` 创建分支。没有 `--path` 时,Orbix 在 `<worktrees.directory>/<repo>/<branch-slug>` 下创建检出。
 
 `workspace close` 只关闭 Orbix 状态。当关联的 worktree 工作区仍然打开时，关闭父工作区需要 `--group`；否则命令会保留整个组并返回 `workspace_group_close_required`。`worktree remove` 是显式的检出删除路径;它运行 `git worktree remove`,从不删除分支,并在 Git 拒绝脏检出时要求 `--force`。
+
+Orbix 会把自己创建的 worktree 记录在 `<state_dir>/worktrees.json` 中：`worktree create` 创建的 `managed_by` 为 `user`，`orchestrate run` worker 创建的为 `orchestrate`，night 模式 fix worktree 为 `night`，并各自带有 `created_at` 和 `last_used_at`。`worktree list --json` 会在既有字段之外报告 `managed_by`、`created_at`（Unix 毫秒；对 Orbix 未创建的检出使用目录自身的时间）、`merged`（分支是否已完全包含在父检出的 head 中；Git 无法判断时为 `null`）和 `open_panes`（工作目录位于该检出内的窗格数）。`[worktrees] max_per_repo` 限制每个仓库可由 Orbix 创建的 worktree 数量：达到上限后，`worktree create` 和 `orchestrate run` 的 worktree worker 会以 `worktree_limit_reached` 失败，且不会创建任何内容。
+
+`worktree prune` 只删除仓库中没有打开窗格、且已合并进父检出 head 的 Orbix 自动化 worktree（`orchestrate`、`night`）。`--older-than DAYS` 还会删除超过该天数未合并的 worktree；`--merged` 即使与 `--older-than` 搭配也保持仅删除已合并的规则；`--repo PATH` 通过仓库内的任意路径选择仓库（否则为活动工作区的仓库）；`--dry-run` 只报告。只有 Git 列为该仓库 worktree 的检出才会传给 `git worktree remove`；注册表中其他任何内容都会被跳过（`not_a_worktree`）。分支永远不会被删除，含有未提交工作的检出会被跳过（`dirty`）。`worktree_pruned` 结果以 `reason`（`merged`、`older_than`、`stale`、`open_panes`、`in_progress`、`unmerged`、`user_managed`、`not_a_worktree`、`dirty`、`failed`）列出 `removed` 和 `skipped` 条目；文本输出为制表符分隔的 `removed`、`would remove` 或 `skipped`、路径和原因，摘要输出到 stderr。
 
 Git 默认拒绝由其他用户拥有的仓库。如果你已独立验证该仓库,可传入 `--trust-repository`,仅在本次命令中信任解析后的仓库路径。Orbix 不会修改你的 Git 配置。
 

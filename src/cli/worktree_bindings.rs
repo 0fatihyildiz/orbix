@@ -2,7 +2,7 @@ use clap::Command;
 
 use crate::api::schema::worktrees::{
     WorktreeCreateProjection, WorktreeListProjection, WorktreeOpenProjection,
-    WorktreeRemoveProjection,
+    WorktreePruneProjection, WorktreeRemoveProjection,
 };
 use crate::api::schema::{Method, Request};
 
@@ -16,7 +16,15 @@ pub(crate) fn path(name: &'static str) -> Input<Option<String>> {
     .path()
 }
 
-const LEAVES: [Leaf; 4] = [
+/// A whole number of days, for `--older-than`.
+pub(crate) fn days(name: &'static str) -> Input<Option<u32>> {
+    Input::value(name, "DAYS", |slot, value| {
+        *slot = Some(crate::cli::parse_u32_flag("--older-than", value)?);
+        Ok(())
+    })
+}
+
+const LEAVES: [Leaf; 5] = [
     Leaf {
         name: "list",
         about: "List worktree workspaces",
@@ -48,6 +56,13 @@ const LEAVES: [Leaf; 4] = [
         method: |matches| {
             WorktreeRemoveProjection::from_matches(matches).map(Method::WorktreeRemove)
         },
+    },
+    Leaf {
+        name: "prune",
+        about: "Remove merged or stale Orbix-managed worktrees",
+        id: "cli:worktree:prune",
+        arguments: WorktreePruneProjection::arguments,
+        method: |matches| WorktreePruneProjection::from_matches(matches).map(Method::WorktreePrune),
     },
 ];
 

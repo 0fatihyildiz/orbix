@@ -973,8 +973,14 @@ mod tests {
     ) -> (App, crate::terminal::TerminalId) {
         let mut app = test_app();
         app.state.default_shell = shell.to_string();
-        app.state.slots_directory =
-            std::env::temp_dir().join(format!("orbix-resume-slots-{}", std::process::id()));
+        app.state.slots_directory = std::env::temp_dir().join(format!(
+            "orbix-wt-test-resume-slots-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
         app.state.workspaces = vec![crate::workspace::Workspace::test_new("resume")];
         app.state.ensure_test_terminals();
         let root = app.state.workspaces[0].tabs[0].root_pane;
@@ -985,6 +991,15 @@ mod tests {
         terminal.restore_managed_agent("worker".into(), crate::detect::Agent::Claude);
         terminal.restore_agent_slot(slot.map(str::to_string));
         (app, terminal_id)
+    }
+
+    /// Removes the test's private slot directory when the test ends.
+    struct Slots(std::path::PathBuf);
+
+    impl Drop for Slots {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     fn resume_plan() -> crate::agent_resume::AgentResumePlan {
@@ -999,6 +1014,7 @@ mod tests {
     #[test]
     fn resumed_agents_launch_through_the_allow_list_in_their_saved_slot() {
         let (app, terminal_id) = app_with_restored_slot("/bin/bash", Some("work"));
+        let _slots = Slots(app.state.slots_directory.clone());
         let terminal = app.state.terminals.get(&terminal_id).unwrap();
         let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
         let slot_dir = crate::worktree::canonical_or_original(
@@ -1018,6 +1034,7 @@ mod tests {
         assert!(command.contains("${HOME+\"HOME=$HOME\"}"), "{command}");
 
         let (app, terminal_id) = app_with_restored_slot("/bin/bash", None);
+        let _slots = Slots(app.state.slots_directory.clone());
         let terminal = app.state.terminals.get(&terminal_id).unwrap();
         let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
         assert!(
@@ -1031,6 +1048,7 @@ mod tests {
     #[test]
     fn resumed_agents_in_powershell_panes_get_the_powershell_launch_line() {
         let (app, terminal_id) = app_with_restored_slot("pwsh", Some("work"));
+        let _slots = Slots(app.state.slots_directory.clone());
         let terminal = app.state.terminals.get(&terminal_id).unwrap();
         let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
         assert!(command.starts_with("$orbix_keep = @("), "{command}");
@@ -1047,6 +1065,7 @@ mod tests {
     #[test]
     fn resumed_agents_inherit_the_full_environment_when_stripping_is_off() {
         let (mut app, terminal_id) = app_with_restored_slot("/bin/zsh", Some("work"));
+        let _slots = Slots(app.state.slots_directory.clone());
         app.state.agent_env_policy =
             crate::agent_env::EnvPolicy::new(false, &[], &std::collections::BTreeMap::new());
         let terminal = app.state.terminals.get(&terminal_id).unwrap();

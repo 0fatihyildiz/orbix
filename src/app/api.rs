@@ -47,6 +47,10 @@ impl App {
                 self.handle_api_worktree_read_finished(*result);
                 changes_workspace
             }
+            AppEvent::WorktreePruneFinished(result) => {
+                self.handle_api_worktree_prune_finished(*result);
+                false
+            }
             ev @ AppEvent::TerminalBell { .. } => {
                 self.handle_internal_event(ev);
                 false
@@ -195,6 +199,11 @@ impl App {
 
         if let AppEvent::WorktreeReadFinished(result) = ev {
             self.handle_api_worktree_read_finished(*result);
+            return Vec::new();
+        }
+
+        if let AppEvent::WorktreePruneFinished(result) = ev {
+            self.handle_api_worktree_prune_finished(*result);
             return Vec::new();
         }
 
@@ -1125,6 +1134,13 @@ impl App {
                     request.id,
                     "invalid_request",
                     "worktree discovery is handled asynchronously by the app runtime",
+                );
+            }
+            Method::WorktreePrune(_) => {
+                return responses::encode_error(
+                    request.id,
+                    "invalid_request",
+                    "worktree.prune is handled asynchronously by the app runtime",
                 );
             }
             Method::WorktreeCreate(params) => {

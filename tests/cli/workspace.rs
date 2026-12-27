@@ -217,6 +217,151 @@ fn worktree_management_commands_work() {
 }
 
 #[test]
+fn worktree_prune_reports_and_removes_orchestrate_worktrees() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let repo = base.join("repo");
+    create_committed_repo(&repo);
+    let orbix = spawn_orbix(&config_home, &runtime_dir, &socket_path);
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+
+    let merged = base.join("merged");
+    let open = base.join("open");
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "worktree/merged",
+            merged.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    run_git(&repo, &["merge", "--quiet", "--no-ff", "worktree/merged"]);
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "worktree/open",
+            open.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    fs::write(open.join("open.md"), "open work\n").unwrap();
+    run_git(&open, &["add", "open.md"]);
+    run_git(&open, &["commit", "--quiet", "-m", "open work"]);
+    let repo_key = repo.join(".git").canonicalize().unwrap();
+    let registry = runtime_dir
+        .join("state")
+        .join(app_dir_name())
+        .join("worktrees.json");
+    fs::create_dir_all(registry.parent().unwrap()).unwrap();
+    fs::write(
+        &registry,
+        serde_json::json!({"worktrees": [
+            {"path": merged.canonicalize().unwrap(), "repo_key": repo_key, "repo_root": repo,
+             "branch": "worktree/merged", "base": null, "created_at": 1, "last_used_at": 1, "managed_by": "orchestrate"},
+            {"path": open.canonicalize().unwrap(), "repo_key": repo_key, "repo_root": repo,
+             "branch": "worktree/open", "base": null, "created_at": 1, "last_used_at": 1, "managed_by": "orchestrate"}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+
+    let listed = run_cli_json(
+        &socket_path,
+        &[
+            "worktree",
+            "list",
+            "--cwd",
+            repo.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    let entry = |branch: &str| {
+        listed["result"]["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["branch"] == branch)
+            .unwrap()
+    };
+    assert_eq!(entry("worktree/merged")["managed_by"], "orchestrate");
+    assert_eq!(entry("worktree/merged")["merged"], true);
+    assert_eq!(entry("worktree/merged")["created_at"], 1);
+    assert_eq!(entry("worktree/merged")["open_panes"], 0);
+    assert_eq!(entry("worktree/open")["merged"], false);
+    assert_eq!(
+        listed["result"]["worktrees"][0]["managed_by"], "user",
+        "the parent checkout has no record"
+    );
+
+    let dry = run_cli(
+        &socket_path,
+        &[
+            "worktree",
+            "prune",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--dry-run",
+        ],
+    );
+    assert!(
+        dry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let dry_text = String::from_utf8_lossy(&dry.stdout).into_owned();
+    assert!(
+        dry_text.contains(&format!(
+            "would remove\t{}\tmerged",
+            merged.canonicalize().unwrap().display()
+        )),
+        "{dry_text}"
+    );
+    assert!(
+        dry_text.contains(&format!(
+            "skipped\t{}\tunmerged",
+            open.canonicalize().unwrap().display()
+        )),
+        "{dry_text}"
+    );
+    assert!(merged.exists(), "a dry run removes nothing");
+
+    let pruned = run_cli_json(
+        &socket_path,
+        &[
+            "worktree",
+            "prune",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_eq!(pruned["result"]["type"], "worktree_pruned");
+    assert_eq!(pruned["result"]["dry_run"], false);
+    assert_eq!(pruned["result"]["removed"][0]["reason"], "merged");
+    assert_eq!(pruned["result"]["skipped"][0]["reason"], "unmerged");
+    assert!(!merged.exists());
+    assert!(open.exists());
+    let registry_text = fs::read_to_string(&registry).unwrap();
+    assert!(registry_text.contains("worktree/open") && !registry_text.contains("worktree/merged"));
+
+    let invalid = run_cli(&socket_path, &["worktree", "prune", "--older-than", "x"]);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("--older-than"));
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
 fn workspace_close_requires_explicit_worktree_group_intent() {
     let base = unique_test_dir();
     let config_home = base.join("config");

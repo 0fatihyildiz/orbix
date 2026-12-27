@@ -32,6 +32,10 @@ impl App {
                 self.start_api_worktree_remove(request.id, params, respond_to);
                 true
             }
+            crate::api::schema::Method::WorktreePrune(_) => {
+                self.start_api_worktree_prune(request, respond_to);
+                true
+            }
             _ => false,
         }
     }
@@ -129,6 +133,10 @@ impl App {
                 return;
             }
         };
+        if let Err(err) = self.check_worktree_limit(&source.repo_key) {
+            Self::send_api_response(respond_to, encode_error(id, err.code, err.message));
+            return;
+        }
         let checkout_path = match params.path {
             Some(path) => match absolute_user_path(&path) {
                 Ok(path) => path,
@@ -189,14 +197,21 @@ impl App {
             label: params.label,
             focus: params.focus,
             caller_pane_id: params.caller_pane_id,
+            managed_by: params.managed_by,
             respond_to,
         };
+        let managed_by = params.managed_by;
+        let (repo_key, repo_root) = (
+            api_request.repo_key.clone(),
+            api_request.source_repo_root.clone(),
+        );
         let source_checkout_path = api_request.source_checkout_path.clone();
         let event_tx = self.event_tx.clone();
         let finished = crate::events::WorktreeAddResult {
             path: checkout_path,
             api_request: Some(api_request),
             result: Ok(()),
+            record: None,
         };
         let spawned = crate::thread_spawn::spawn_named_with(
             "orbix-worktree-add",
@@ -216,6 +231,24 @@ impl App {
                         params.trust_repository,
                     )
                 });
+                if finished.result.is_ok() {
+                    let now = crate::persist::worktree_registry::now_ms();
+                    finished.record = Some(crate::persist::worktree_registry::WorktreeRecord {
+                        path: crate::worktree::canonical_or_original(&finished.path)
+                            .display()
+                            .to_string(),
+                        repo_key,
+                        repo_root: repo_root.display().to_string(),
+                        branch: crate::workspace::git_branch(&finished.path),
+                        base: crate::worktree::worktree_head_commit(
+                            &finished.path,
+                            params.trust_repository,
+                        ),
+                        created_at: now,
+                        last_used_at: now,
+                        managed_by,
+                    });
+                }
                 let _ = event_tx.blocking_send(AppEvent::WorktreeAddFinished(Box::new(finished)));
             },
         );
@@ -494,6 +527,11 @@ impl App {
             true,
             !created_workspace,
         );
+        if let Some(record) = result.record.take() {
+            self.record_worktree(record);
+        } else {
+            self.touch_worktree(&result.path);
+        }
         if let Some(label) = api.label {
             if let Some(ws) = self.state.workspaces.get_mut(ws_idx) {
                 ws.set_custom_name(label);
@@ -503,7 +541,7 @@ impl App {
         if created_workspace {
             self.emit_workspace_open_events(ws_idx);
         }
-        let Some(worktree) = self.worktree_info_for_workspace(ws_idx) else {
+        let Some(mut worktree) = self.worktree_info_for_workspace(ws_idx) else {
             Self::send_api_response(
                 api.respond_to,
                 encode_error(
@@ -514,6 +552,7 @@ impl App {
             );
             return;
         };
+        worktree.managed_by = api.managed_by;
         self.emit_worktree_created_event(ws_idx, worktree.clone());
         let tab_idx = self.state.workspaces[ws_idx].active_tab;
         let response = encode_success(
@@ -578,6 +617,7 @@ impl App {
             Self::send_api_response(api.respond_to, encode_error(api.id, code, message));
             return pane_updates;
         }
+        self.forget_worktree(&result.path);
 
         let mut workspace_id = result.workspace_id.clone();
         let mut workspace_snapshot = result.workspace.as_deref().cloned();

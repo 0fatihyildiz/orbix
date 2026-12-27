@@ -375,6 +375,7 @@ fn spawn_orbix_configured(
     isolate_orbix_test_process(&mut cmd);
     cmd.arg("server");
     cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
     cmd.env("XDG_RUNTIME_DIR", runtime_dir);
     cmd.env("ORBIX_SOCKET_PATH", socket_path);
     cmd.env_remove("ORBIX_CLIENT_SOCKET_PATH");

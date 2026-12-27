@@ -2709,6 +2709,10 @@ command = ["sh", "-c", "printf %s ${{ORBIX_PANE_ID-unset}} > '{}'; sleep 1"]
                     is_linked_worktree: true,
                     open_workspace_id: Some(workspace.workspace_id),
                     label: "feature".into(),
+                    managed_by: Default::default(),
+                    created_at: None,
+                    merged: None,
+                    open_panes: 0,
                 },
             },
         });
@@ -3081,6 +3085,10 @@ command = ["sh", "-c", "printf '%s' \"$ORBIX_PLUGIN_CONTEXT_JSON\" > {}"]
                     is_linked_worktree: true,
                     open_workspace_id: Some(target_workspace.workspace_id.clone()),
                     label: "feature".into(),
+                    managed_by: Default::default(),
+                    created_at: None,
+                    merged: None,
+                    open_panes: 0,
                 },
             },
         });
@@ -3204,6 +3212,10 @@ command = ["sh", "-c", "printf '%s' \"$ORBIX_PLUGIN_CONTEXT_JSON\" > {}"]
             is_linked_worktree: true,
             open_workspace_id: None,
             label: "orbix".into(),
+            managed_by: Default::default(),
+            created_at: None,
+            merged: None,
+            open_panes: 0,
         };
         app.state.workspaces[0].worktree_space = Some(crate::workspace::WorktreeSpaceMembership {
             key: "repo-key".into(),

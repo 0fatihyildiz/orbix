@@ -84,6 +84,10 @@ fn worktree_list_result(open_workspace_id: Option<&str>) -> crate::api::schema::
             is_linked_worktree: true,
             open_workspace_id: open_workspace_id.map(str::to_owned),
             label: "repo".into(),
+            managed_by: Default::default(),
+            created_at: None,
+            merged: None,
+            open_panes: 0,
         }],
     }
 }

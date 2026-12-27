@@ -181,7 +181,7 @@ fn a_task_folder_is_a_git_repo_and_a_fix_is_a_worktree_on_its_own_branch() {
         &night,
         &[],
     );
-    prepare(&mut task, "2026-12-27").unwrap();
+    prepare(&mut task, "2026-12-27", None).unwrap();
     assert!(task.dir.join(".git").is_dir());
     assert!(task.state_file("TASK.md").is_file());
     let task_md = std::fs::read_to_string(task.state_file("TASK.md")).unwrap();
@@ -216,7 +216,7 @@ fn a_task_folder_is_a_git_repo_and_a_fix_is_a_worktree_on_its_own_branch() {
         &[task.clone()],
     );
     assert_eq!(fix.kind, "fix");
-    prepare(&mut fix, "2026-12-27").unwrap();
+    prepare(&mut fix, "2026-12-27", None).unwrap();
     assert_eq!(
         fix.branch.as_deref(),
         Some("orbix/night/2026-12-27-fix-the-flaky-login-test")
@@ -263,7 +263,7 @@ fn a_task_folder_is_a_git_repo_and_a_fix_is_a_worktree_on_its_own_branch() {
         &night,
         &[fix.clone()],
     );
-    prepare(&mut second, "2026-12-27").unwrap();
+    prepare(&mut second, "2026-12-27", None).unwrap();
     assert_eq!(
         second.branch.as_deref(),
         Some("orbix/night/2026-12-27-fix-the-other-test")
@@ -277,7 +277,7 @@ fn a_task_folder_is_a_git_repo_and_a_fix_is_a_worktree_on_its_own_branch() {
     );
     assert_eq!(continued.branch.as_deref(), fix.branch.as_deref());
     std::fs::write(fix.state_file("DONE.md"), "done\n").unwrap();
-    prepare(&mut continued, "2026-12-28").unwrap();
+    prepare(&mut continued, "2026-12-28", None).unwrap();
     assert!(fix.state_file("DONE.previous.md").is_file());
     assert!(!fix.state_file("DONE.md").exists());
 }
@@ -287,7 +287,7 @@ fn a_task_folder_is_a_git_repo_and_a_fix_is_a_worktree_on_its_own_branch() {
 fn a_stale_index_lock_is_cleared_only_in_a_task_with_its_own_git() {
     let root = TempDir::new("lock");
     let mut task = pinned("Build something", "pinned", root.path(), &[]);
-    prepare(&mut task, "2026-12-27").unwrap();
+    prepare(&mut task, "2026-12-27", None).unwrap();
     let lock = task.dir.join(".git/index.lock");
     std::fs::write(&lock, "").unwrap();
     clear_stale_index_lock(&task.dir);
@@ -358,7 +358,7 @@ fn finished_tasks_are_remembered_once_and_bounded() {
         night.path(),
         &[],
     );
-    prepare(&mut done, "2026-12-27").unwrap();
+    prepare(&mut done, "2026-12-27", None).unwrap();
     done.status = Status::Done;
     let mut pending = pinned(
         "Another task that is not done yet",
@@ -366,7 +366,7 @@ fn finished_tasks_are_remembered_once_and_bounded() {
         night.path(),
         &[done.clone()],
     );
-    prepare(&mut pending, "2026-12-27").unwrap();
+    prepare(&mut pending, "2026-12-27", None).unwrap();
     remember_tasks(state.path(), &[pending.clone()]);
     assert!(load_history(state.path()).is_empty());
     remember_tasks(state.path(), &[done.clone(), pending.clone()]);
@@ -384,7 +384,7 @@ fn finished_tasks_are_remembered_once_and_bounded() {
     let mut many = Vec::new();
     for n in 0..105 {
         let mut t = pinned(&format!("task number {n}"), "pinned", night.path(), &many);
-        prepare(&mut t, "2026-12-27").unwrap();
+        prepare(&mut t, "2026-12-27", None).unwrap();
         t.status = Status::Done;
         many.push(t);
     }

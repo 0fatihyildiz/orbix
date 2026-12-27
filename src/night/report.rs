@@ -381,7 +381,7 @@ mod tests {
         std::fs::create_dir_all(&night).unwrap();
         let mut done =
             super::super::tasks::pinned("Build a tray icon", "came up twice", &night, &[]);
-        super::super::tasks::prepare(&mut done, "2026-12-27").unwrap();
+        super::super::tasks::prepare(&mut done, "2026-12-27", None).unwrap();
         std::fs::write(
             done.state_file("GRILL.md"),
             "1. Which stack?\nSvelte. Source: guess, ask what they know\n",
@@ -397,7 +397,7 @@ mod tests {
         done.agents = vec!["alpha".into(), "beta".into()];
         let mut stuck =
             super::super::tasks::pinned("Fix the login loop", "pinned", &night, &[done.clone()]);
-        super::super::tasks::prepare(&mut stuck, "2026-12-27").unwrap();
+        super::super::tasks::prepare(&mut stuck, "2026-12-27", None).unwrap();
         std::fs::write(stuck.state_file("SPEC.md"), "# Spec\n").unwrap();
         std::fs::write(
             stuck.state_file("NOTES.md"),

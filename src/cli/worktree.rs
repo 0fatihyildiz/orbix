@@ -4,7 +4,68 @@ pub(crate) mod bindings;
 pub(crate) use bindings::command;
 
 pub(super) fn run_worktree_command(args: &[String]) -> std::io::Result<i32> {
-    super::run_json_request(bindings::request(args))
+    match bindings::request(args) {
+        Ok(crate::api::schema::Request {
+            id,
+            method: crate::api::schema::Method::WorktreePrune(params),
+            ..
+        }) if !params.json => run_prune(crate::api::schema::Request {
+            id,
+            method: crate::api::schema::Method::WorktreePrune(params),
+        }),
+        request => super::run_json_request(request),
+    }
+}
+
+/// Prints the prune plan or result as tab-separated lines; the summary goes to stderr so the
+/// lines stay machine-readable.
+fn run_prune(request: crate::api::schema::Request) -> std::io::Result<i32> {
+    use crate::api::schema::{ResponseResult, SuccessResponse};
+
+    let response = super::send_request(&request)?;
+    if response.get("error").is_some() {
+        return super::print_response(&response);
+    }
+    let Ok(parsed) = serde_json::from_value::<SuccessResponse>(response) else {
+        return Err(std::io::Error::other(
+            "worktree prune response was not a success response",
+        ));
+    };
+    let ResponseResult::WorktreePruned {
+        repo_key: _,
+        repo_root,
+        dry_run,
+        removed,
+        skipped,
+    } = parsed.result
+    else {
+        return Err(std::io::Error::other(
+            "worktree prune response had an unexpected result",
+        ));
+    };
+    let verb = if dry_run { "would remove" } else { "removed" };
+    for entry in &removed {
+        println!("{}\t{}\t{}", verb, entry.path, entry.reason.as_str());
+    }
+    for entry in &skipped {
+        match &entry.message {
+            Some(message) => println!(
+                "skipped\t{}\t{}\t{}",
+                entry.path,
+                entry.reason.as_str(),
+                message
+            ),
+            None => println!("skipped\t{}\t{}", entry.path, entry.reason.as_str()),
+        }
+    }
+    eprintln!(
+        "{} {} worktree(s) under {}; {} skipped",
+        if dry_run { "would prune" } else { "pruned" },
+        removed.len(),
+        repo_root,
+        skipped.len()
+    );
+    Ok(0)
 }
 
 fn normalize_path_arg(value: &str) -> std::io::Result<String> {

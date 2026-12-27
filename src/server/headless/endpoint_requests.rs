@@ -109,6 +109,7 @@ impl HeadlessServer {
                     | api::schema::Method::WorktreeRemove(_)
                     | api::schema::Method::WorktreeList(_)
                     | api::schema::Method::WorktreeOpen(_)
+                    | api::schema::Method::WorktreePrune(_)
             );
             let deferred_navigation = match &request.method {
                 api::schema::Method::WorktreeCreate(params) => params.focus,

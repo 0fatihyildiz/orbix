@@ -970,6 +970,10 @@ pub struct AppState {
     pub slots_directory: std::path::PathBuf,
     /// The `[agents]` environment policy for started agents.
     pub agent_env_policy: crate::agent_env::EnvPolicy,
+    /// `[worktrees] max_per_repo`; `0` is unlimited.
+    pub worktree_max_per_repo: usize,
+    /// Where Orbix-created worktrees are recorded (`<state_dir>/worktrees.json`).
+    pub worktree_registry_path: std::path::PathBuf,
     /// Latest endpoint-owned release notes, cached outside render paths.
     pub latest_release_notes: Option<crate::release_notes::ReleaseNotes>,
     pub product_announcement: Option<ProductAnnouncementState>,
@@ -1222,6 +1226,8 @@ impl AppState {
                 &[],
                 &std::collections::BTreeMap::new(),
             ),
+            worktree_max_per_repo: 0,
+            worktree_registry_path: std::path::PathBuf::from("/tmp/orbix-worktrees.json"),
             latest_release_notes: None,
             product_announcement: None,
             view: ViewState {
