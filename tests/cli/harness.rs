@@ -416,6 +416,9 @@ fn spawn_orbix_configured(
     // Orbix must not leak its pane or token into the server process.
     cmd.env_remove("ORBIX_PANE_ID");
     cmd.env_remove("ORBIX_TOKEN");
+    // OLDPWD reaches agents through the pass-through list, so a runner shell that changed
+    // directory must not decide whether an agent's environment looks clean.
+    cmd.env_remove("OLDPWD");
     for (key, value) in envs {
         cmd.env(key, value);
     }
