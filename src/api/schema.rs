@@ -39,6 +39,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Request {
     pub id: String,
@@ -102,6 +106,7 @@ operations::define_operations! {
     AgentTag(AgentTagParams) => "agent.tag", false, false;
     AgentBroadcast(AgentBroadcastParams) => "agent.broadcast", true, false;
     AgentInbox(AgentInboxParams) => "agent.inbox", false, false;
+    AgentMailTake(AgentMailTakeParams) => "agent.mail_take", false, false;
     PaneSplit(PaneSplitParams) => "pane.split", true, true;
     PaneSwap(PaneSwapParams) => "pane.swap", true, true;
     PaneMove(PaneMoveParams) => "pane.move", true, false;

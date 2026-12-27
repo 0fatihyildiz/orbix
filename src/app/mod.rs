@@ -12,6 +12,7 @@ pub(crate) mod agent_view;
 pub(crate) mod agents;
 pub(crate) use agents::{AGENT_START_SETTLE_DELAY, MAX_AGENT_START_TIMEOUT};
 mod api;
+mod mail_spool;
 #[cfg(test)]
 pub(crate) use api::test_support::exiting_test_command;
 mod api_helpers;
@@ -544,6 +545,8 @@ impl App {
             slots_directory,
             agent_env_policy,
             approvals_policy: config.approvals.clone(),
+            mail_spool_dir: crate::config::state_dir().join("mail"),
+            pending_mail: Default::default(),
             approvals: crate::approvals::BlockedEpisodes::default(),
             latest_release_notes,
             product_announcement: startup_product_announcement.map(|announcement| {

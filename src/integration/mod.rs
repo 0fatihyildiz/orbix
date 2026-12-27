@@ -49,7 +49,17 @@ const CLAUDE_HOOK_ASSET: &str = if cfg!(windows) {
 } else {
     include_str!("assets/claude/orbix-agent-state.sh")
 };
-const CLAUDE_INTEGRATION_VERSION: u32 = 11;
+const CLAUDE_INTEGRATION_VERSION: u32 = 12;
+
+/// Kinds whose bundled hook registers a `mail` action: on an inbound event the
+/// hook takes the pane's spooled mail and emits it as fenced context. The
+/// Windows hook scripts have no `mail` action yet, so no kind qualifies there
+/// and `agent send --mode hook` is refused with `agent_hook_unsupported`.
+pub(crate) const MAIL_HOOK_KINDS: &[&str] = if cfg!(windows) { &[] } else { &["claude"] };
+
+pub(crate) fn delivers_mail(kind: Option<&str>) -> bool {
+    kind.is_some_and(|kind| MAIL_HOOK_KINDS.contains(&kind.trim().to_ascii_lowercase().as_str()))
+}
 const CODEX_HOOK_INSTALL_NAME: &str = if cfg!(windows) {
     "orbix-agent-state.ps1"
 } else {

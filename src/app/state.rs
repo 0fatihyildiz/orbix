@@ -972,6 +972,10 @@ pub struct AppState {
     pub agent_env_policy: crate::agent_env::EnvPolicy,
     /// The `[approvals]` policy that answers blocked agents' dialogs.
     pub approvals_policy: crate::config::ApprovalsConfig,
+    /// `<state_dir>/mail`: per-pane spools that `--mode hook` writes and hooks take.
+    pub mail_spool_dir: std::path::PathBuf,
+    /// Spooled messages per terminal id, since the server started.
+    pub pending_mail: std::collections::HashMap<String, usize>,
     /// When each agent became blocked and which dialog was last answered for it.
     pub approvals: crate::approvals::BlockedEpisodes,
     /// `[worktrees] max_per_repo`; `0` is unlimited.
@@ -1233,6 +1237,8 @@ impl AppState {
                 &std::collections::BTreeMap::new(),
             ),
             approvals_policy: crate::config::ApprovalsConfig::default(),
+            mail_spool_dir: std::path::PathBuf::from("/tmp/orbix-mail"),
+            pending_mail: std::collections::HashMap::new(),
             approvals: crate::approvals::BlockedEpisodes::default(),
             worktree_max_per_repo: 0,
             worktree_registry_path: std::path::PathBuf::from("/tmp/orbix-worktrees.json"),

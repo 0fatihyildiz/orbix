@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use super::agents::AgentMailRecord;
 use super::agents::{
     AgentDelivery, AgentInfo, AgentKindInfo, AgentMessage, AgentSendResult, AgentSlotInfo,
 };
@@ -163,6 +164,11 @@ pub enum ResponseResult {
         to: String,
         unread: usize,
         messages: Vec<AgentMessage>,
+    },
+    AgentMailTaken {
+        pane_id: String,
+        /// The messages taken, oldest first; the spool is empty after this.
+        messages: Vec<AgentMailRecord>,
     },
     AgentBroadcast {
         team: Option<String>,

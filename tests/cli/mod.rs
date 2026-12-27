@@ -12,6 +12,7 @@ mod fake_pi;
 mod grants;
 mod harness;
 mod hooks;
+mod mail_hook;
 mod mcp;
 mod orchestrate;
 mod panes;

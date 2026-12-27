@@ -321,6 +321,32 @@ pub enum AgentMessageMode {
     Steer,
 }
 
+/// One message waiting in a pane's mail spool for its own hooks to deliver.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentMailRecord {
+    /// Unique while the spool entry exists.
+    pub id: String,
+    /// Unix milliseconds.
+    pub ts: u64,
+    /// Sender identity, as `AgentMessage.from`.
+    pub sender: String,
+    pub sender_kind: AgentSenderKind,
+    /// The body as sent.
+    pub text: String,
+    /// The header and body the recipient's hook emits: fenced unless the sender is `user`.
+    pub fenced_text: String,
+    /// `hook` or `steer`.
+    pub mode: String,
+}
+
+/// `agent.mail_take`: a pane's own hook takes the messages waiting for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentMailTakeParams {
+    /// The pane the caller runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_pane_id: Option<String>,
+}
+
 /// Who a message came from, derived by the server from the authenticated caller
 /// and never taken from the request.
 #[derive(
@@ -347,6 +373,8 @@ pub enum AgentDelivery {
     Queued,
     /// Stored only (`inject: false`).
     Inbox,
+    /// Written to the recipient pane's mail spool for its own hooks to deliver.
+    Hooked,
 }
 
 cli_params! {
@@ -527,6 +555,9 @@ pub struct AgentInfo {
     /// Grants of the pane hosting the agent; see `PaneInfo.grants`.
     #[serde(default = "Grants::all")]
     pub grants: Grants,
+    /// Messages waiting in the pane's mail spool for its own hooks.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub pending_mail: usize,
     /// The current idle transition completed work, independently of who has viewed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_seq: Option<u64>,

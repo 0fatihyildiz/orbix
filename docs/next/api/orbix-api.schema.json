@@ -1486,6 +1486,19 @@
           },
           "type": "object"
         },
+        "AgentMailTakeParams": {
+          "description": "`agent.mail_take`: a pane's own hook takes the messages waiting for it.",
+          "properties": {
+            "caller_pane_id": {
+              "description": "The pane the caller runs in.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "AgentMessageMode": {
           "description": "How a message reaches its recipient.",
           "oneOf": [
@@ -6484,6 +6497,22 @@
         {
           "properties": {
             "method": {
+              "const": "agent.mail_take",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentMailTakeParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "pane.split",
               "type": "string"
             },
@@ -7781,6 +7810,11 @@
               "const": "inbox",
               "description": "Stored only (`inject: false`).",
               "type": "string"
+            },
+            {
+              "const": "hooked",
+              "description": "Written to the recipient pane's mail spool for its own hooks to deliver.",
+              "type": "string"
             }
           ]
         },
@@ -7867,6 +7901,12 @@
             },
             "pane_id": {
               "type": "string"
+            },
+            "pending_mail": {
+              "description": "Messages waiting in the pane's mail spool for its own hooks.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             },
             "resume_hint": {
               "anyOf": [
@@ -7989,6 +8029,50 @@
           "required": [
             "kind",
             "executable"
+          ],
+          "type": "object"
+        },
+        "AgentMailRecord": {
+          "description": "One message waiting in a pane's mail spool for its own hooks to deliver.",
+          "properties": {
+            "fenced_text": {
+              "description": "The header and body the recipient's hook emits: fenced unless the sender is `user`.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Unique while the spool entry exists.",
+              "type": "string"
+            },
+            "mode": {
+              "description": "`hook` or `steer`.",
+              "type": "string"
+            },
+            "sender": {
+              "description": "Sender identity, as `AgentMessage.from`.",
+              "type": "string"
+            },
+            "sender_kind": {
+              "$ref": "#/schemas/success_response/$defs/AgentSenderKind"
+            },
+            "text": {
+              "description": "The body as sent.",
+              "type": "string"
+            },
+            "ts": {
+              "description": "Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "ts",
+            "sender",
+            "sender_kind",
+            "text",
+            "fenced_text",
+            "mode"
           ],
           "type": "object"
         },
@@ -11543,6 +11627,30 @@
                 "type",
                 "to",
                 "unread",
+                "messages"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "messages": {
+                  "description": "The messages taken, oldest first; the spool is empty after this.",
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/AgentMailRecord"
+                  },
+                  "type": "array"
+                },
+                "pane_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "agent_mail_taken",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "pane_id",
                 "messages"
               ],
               "type": "object"
