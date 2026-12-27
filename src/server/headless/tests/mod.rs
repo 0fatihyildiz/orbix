@@ -175,6 +175,145 @@ fn read_server_shutdown_reason(bytes: Vec<u8>) -> Option<String> {
     }
 }
 
+/// A drag sends `layout.set_split_ratio` many times in quick succession through the
+/// client shell endpoint; the audit journal gets one line for the whole drag, with
+/// the final ratio, although every reply arrives during its own dispatch.
+#[tokio::test]
+async fn a_split_drag_through_the_client_shell_is_one_journal_line() {
+    let mut server = test_headless_server();
+    server.app.state.workspaces = vec![crate::workspace::Workspace::test_new("drag")];
+    server.app.state.ensure_test_terminals();
+    server.app.state.active = Some(0);
+    let journal_dir = std::env::temp_dir().join(format!(
+        "orbix-drag-journal-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    server.app.security = crate::security::Security::open(journal_dir.clone());
+    let (writer, control_rx, _render_rx) = test_client_writer();
+    let client_id = 51;
+    assert!(
+        server.handle_server_event(ServerEvent::ClientShellConnected {
+            surface_reuse: false,
+            surface_delta: false,
+            surface_scroll: false,
+            client_id,
+            surface_cols: 80,
+            surface_rows: 23,
+            cell_width_px: 0,
+            cell_height_px: 0,
+            pixel_mouse: false,
+            direct_graphics: false,
+            endpoint_keybindings: false,
+            mouse_capture: false,
+            surface_active: true,
+            writer,
+        })
+    );
+    let _initial_snapshot = client_shell_snapshot(&control_rx);
+    let boot_id = server.client_shell_boot_id.clone();
+    let endpoint_request =
+        |request: api::schema::Request| ServerEvent::ClientShellEndpointRequest {
+            client_id,
+            boot_id: boot_id.clone(),
+            request: Box::new(request),
+        };
+
+    // Every endpoint request is answered during its own event: a ready event follows
+    // and the reply chunk goes to the client's control channel.
+    async fn endpoint_round_trip(
+        server: &mut HeadlessServer,
+        control_rx: &std::sync::mpsc::Receiver<Vec<u8>>,
+        event: ServerEvent,
+    ) -> serde_json::Value {
+        // The flag is the render impact of the request, not its success.
+        let _renders = server.handle_server_event(event);
+        let ready = server
+            .server_event_rx
+            .recv()
+            .await
+            .expect("endpoint response ready");
+        let _renders = server.handle_server_event(ready);
+        let ServerMessage::ClientShellEndpointResponseChunk {
+            data, final_chunk, ..
+        } = read_server_message(control_rx.recv().expect("endpoint response"))
+        else {
+            panic!("expected endpoint response");
+        };
+        assert!(final_chunk);
+        serde_json::from_slice(&data).expect("an endpoint response")
+    }
+    let split = endpoint_round_trip(
+        &mut server,
+        &control_rx,
+        endpoint_request(api::schema::Request {
+            id: "client-shell:split".into(),
+            method: api::schema::Method::PaneSplit(api::schema::PaneSplitParams {
+                workspace_id: None,
+                target_pane_id: None,
+                direction: api::schema::SplitDirection::Right,
+                ratio: None,
+                cwd: None,
+                focus: false,
+                right_click: api::schema::PaneRightClickTarget::Orbix,
+                env: HashMap::new(),
+                caller_pane_id: None,
+                grants: None,
+            }),
+        }),
+    )
+    .await;
+    assert_eq!(split["result"]["type"], "pane_info", "{split}");
+    let pane = server.app.state.workspaces[0].tabs[0].root_pane;
+    let pane_id = server.app.public_pane_id(0, pane).unwrap();
+    for i in 0..20 {
+        let response = endpoint_round_trip(
+            &mut server,
+            &control_rx,
+            endpoint_request(api::schema::Request {
+                id: format!("client-shell:ratio-{i}"),
+                method: api::schema::Method::LayoutSetSplitRatio(
+                    api::schema::LayoutSetSplitRatioParams {
+                        tab_id: None,
+                        pane_id: Some(pane_id.clone()),
+                        path: vec![],
+                        ratio: 0.3 + i as f32 * 0.01,
+                    },
+                ),
+            }),
+        )
+        .await;
+        assert_eq!(
+            response["id"],
+            format!("client-shell:ratio-{i}"),
+            "{response}"
+        );
+        assert!(response.get("error").is_none(), "{response}");
+    }
+    server.flush_split_ratio_journal();
+    let path = journal_dir.join(crate::security::audit::JOURNAL_FILE_NAME);
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a journal line"))
+        .collect();
+    let drags: Vec<&serde_json::Value> = lines
+        .iter()
+        .filter(|line| line["method"] == "layout.set_split_ratio")
+        .collect();
+    assert_eq!(drags.len(), 1, "{lines:?}");
+    assert_eq!(
+        drags[0]["params"]["ratio"].as_f64().unwrap() as f32,
+        0.49_f32
+    );
+    assert_eq!(drags[0]["outcome"], "ok");
+    let _ = std::fs::remove_dir_all(&journal_dir);
+    shutdown_test_runtimes(&mut server);
+}
+
 #[test]
 fn completed_handoff_disables_only_old_server_session_persistence() {
     let mut server = test_headless_server();

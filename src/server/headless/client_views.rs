@@ -1067,7 +1067,10 @@ impl HeadlessServer {
         match pending.reply.take() {
             Some(reply) => match reply.try_recv() {
                 Ok(response) => {
-                    PendingSplitRatio::deliver(response, &pending.outcome, &pending.client)
+                    PendingSplitRatio::deliver(response, &pending.outcome, &pending.client);
+                    // The reply arrived during the dispatch, as it usually does: the
+                    // record stays open for the rest of the drag.
+                    self.pending_split_ratio = Some(pending);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     let outcome = pending.outcome.clone();
