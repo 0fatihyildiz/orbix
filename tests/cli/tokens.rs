@@ -537,3 +537,38 @@ fn a_cli_inside_a_pane_refuses_to_send_a_token() {
 
     cleanup_spawned_orbix(server.orbix, server.base);
 }
+
+/// Grants are checked before a message's stated sender, so a caller without the
+/// grant learns nothing about what the request carries; one with it is refused
+/// for the stated sender.
+#[test]
+fn a_stated_sender_is_reported_only_to_a_caller_with_the_grant() {
+    let server = spawn();
+    let reader = create_token(
+        &server,
+        &["--grants", "read", "--name", "ci", "--ttl", "1h"],
+    );
+    let writer = create_token(
+        &server,
+        &["--grants", "read,write", "--name", "ci", "--ttl", "1h"],
+    );
+    let stated = |token: &str| {
+        send_request(
+            &server.socket_path,
+            &format!(
+                r#"{{"id":"origin","method":"agent.send","params":{{"to":"user","text":"hello","from_user":true}},"auth":"{token}"}}"#
+            ),
+        )
+    };
+    let refused = stated(&reader);
+    assert_eq!(refused["error"]["code"], "permission_denied", "{refused}");
+    assert!(refused["error"]["message"]
+        .as_str()
+        .unwrap()
+        .ends_with(" lacks grant write for agent.send"));
+    let origin = stated(&writer);
+    assert_eq!(
+        origin["error"]["code"], "message_origin_invalid",
+        "{origin}"
+    );
+}

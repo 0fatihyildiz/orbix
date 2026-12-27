@@ -99,6 +99,7 @@ fn test_headless_server_with_event_hub(event_hub: api::EventHub) -> HeadlessServ
     let headless_size = app.state.headless_size;
 
     HeadlessServer {
+        pending_split_ratio: None,
         app,
         #[cfg(unix)]
         api_tx: None,

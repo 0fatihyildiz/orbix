@@ -2,6 +2,46 @@ use super::*;
 use crate::server::client_shell::resize_popup_runtime;
 use crate::server::clients::ClientShellTopology;
 
+use super::split_ratio_journal::{SplitRatioJournal, SplitRatioKey};
+use crate::security::audit::Outcome;
+
+/// Where the reply helper of a late split-ratio request records its outcome.
+type SplitRatioOutcome = std::sync::Arc<std::sync::Mutex<Option<(Outcome, Option<String>)>>>;
+
+/// A split-ratio request of the drag in progress: its pending journal line, the
+/// request's reply channel, and where the reply goes once it arrived. The reply
+/// usually arrives during the request's own dispatch; a late one is forwarded
+/// by a helper that records its outcome where the flush reads it.
+pub(super) struct PendingSplitRatio {
+    pub(super) journal: SplitRatioJournal,
+    outcome: SplitRatioOutcome,
+    reply: Option<std::sync::mpsc::Receiver<String>>,
+    client: std::sync::mpsc::Sender<String>,
+}
+
+impl PendingSplitRatio {
+    fn outcome_of(response: &str) -> (Outcome, Option<String>) {
+        let result = api::api_response_result(response);
+        if result.outcome == "ok" {
+            (Outcome::Ok, None)
+        } else {
+            (Outcome::Error, result.code)
+        }
+    }
+
+    /// Hands the reply to the client and remembers its outcome.
+    fn deliver(
+        response: String,
+        outcome: &SplitRatioOutcome,
+        client: &std::sync::mpsc::Sender<String>,
+    ) {
+        *outcome
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Self::outcome_of(&response));
+        let _ = client.send(response);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ShellFocusTarget {
     pub(super) tab_id: String,
@@ -972,12 +1012,121 @@ impl HeadlessServer {
         }
     }
 
+    /// A ratio request of a split drag joins the drag's one journal line instead
+    /// of the per-request bridge: its record stays open until the drag is quiet.
+    fn journal_split_ratio_request(
+        &mut self,
+        key: SplitRatioKey,
+        msg: api::ApiRequestMessage,
+    ) -> api::ApiRequestMessage {
+        let open = self.pending_split_ratio.take();
+        let previous_outcome = open.as_ref().and_then(|pending| {
+            pending
+                .outcome
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+        });
+        let (journal, finished) = SplitRatioJournal::open(
+            open.map(|pending| pending.journal),
+            key,
+            &msg.request.method,
+            Instant::now(),
+            |method| self.app.security.audit().begin(method),
+        );
+        if let Some(mut finished) = finished {
+            // A drag on another border: the open line is the previous drag's last word.
+            if let Some((outcome, error)) = previous_outcome {
+                finished.set_outcome(outcome, error);
+            }
+            finished.write();
+        }
+        let Some(journal) = journal else {
+            return self.journal_client_shell_request(msg);
+        };
+        let (respond_to, reply) = std::sync::mpsc::channel();
+        self.pending_split_ratio = Some(PendingSplitRatio {
+            journal,
+            outcome: Arc::new(std::sync::Mutex::new(None)),
+            reply: Some(reply),
+            client: msg.respond_to.clone(),
+        });
+        api::ApiRequestMessage {
+            request: msg.request,
+            respond_to,
+            response_write_complete: msg.response_write_complete,
+        }
+    }
+
+    /// After the request was dispatched: a reply that arrived goes to the client
+    /// at once; one still pending is forwarded by a helper.
+    fn settle_split_ratio_reply(&mut self) {
+        let Some(mut pending) = self.pending_split_ratio.take() else {
+            return;
+        };
+        match pending.reply.take() {
+            Some(reply) => match reply.try_recv() {
+                Ok(response) => {
+                    PendingSplitRatio::deliver(response, &pending.outcome, &pending.client)
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    let outcome = pending.outcome.clone();
+                    let client = pending.client.clone();
+                    let helper = std::thread::Builder::new()
+                        .name("orbix-split-ratio-reply".into())
+                        .spawn(move || {
+                            if let Ok(response) = reply.recv() {
+                                PendingSplitRatio::deliver(response, &outcome, &client);
+                            }
+                        });
+                    if helper.is_ok() {
+                        self.pending_split_ratio = Some(pending);
+                    }
+                }
+                // Never answered: no record, like the bridge of any other request.
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            },
+            // A helper already waits for the reply.
+            None => self.pending_split_ratio = Some(pending),
+        }
+    }
+
+    /// Writes the drag's journal line once no ratio followed for a while.
+    pub(super) fn flush_due_split_ratio_journal(&mut self, now: Instant) {
+        if self
+            .pending_split_ratio
+            .as_ref()
+            .is_some_and(|pending| pending.journal.is_due(now))
+        {
+            self.flush_split_ratio_journal();
+        }
+    }
+
+    pub(super) fn flush_split_ratio_journal(&mut self) {
+        let Some(pending) = self.pending_split_ratio.take() else {
+            return;
+        };
+        let mut journal = pending.journal;
+        if let Some((outcome, error)) = pending
+            .outcome
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            journal.set_outcome(outcome, error);
+        }
+        journal.write();
+    }
+
     pub(super) fn handle_client_shell_api_request(
         &mut self,
         client_id: u64,
         msg: api::ApiRequestMessage,
     ) -> bool {
-        let msg = self.journal_client_shell_request(msg);
+        let msg = match SplitRatioJournal::key(client_id, &msg.request.method) {
+            Some(key) => self.journal_split_ratio_request(key, msg),
+            None => self.journal_client_shell_request(msg),
+        };
         let focus_before = self.shell_focus_target(client_id);
         let focused_tabs_before = self.focused_shell_tabs();
         let method_claims_geometry = Self::shell_endpoint_claims_geometry(&msg.request.method);
@@ -989,6 +1138,7 @@ impl HeadlessServer {
         let popup_before = self.app.state.popup_pane.is_some();
         let popup_owner = self.shell_tab_id_for_client(client_id);
         let changed = self.handle_api_request_with_shutdown_check_inner(msg, false, true);
+        self.settle_split_ratio_reply();
         self.focus_shell_client_on_default_target(client_id);
         if !popup_before && self.app.state.popup_pane.is_some() {
             self.popup_owner_tab_id = popup_owner;

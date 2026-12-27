@@ -73,6 +73,7 @@ use crate::server::socket_paths::{
     client_socket_path, prepare_socket_path, restrict_socket_permissions,
 };
 use crate::server::terminal_attach::paste_payload_for_runtime;
+use client_views::PendingSplitRatio;
 
 mod bootstrap;
 mod client_views;
@@ -82,6 +83,7 @@ mod native_graphics;
 mod notifications;
 mod render;
 mod retained_surface;
+mod split_ratio_journal;
 mod surface_interest;
 
 // Producers can refill even a bounded channel while it is being drained.
@@ -234,6 +236,8 @@ pub struct HeadlessServer {
     terminal_attach_owners: HashMap<String, u64>,
     /// Deferred application-history reads currently driving alternate-screen viewports.
     pending_alt_screen_reads: Vec<crate::server::alt_screen_read::PendingAltScreenRead>,
+    /// The journal line of the split drag in progress, written once it goes quiet.
+    pending_split_ratio: Option<PendingSplitRatio>,
     /// Reads waiting for an alternate-screen traversal of the same terminal to finish.
     deferred_alt_screen_reads: Vec<api::ApiRequestMessage>,
     /// Monotonic activity counter used to pick the most recently active client.
@@ -387,6 +391,7 @@ impl HeadlessServer {
             server_config_diagnostic_without_keybindings,
             terminal_attach_owners: HashMap::new(),
             pending_alt_screen_reads: Vec::new(),
+            pending_split_ratio: None,
             deferred_alt_screen_reads: Vec::new(),
             next_activity_stamp: 1,
             headless_size,
@@ -485,6 +490,9 @@ impl HeadlessServer {
                 needs_full_render = true;
                 crate::render_prof::event("full_render_cause.metadata_expiry");
             }
+
+            // A split drag that stopped sending ratios writes its journal line.
+            self.flush_due_split_ratio_journal(Instant::now());
 
             // 3. Drain API requests.
             if self.drain_api_requests_with_shutdown_check() {
@@ -629,6 +637,13 @@ impl HeadlessServer {
                 .fold(next_deadline, |deadline, pending| {
                     Some(deadline.map_or(pending, |current| current.min(pending)))
                 });
+            let next_deadline = self.pending_split_ratio.as_ref().into_iter().fold(
+                next_deadline,
+                |deadline, pending| {
+                    let due = pending.journal.deadline();
+                    Some(deadline.map_or(due, |current| current.min(due)))
+                },
+            );
             let event = {
                 tokio::select! {
                     maybe_api = self.app.api_rx.recv() => match maybe_api {

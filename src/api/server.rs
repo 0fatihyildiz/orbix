@@ -437,28 +437,23 @@ fn handle_connection_with_stop(
         },
         None => caller::resolve(security, &context, &request.method),
     };
-    // A message may not state its sender; refused before anything is stored or sent.
-    if let Err(message) = caller::validate_message_origin(&request.method) {
-        let response = error_response_json(request.id.clone(), "message_origin_invalid", message);
-        record_audit(security, audit.take(), caller.as_ref(), Some(&response));
-        return write_text_line_allow_disconnect(&mut stream, &response);
-    }
+    // Grants come first: a caller without them learns nothing about what the
+    // request carries. Refused before anything is stored or sent.
     if let Some(caller) = &caller {
         if let Err(message) = caller::check(caller, &request.method) {
             let response = error_response_json(request.id.clone(), "permission_denied", message);
             record_audit(security, audit.take(), Some(caller), Some(&response));
-            let result = write_text_line_allow_disconnect(&mut stream, &response);
-            return match result {
-                Ok(()) => {
-                    crate::logging::api_request_completed(&request_id, method, "error", changes_ui);
-                    Ok(())
-                }
-                Err(err) => {
-                    crate::logging::api_request_failed(&request_id, method, &err.to_string());
-                    Err(err)
-                }
-            };
+            return write_refusal(&mut stream, &response, &request_id, method, changes_ui);
         }
+    }
+    // A message may not state its sender; refused before anything is stamped,
+    // stored, or sent: the stamps below state the sender the api layer derived.
+    if let Err(message) = caller::validate_message_origin(&request.method) {
+        let response = error_response_json(request.id.clone(), "message_origin_invalid", message);
+        record_audit(security, audit.take(), caller.as_ref(), Some(&response));
+        return write_refusal(&mut stream, &response, &request_id, method, changes_ui);
+    }
+    if let Some(caller) = &caller {
         // The app inherits grants from the pane that was checked here, and a
         // team-scoped token's request is narrowed to its team.
         caller::stamp(&mut request.method, Some(caller));
@@ -1147,6 +1142,27 @@ fn write_text_line(stream: &mut LocalStream, value: &str) -> std::io::Result<()>
     stream.write_all(value.as_bytes())?;
     stream.write_all(b"\n")?;
     stream.flush()
+}
+
+/// Writes a refusal and closes the request's log span the way a handled
+/// request does, with the outcome `error`.
+fn write_refusal(
+    stream: &mut LocalStream,
+    response: &str,
+    request_id: &str,
+    method: &'static str,
+    changes_ui: bool,
+) -> std::io::Result<()> {
+    match write_text_line_allow_disconnect(stream, response) {
+        Ok(()) => {
+            crate::logging::api_request_completed(request_id, method, "error", changes_ui);
+            Ok(())
+        }
+        Err(err) => {
+            crate::logging::api_request_failed(request_id, method, &err.to_string());
+            Err(err)
+        }
+    }
 }
 
 fn write_text_line_allow_disconnect(stream: &mut LocalStream, value: &str) -> std::io::Result<()> {
