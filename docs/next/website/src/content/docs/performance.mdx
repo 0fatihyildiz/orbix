@@ -19,7 +19,7 @@ The measurements ran on a shared virtual machine with four cores that other buil
 
 ## Render scaling
 
-The time to draw one synthetic frame, server pane-surface rendering plus client composition, with 1, 4, and 16 panes. Every pane carries 2,000 lines of history; the table shows the median and p95 of 40 frames. This is a full repaint and heavier than the incremental updates that make up most frames in practice. The time is flat across pane counts because fixed per-frame work dominates; differences under a millisecond are noise.
+The time to draw one synthetic frame, server pane-surface rendering plus client composition, with 1, 4, and 16 panes. Every pane carries 2,000 lines of history; the table shows the median and p95 of 40 frames. This is a full repaint and heavier than the incremental updates that make up most frames in practice. The medians differ by at most 0.26 ms across pane counts, within the noise of this measurement; fixed per-frame work dominates.
 
 | Panes | Median | p95 |
 | --- | --- | --- |

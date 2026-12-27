@@ -15,6 +15,8 @@ they were measured on:
 Measurements take well under two minutes once the release build exists; the
 build itself is the slow part on a small machine. The script is hermetic: it
 starts its own server under a temporary directory and removes it afterwards.
+It runs on Linux only: the hardware and CPU numbers come from ``/proc`` and
+the server is reached over a unix socket.
 """
 
 from __future__ import annotations
@@ -38,6 +40,24 @@ LATENCY_CALLS = 200
 IDLE_PANES = 10
 IDLE_SECONDS = 10
 RENDER_PANES = (1, 4, 16)
+# Medians this close together across pane counts are within the run-to-run noise
+# of the measurement; the page says how close they are instead of assuming it.
+NOISE_MS = 1.0
+
+RENDER_NOTES = {
+    "": (
+        "The medians differ by at most {spread} ms across pane counts, within the noise of this measurement; fixed per-frame work dominates.",
+        "The medians differ by {spread} ms across pane counts, more than the noise of this measurement; per-pane work shows at this scale.",
+    ),
+    "ja": (
+        "ペイン数が変わっても中央値の差は最大 {spread} ms で、測定のノイズの範囲内です。フレームごとの固定処理が支配的です。",
+        "ペイン数が変わると中央値は {spread} ms 変わり、測定のノイズを超えています。この規模ではペインごとの処理が効いています。",
+    ),
+    "zh-cn": (
+        "在不同窗格数量下中位数相差至多 {spread} ms，处于本次测量的噪声范围内;每帧的固定开销占主导。",
+        "在不同窗格数量下中位数相差 {spread} ms，超出了本次测量的噪声;在这个规模下每个窗格的开销已经可见。",
+    ),
+}
 
 
 def run(args: list[str], *, env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -249,8 +269,26 @@ def fmt(value: float, digits: int = 2) -> str:
     return f"{value:.{digits}f}"
 
 
+def render_scaling_note(frames: list[dict], lang: str) -> str:
+    """How far the median moves across pane counts, read off the numbers themselves."""
+    medians = [frame["median_us"] / 1000 for frame in frames]
+    spread = max(medians) - min(medians)
+    within_noise, beyond_noise = RENDER_NOTES[lang]
+    return (within_noise if spread < NOISE_MS else beyond_noise).format(spread=fmt(spread))
+
+
+def require_linux(platform: str) -> None:
+    """Refuse before the slow release build: the measurements need /proc and a unix socket."""
+    if platform != "linux":
+        raise SystemExit(
+            "just bench-publish runs on Linux only (it reads /proc and uses a unix socket); "
+            f"this is {platform}. Run it on a Linux machine."
+        )
+
+
 def page(lang: str, context: dict) -> str:
     frames = context["frames"]
+    render_note = render_scaling_note(frames, lang)
     latency = context["latency"]
     idle = context["idle"]
     hw = context["hardware"]
@@ -283,7 +321,7 @@ description: {description}
 
 ## 描画スケーリング
 
-1・4・16 ペインで合成フレーム（サーバーのペインサーフェス描画とクライアントの合成）を描くのにかかる時間です。各ペインは 2,000 行の履歴を持ち、40 フレームの中央値と p95 を示します。これは完全再描画の合成値であり、通常の運用でほとんどのフレームを占める増分更新よりも重い測定です。フレームごとの固定処理が支配的なためペイン数が増えても時間はほぼ一定で、1 ミリ秒未満の差はノイズです。
+1・4・16 ペインで合成フレーム（サーバーのペインサーフェス描画とクライアントの合成）を描くのにかかる時間です。各ペインは 2,000 行の履歴を持ち、40 フレームの中央値と p95 を示します。これは完全再描画の合成値であり、通常の運用でほとんどのフレームを占める増分更新よりも重い測定です。{render_note}
 
 | ペイン数 | 中央値 | p95 |
 | --- | --- | --- |
@@ -325,7 +363,7 @@ description: {description}
 
 ## 渲染扩展性
 
-绘制一个合成帧（服务器端窗格表面渲染加客户端合成）所需的时间，分别测试 1、4、16 个窗格。每个窗格带有 2,000 行历史，表中是 40 帧的中位数和 p95。这是完全重绘的综合测量，比日常操作中占多数的增量更新更重。由于每帧的固定开销占主导，该时间在不同窗格数量下基本持平;1 毫秒以内的差异属于噪声。
+绘制一个合成帧（服务器端窗格表面渲染加客户端合成）所需的时间，分别测试 1、4、16 个窗格。每个窗格带有 2,000 行历史，表中是 40 帧的中位数和 p95。这是完全重绘的综合测量，比日常操作中占多数的增量更新更重。{render_note}
 
 | 窗格数 | 中位数 | p95 |
 | --- | --- | --- |
@@ -367,7 +405,7 @@ The numbers on this page come from `just bench-publish`, which measures a releas
 
 ## Render scaling
 
-The time to draw one synthetic frame, server pane-surface rendering plus client composition, with 1, 4, and 16 panes. Every pane carries 2,000 lines of history; the table shows the median and p95 of 40 frames. This is a full repaint and heavier than the incremental updates that make up most frames in practice. The time is flat across pane counts because fixed per-frame work dominates; differences under a millisecond are noise.
+The time to draw one synthetic frame, server pane-surface rendering plus client composition, with 1, 4, and 16 panes. Every pane carries 2,000 lines of history; the table shows the median and p95 of 40 frames. This is a full repaint and heavier than the incremental updates that make up most frames in practice. {render_note}
 
 | Panes | Median | p95 |
 | --- | --- | --- |
@@ -401,6 +439,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shared-vm", action="store_true", help="note that the machine was shared with other workloads")
     parser.add_argument("--dry-run", action="store_true", help="print the measurements without writing the page")
     args = parser.parse_args(argv)
+    require_linux(sys.platform)
 
     if not args.skip_build or not BINARY.exists():
         build_release()
