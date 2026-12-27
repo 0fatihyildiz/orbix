@@ -172,6 +172,15 @@ fn negotiated_surface_decoder(
     (reuse || delta || scroll).then(|| protocol::surface_reuse::Decoder::new(delta, scroll))
 }
 
+/// Whether `orbix approvals` asked for the inbox to open at startup. The
+/// request is read once and cleared, so nothing inherits it from this process.
+fn take_startup_approvals_request() -> bool {
+    let requested = std::env::var(crate::cli::approvals::STARTUP_OVERLAY_ENV_VAR)
+        .is_ok_and(|value| value == crate::cli::approvals::STARTUP_OVERLAY_APPROVALS);
+    std::env::remove_var(crate::cli::approvals::STARTUP_OVERLAY_ENV_VAR);
+    requested
+}
+
 fn run_client_with_mode(
     attach_request: Option<(String, bool)>,
     attach_escape: Option<AttachEscapeState>,
@@ -198,6 +207,7 @@ fn run_client_with_mode(
         shell::ClientShellConfig::from_config(&loaded_config.config)
             .with_startup_config_diagnostic(startup_config_diagnostic)
             .with_startup_onboarding(loaded_config.config.should_show_onboarding())
+            .with_startup_approvals(take_startup_approvals_request())
             .with_keybinding_source(keybinding_source)
             .with_process_endpoint_preferences(&socket_path)
     });
@@ -779,6 +789,29 @@ async fn run_client_loop(
         if let Some(shell) = state.shell.as_mut() {
             for endpoint_id in shell.take_machine_retries() {
                 supervisors.retry_now(&endpoint_id, now);
+            }
+        }
+        let deferred = state
+            .shell
+            .as_mut()
+            .map_or_else(Vec::new, |shell| shell.take_deferred_actions());
+        if !deferred.is_empty() {
+            let (_, repaint) = dispatch_client_shell_actions(
+                deferred,
+                &mut endpoint_commands,
+                &mut write_stream,
+                state.shell.as_mut(),
+                &mut state.detached_process_children,
+                &mut scheduled_activation,
+            )?;
+            if repaint {
+                if let Some(frame) = state
+                    .shell
+                    .as_mut()
+                    .and_then(|shell| shell.compose(state.reported_size.0, state.reported_size.1))
+                {
+                    state.present_frame(frame);
+                }
             }
         }
         if let Some(shell) = state.shell.as_ref() {

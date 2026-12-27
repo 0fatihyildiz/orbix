@@ -182,6 +182,7 @@ impl ClientShellConfig {
             preferences: preferences::ClientChromePreferences::default(),
             startup_config_diagnostic: None,
             startup_onboarding: false,
+            startup_approvals: false,
         }
     }
 
@@ -192,6 +193,11 @@ impl ClientShellConfig {
 
     pub(crate) fn with_startup_onboarding(mut self, show: bool) -> Self {
         self.startup_onboarding = show;
+        self
+    }
+
+    pub(crate) fn with_startup_approvals(mut self, show: bool) -> Self {
+        self.startup_approvals = show;
         self
     }
 

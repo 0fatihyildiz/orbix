@@ -1519,6 +1519,27 @@ impl ClientShellState {
             }
             return;
         }
+        if matches!(self.overlay, Some(ClientShellOverlay::Approvals(_))) {
+            match mouse.kind {
+                MouseEventKind::ScrollUp => {
+                    self.move_approvals_selection(-1);
+                    outcome.repaint = true;
+                }
+                MouseEventKind::ScrollDown => {
+                    self.move_approvals_selection(1);
+                    outcome.repaint = true;
+                }
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if self.select_approval_at(point) {
+                        outcome.repaint = true;
+                    } else if !super::contains(self.hits.approvals_popup, point) {
+                        self.close_approvals_overlay(outcome);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         if matches!(self.overlay, Some(ClientShellOverlay::Settings(_))) {
             if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
                 if let Some((_, section)) = self

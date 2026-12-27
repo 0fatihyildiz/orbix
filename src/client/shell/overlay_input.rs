@@ -601,6 +601,10 @@ impl ClientShellState {
             return;
         }
 
+        if self.route_approvals_key(key, outcome) {
+            return;
+        }
+
         if self.route_settings_key(key, outcome) {
             return;
         }

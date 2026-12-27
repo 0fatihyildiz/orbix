@@ -157,6 +157,7 @@ const DEFAULT_CONFIG: &str = r##"# orbix configuration
 # open_notification_target = "prefix+o"
 # workspace_picker = "prefix+w"
 # goto = "prefix+g"
+# approvals = "prefix+a"
 # new_workspace = "prefix+shift+n"
 # new_worktree = "prefix+shift+g"
 # open_worktree = ""    # optional, unset by default

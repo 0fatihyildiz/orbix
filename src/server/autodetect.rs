@@ -240,6 +240,8 @@ fn build_server_daemon_command(exe: PathBuf) -> Command {
             command.env_remove(STARTUP_CWD_ENV_VAR);
         }
     }
+    // A client's request to open an overlay is not the server's to act on.
+    command.env_remove(crate::cli::approvals::STARTUP_OVERLAY_ENV_VAR);
 
     if crate::session::explicit_session_requested() {
         command

@@ -48,6 +48,10 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                if action == crate::input::KeybindAction::Approvals {
+                    self.open_approvals_overlay(outcome);
+                    return;
+                }
                 if action == crate::input::KeybindAction::Help {
                     self.overlay = Some(ClientShellOverlay::Help(ClientHelpOverlay {
                         query: TextEditor::default(),
@@ -534,9 +538,15 @@ impl ClientShellState {
                 self.pending_workspace_highlight = None;
             }
             let code = error.code.as_deref().unwrap_or("invalid_response");
+            // The inbox reports these in its own footer while it is open.
             if !matches!(
                 code,
-                "confirmation_required" | "stale_content" | "stale_target"
+                "confirmation_required"
+                    | "stale_content"
+                    | "stale_target"
+                    | "agent_not_blocked"
+                    | "approval_dialog_changed"
+                    | "approval_answer_unsupported"
             ) {
                 let (kind, notice_code, title, body) = match code {
                     "endpoint_timeout" => (
@@ -834,6 +844,10 @@ impl ClientShellState {
             kind @ (PendingEndpointKind::IntegrationList
             | PendingEndpointKind::IntegrationInstall) => {
                 return self.handle_settings_endpoint_result(kind, result);
+            }
+            kind @ (PendingEndpointKind::ApprovalsList
+            | PendingEndpointKind::ApprovalsAnswer { .. }) => {
+                return self.handle_approvals_endpoint_result(kind, result);
             }
             kind => {
                 let mut outcome = ClientShellInput::default();

@@ -51,6 +51,8 @@ pub(crate) struct ClientShellConfig {
     pub(super) preferences: preferences::ClientChromePreferences,
     pub(super) startup_config_diagnostic: Option<String>,
     pub(super) startup_onboarding: bool,
+    /// Open the approvals inbox as soon as the first snapshot arrives.
+    pub(super) startup_approvals: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +134,8 @@ pub(super) struct ShellHitMap {
     pub(super) settings_popup: Rect,
     pub(super) settings_tabs: Vec<(Rect, ClientSettingsSection)>,
     pub(super) settings_choices: Vec<(Rect, usize)>,
+    pub(super) approvals_popup: Rect,
+    pub(super) approvals_rows: Vec<(Rect, usize)>,
     pub(super) product_announcement_scrollbar: Rect,
     pub(super) product_announcement_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(super) product_announcement_max_scroll: usize,
@@ -291,6 +295,7 @@ pub(super) enum ClientShellOverlayKind {
     ContextMenu,
     GlobalMenu,
     Settings,
+    Approvals,
 }
 
 #[derive(Debug)]
@@ -595,6 +600,7 @@ pub(super) enum ClientShellOverlay {
     ContextMenu(ClientContextMenuOverlay),
     GlobalMenu(ClientGlobalMenuOverlay),
     Settings(ClientSettingsOverlay),
+    Approvals(super::approvals_overlay::ClientApprovalsOverlay),
 }
 
 impl ClientShellOverlay {
@@ -613,6 +619,7 @@ impl ClientShellOverlay {
             Self::ContextMenu(_) => ClientShellOverlayKind::ContextMenu,
             Self::GlobalMenu(_) => ClientShellOverlayKind::GlobalMenu,
             Self::Settings(_) => ClientShellOverlayKind::Settings,
+            Self::Approvals(_) => ClientShellOverlayKind::Approvals,
         }
     }
 }
@@ -674,6 +681,11 @@ pub(super) enum PendingEndpointKind {
         repeat: bool,
         generation: u64,
         session_generation: u64,
+    },
+    ApprovalsList,
+    ApprovalsAnswer {
+        endpoint_id: ClientEndpointId,
+        pane_id: String,
     },
 }
 
@@ -960,6 +972,12 @@ pub(crate) struct ClientShellState {
     pub(super) endpoint_error: Option<String>,
     pub(super) endpoint_error_deadline: Option<std::time::Instant>,
     pub(super) dismissed_product_announcement: Option<(String, String)>,
+    /// The last `approvals.list` answer per endpoint, by pane id.
+    pub(super) approval_details:
+        HashMap<ClientEndpointId, HashMap<String, crate::api::schema::ApprovalInfo>>,
+    /// Actions the shell could not hand to the loop when they arose, such as
+    /// the inbox's first request when a startup snapshot opens it.
+    pub(super) deferred_actions: Vec<ClientShellAction>,
 }
 
 pub(super) fn product_announcement_state(
@@ -1128,7 +1146,14 @@ impl ClientShellState {
             endpoint_error: None,
             endpoint_error_deadline: None,
             dismissed_product_announcement: None,
+            approval_details: HashMap::new(),
+            deferred_actions: Vec::new(),
         }
+    }
+
+    /// Actions queued since the last drain.
+    pub(crate) fn take_deferred_actions(&mut self) -> Vec<ClientShellAction> {
+        std::mem::take(&mut self.deferred_actions)
     }
 
     pub(super) fn resume_mobile_switcher_if_ready(&mut self) -> bool {
@@ -1587,6 +1612,14 @@ impl ClientShellState {
             }
         }
         self.snapshot = Some(snapshot);
+        // `orbix approvals` on a terminal asks for the inbox once the first
+        // snapshot is in; any overlay the endpoint owns takes precedence.
+        let startup_approvals = std::mem::take(&mut self.config.startup_approvals);
+        if startup_approvals && self.overlay.is_none() {
+            let mut deferred = ClientShellInput::default();
+            self.open_approvals_overlay(&mut deferred);
+            self.deferred_actions.extend(deferred.actions);
+        }
         self.reconcile_pending_workspace_highlight();
         let pending_surface = self.pending_pane_surface.take();
         if let Some(surface) = pending_surface {

@@ -1,5 +1,6 @@
 use super::*;
 
+mod approvals_render;
 mod settings_overlay;
 mod worktree_overlays;
 
@@ -24,6 +25,8 @@ pub(crate) struct OverlayRender {
     pub(crate) settings_popup: Rect,
     pub(crate) settings_tabs: Vec<(Rect, ClientSettingsSection)>,
     pub(crate) settings_choices: Vec<(Rect, usize)>,
+    pub(crate) approvals_popup: Rect,
+    pub(crate) approvals_rows: Vec<(Rect, usize)>,
     pub(crate) product_announcement_scrollbar: Rect,
     pub(crate) product_announcement_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(crate) product_announcement_max_scroll: usize,
@@ -41,6 +44,7 @@ pub(crate) fn render_client_overlay(
     active_endpoint_id: &ClientEndpointId,
     k: &LiveKeybindConfig,
     p: &Palette,
+    approvals_rows: &[approvals_overlay::ClientApprovalRow],
 ) -> Option<OverlayRender> {
     if !matches!(
         o,
@@ -69,6 +73,9 @@ pub(crate) fn render_client_overlay(
         }
         ClientShellOverlay::Settings(v) => {
             settings_overlay::render_settings_overlay(b, v, s.integration_updates_available, p)
+        }
+        ClientShellOverlay::Approvals(v) => {
+            approvals_render::render_approvals_overlay(b, v, approvals_rows, active_endpoint_id, p)
         }
         ClientShellOverlay::WorktreeCreate(v) => {
             worktree_overlays::render_worktree_create_overlay(b, v, p)
