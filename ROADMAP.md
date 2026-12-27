@@ -35,33 +35,28 @@ These are on `master` and ship with the next release; preview builds already car
 - **identity slots and env allow-list** — `agent start|spawn --slot NAME` gives an agent its own configuration home (`agent slots` lists them), and started agents get an allow-listed environment instead of the pane shell's: keys are stripped, `--env` and the `[agents]` config pass variables on purpose: [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx#agents)
 - **worktree lifecycle** — Orbix records who created each worktree and caps automation checkouts; `worktree list` reports them and `worktree prune [--dry-run]` removes merged `orchestrate`/`night` checkouts only
 - **program resume (OSC 7577)** — panes capture the resume command a program reports, and `pane resume [--dry-run] [--trust-program]` types it back once the pane is at its shell prompt: [socket API](docs/next/website/src/content/docs/socket-api.mdx)
+- **agent-facing contract** — `orbix api describe <method>` prints a method's grant, required params, request, result, and error schemas from the binary, offline; an ambiguous agent name exits 3 with one `candidates` entry per pane and changes nothing: [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx#exit-codes-and-targets)
+- **durable teams and the tmux shim** — a team tag is saved with the agent and comes back after a restart; `orbix shim install` puts a `tmux` symlink to Orbix on PATH and `orbix tmux` answers the tmux subset (sessions are workspaces, windows are tabs), refusing anything else with exit 1: [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx#tmux-compatibility)
+- **scrollback by bytes, offset capture, recording** — a byte-addressed ring per pane (`[scrollback] max_bytes`), `pane read <pane> --since <offset>` with `end_offset` as the cursor for the next read and no client attached, and `orbix record start|stop|status` writing asciinema v2 casts: [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx)
+- **input and PTY hardening** — `ctrl+a` as the default prefix inside tmux, `orbix pane mouse <pane> on|off|auto`, a clean reset after a full-screen app dies, and a conformance test that proves the default keymap has no Ctrl-letter, Shift+Enter, or Ctrl+J conflicts
+- **published performance numbers** — a performance page refreshed each stable release with the hardware it was measured on; `just bench-publish` writes it from render scaling, API latency, and idle CPU measurements: [performance](docs/next/website/src/content/docs/performance.mdx)
+- **approvals inbox and per-kind policy** — `prefix+a` opens one keyboard list of every approval and question across all sessions and machines, answered with one key; `approvals classes` names a dialog's class, `--yes`/`--no` answer with the kind's own keys, and `[approvals.policy.<kind>]` repeats an answer over a class with one ledger line each: [CLI reference](docs/next/website/src/content/docs/cli-reference.mdx#agents)
+- **hook-delivered mail with untrusted-content fencing** — `agent send --mode hook|steer` delivers through the recipient's own hooks (Claude Code; Windows and other kinds answer `agent_hook_unsupported`), marked as untrusted input, with steer-versus-queue choice; a pane cannot send a message that claims to come from a human: [security](docs/next/website/src/content/docs/security.mdx)
 
 ## in progress
 
 None of this is released. Names and shapes may change before they ship.
 
-Nothing at the moment; the next items are listed under *next (wave 1)* below.
+Nothing at the moment; the next items are listed under *next (wave 2)* below.
 
-## next (wave 1)
+## next (wave 2)
 
 Sizes: **S** small, **M** medium, **L** large. Order is the intended order; items with no dependency on another item can land in parallel.
 
 | item | what it gives you | done when | size |
 | --- | --- | --- | --- |
-| agent-facing contract | unambiguous targets, documented exit codes, and a self-describing API so agents stop guessing | an ambiguous target exits with a distinct code and changes nothing, and `orbix api describe <method>` prints the schema from the binary | M |
-| scrollback by bytes, offset capture, recording | bounded history per pane, `pane read --since <offset>`, and opt-in asciinema recording | reading a pane from an API client needs no attached client and returns a cursor for the next read | M |
-| input and PTY hardening | sane defaults inside tmux or Zellij, no keybinding clashes with agent TUIs, per-pane mouse modes, and clean reset after full-screen apps | a conformance test proves the default keybindings contain no Ctrl-letter, Shift+Enter, or Ctrl+J conflicts | M |
-| published performance numbers | a performance page refreshed each stable release, with the hardware it was measured on | `just bench-publish` writes the page for render scaling, API latency, and idle CPU | S |
-
-## later (waves 2–3)
-
-| item | what it gives you | done when | size |
-| --- | --- | --- | --- |
-| durable teams and a tmux shim | teams survive a server restart, and an agent's own teammates appear as native Orbix panes | `send --team` reaches every live member after a restart | M |
 | structured drivers (ACP and native protocols) | structured events, session resume, and programmatic approvals for agents that offer more than a terminal, with PTY as the fallback | a spawn negotiates ACP, then the native protocol, then PTY, and records which tier it got | L |
-| approvals inbox and per-kind policy | one keyboard list of every approval and question across all sessions and machines, answered with one key, on top of the `orbix approvals` CLI queue | the same command class is approved for N agents with one keypress and one ledger line each | L |
 | cost ledger, budgets, back-off, OTel export | cost and tokens per pane, task, and account; a `--max-cost` that stops work; rate-limit parking with an ETA | a budget breach stops the task and is journaled, every time | L |
-| hook-delivered mail with untrusted-content fencing | mail arrives through the recipient's own hooks, marked as untrusted input, with steer-versus-queue choice | a pane cannot send a message that claims to come from a human | M |
 | fan-out, shared task list, file reservations | launch N workers on one prompt as one durable run, with claims and conflict reports instead of clobbered files | `orbix reserve <files>` reports a conflict without blocking | L |
 | isolation profiles and repo trust | spawn carries an explicit isolation level, inherits the agent's own sandbox where it has one, and refuses on a host that cannot provide it | an unsupported profile fails loudly and never silently downgrades | L |
 | pull request flow | `orbix pr` (create, checks, merge), diffs sent to the owning agent, and failed checks routed back to it | a red check is delivered to the agent that owns the branch, as fenced web content | M |
@@ -73,7 +68,7 @@ Sizes: **S** small, **M** medium, **L** large. Order is the intended order; item
 - **no sandboxing of agents.** Orbix owns terminals, not processes. A worktree is not a sandbox, and Orbix does not pretend it is. Isolation comes from the agent's own sandbox or from the container profiles above.
 - **no telemetry by default.** A fresh install makes no outbound calls other than checking for updates. Exporting usage data will always be something you turn on.
 - **no hosted service required.** Everything works against a local or SSH-reachable machine. A relay, when it exists, is self-hosted.
-- **no vendor lock-in.** Orbix does not wrap or replace agents, stores nothing in a proprietary format, and and integrates through open protocols rather than a private one.
+- **no vendor lock-in.** Orbix does not wrap or replace agents, stores nothing in a proprietary format, and integrates through open protocols rather than a private one.
 - **not a wrapper around someone else's automation.** Night mode builds only from ideas you pinned, and it never commits to your primary checkout.
 - **no dates.** This roadmap has no deadlines on purpose. Items move when they are ready.
 
