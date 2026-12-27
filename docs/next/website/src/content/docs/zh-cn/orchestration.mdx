@@ -205,7 +205,7 @@ orbix agent tag <TARGET> --team <T>
 orbix agent tag <TARGET> --clear
 ```
 
-团队是随其 agent 一起保存的路由标签：`agent send --team`、`agent broadcast --team` 和 `agent inbox` 使用它，服务器重启时会随每个恢复的 agent 一起恢复（恢复或交接的 agent 保留团队，未回来的 agent 离开团队）。启动时的 `--team` 会在智能体启动后给它打标签。响应是该智能体的 `agent_info`。智能体的启动仍处于待定时不能打团队标签（`agent_launch_pending`），未知团队以 `team_not_found` 失败。
+团队是随其 agent 一起保存的路由标签：`agent send --team`、`agent broadcast --team` 和 `agent inbox` 使用它，服务器重启时会随每个恢复的 agent 一起恢复（恢复或交接的 agent 保留团队，未回来的 agent 离开团队）。启动时的 `--team` 会在智能体启动后给它打标签。响应是该智能体的 `agent_info`。未知团队以 `team_not_found` 失败。
 
 `agent list` 和 `agent get` 只在智能体带标签时显示 `team`，只在以 `--model` 启动时显示 `model`。智能体退出、释放或被替换时，两者会随其名字一起清除。
 

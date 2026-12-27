@@ -205,7 +205,7 @@ orbix agent tag <TARGET> --team <T>
 orbix agent tag <TARGET> --clear
 ```
 
-チームは宛先用のタグで、エージェントとともに保存されます。`agent send --team`、`agent broadcast --team`、`agent inbox` で使われ、サーバーの再起動では復元されたエージェントごとに復元されます（再開またはハンドオフされたエージェントはチームを維持し、戻らなかったエージェントはチームから外れます）。spawn 時の `--team` は、エージェントの起動後にタグを付けます。レスポンスはそのエージェントの `agent_info` です。起動が保留中のエージェントにはタグを付けられず（`agent_launch_pending`）、不明なチームは `team_not_found` で失敗します。
+チームは宛先用のタグで、エージェントとともに保存されます。`agent send --team`、`agent broadcast --team`、`agent inbox` で使われ、サーバーの再起動では復元されたエージェントごとに復元されます（再開またはハンドオフされたエージェントはチームを維持し、戻らなかったエージェントはチームから外れます）。spawn 時の `--team` は、エージェントの起動後にタグを付けます。レスポンスはそのエージェントの `agent_info` です。不明なチームは `team_not_found` で失敗します。
 
 `agent list` と `agent get` は、タグ付きのエージェントにだけ `team` を、`--model` で起動されたエージェントにだけ `model` を表示します。どちらも、エージェントが終了、解放、置き換えられたときに名前と一緒に消えます。
 

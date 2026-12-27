@@ -205,7 +205,7 @@ orbix agent tag <TARGET> --team <T>
 orbix agent tag <TARGET> --clear
 ```
 
-A team is a routing tag saved with its agents: `agent send --team`, `agent broadcast --team`, and `agent inbox` use it, and a server restart restores it with every agent it restores (a resumed or handed-off agent keeps its team; an agent that did not come back leaves it). `--team` at spawn tags the agent once it has started. The response is the agent's `agent_info`. A team cannot be tagged while the agent's launch is still pending (`agent_launch_pending`), and an unknown team fails with `team_not_found`.
+A team is a routing tag saved with its agents: `agent send --team`, `agent broadcast --team`, and `agent inbox` use it, and a server restart restores it with every agent it restores (a resumed or handed-off agent keeps its team; an agent that did not come back leaves it). `--team` at spawn tags the agent once it has started. The response is the agent's `agent_info`. An unknown team fails with `team_not_found`.
 
 `agent list` and `agent get` show `team` only when the agent is tagged and `model` only when it was started with `--model`. Both are cleared with the agent's name when the agent exits, is released, or is replaced.
 
