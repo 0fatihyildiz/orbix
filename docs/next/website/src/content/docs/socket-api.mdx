@@ -1019,6 +1019,25 @@ An agent `target` is an exact pane id or an exact agent name. When more than one
 }
 ```
 
+## tmux compatibility
+
+`orbix tmux <command>` is a tmux-compatible surface over the same socket API, so tools and agents written for tmux drive Orbix panes; `orbix shim install` puts a `tmux` symlink to the Orbix binary on PATH so a plain `tmux` runs it. A tmux session is an Orbix workspace, a window is a tab, and a pane is a pane, so a teammate started through the shim is a native Orbix pane and `orbix agent …` composes with it.
+
+| tmux command | what it does in Orbix |
+| --- | --- |
+| `new-session -d -s NAME [-c DIR] [cmd]` | `workspace.create` with the label, then `pane.send_input` for `cmd` |
+| `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | `tab.create`, then `pane.send_input` for `cmd` |
+| `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [cmd]` | `pane.split` with the direction and ratio, then `pane.send_input` |
+| `send-keys [-t TARGET] [-l] KEYS…` | `pane.send_text` for literal words and `pane.send_keys` for tmux key names |
+| `capture-pane -p [-t TARGET] [-S -N]` | `pane.read` of the visible screen, or of the last `N` rendered rows |
+| `list-panes [-t TARGET] [-a] [-F FMT]` | `pane.list` with `pane.layout` and `pane.process_info` for sizes and the current command |
+| `list-windows [-t TARGET] [-F FMT]`, `list-sessions [-F FMT]` | `tab.list`, `workspace.list` |
+| `has-session [-t NAME]` | `workspace.list`; exit 0 or 1 |
+| `display-message -p [-t TARGET] [-F FMT]` | one formatted line for the target pane |
+| `kill-pane -t TARGET`, `kill-window -t TARGET`, `rename-window -t TARGET -n NAME` | `pane.close`, `tab.close`, `tab.rename` |
+
+Targets, key names, and formats follow tmux and are listed with the subset in the [CLI reference](/docs/cli-reference#tmux-compatibility). Anything outside the subset exits 1 with `orbix tmux shim: unsupported <arguments>`; nothing is silently ignored.
+
 ## Protocol stability
 
 The client-rendered Orbix UI uses a stable endpoint generation for local and SSH

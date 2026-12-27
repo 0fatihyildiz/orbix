@@ -50,7 +50,9 @@ pub(super) fn command() -> Command {
         .subcommand(integration_command())
         .subcommand(plugin_command())
         .subcommand(orchestrate_command())
-        .subcommand(mcp_command());
+        .subcommand(mcp_command())
+        .subcommand(super::tmux::spec_command())
+        .subcommand(super::shim::spec_command());
     configure_help(command, 0)
 }
 

@@ -50,6 +50,7 @@ The local socket API can send input to every pane, including panes running an ag
 - On Linux and macOS the API socket is created with mode `0600` immediately after bind, and the server removes it on shutdown only if the file is still its own.
 - On Windows the named pipe gets a DACL at creation that grants access to the current user only, plus a mandatory integrity label that denies lower-integrity clients. An elevated server therefore rejects unelevated clients unless you opt in with `orbix server --allow-unelevated-clients` or `server.allow_unelevated_clients`.
 - `ORBIX_SOCKET_PATH` can move the socket; it does not relax the permissions.
+- `orbix tmux` and the `tmux` symlink that `orbix shim install` creates reach the same socket with the caller's grants: a tool that can run `tmux` can type into every pane. The shim writes that one symlink inside `--dir` (default `<config_dir>/bin`) and never replaces or removes a `tmux` it did not create.
 
 Never run one Orbix server for multiple users. Each user should run their own server, as with `tmux` or `ssh`.
 

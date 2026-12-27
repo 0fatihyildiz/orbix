@@ -212,6 +212,54 @@ orbix session delete <name> [--json]
 
 Use `default` as the session name when you need to stop the default session explicitly.
 
+## tmux compatibility
+
+Tools and agents written for tmux can drive Orbix through a tmux-compatible command surface: `orbix tmux <command>`, or a plain `tmux` once `orbix shim install` puts a `tmux` symlink to the Orbix binary on PATH (the shim also recognizes itself from argv[0]). A tmux session is an Orbix workspace, a window is a tab, and a pane is a pane. A teammate started through the shim is a native Orbix pane in the targeted workspace or tab, with its command tracked like any other, so `send-keys` and `capture-pane` compose with `orbix agent …`.
+
+```bash
+orbix tmux new-session -d -s proj
+orbix tmux new-window -t proj -n build -d 'npm run build'
+orbix tmux split-window -t proj:build -h -p 40
+orbix tmux send-keys -t proj:build 'npm test' Enter
+orbix tmux capture-pane -p -t proj:build -S -50
+orbix tmux list-panes -a -F '#{pane_id} #{pane_current_command}'
+orbix tmux display-message -p -t proj -F '#{session_name}:#{window_index}'
+orbix tmux kill-window -t proj:build
+orbix --session work tmux list-sessions
+```
+
+Supported subset:
+
+| tmux command | what it does in Orbix |
+| --- | --- |
+| `new-session -d -s NAME [-c DIR] [cmd]` | creates a workspace labelled `NAME`, not focused; `cmd` is typed into its first pane |
+| `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | creates a tab in the targeted workspace, focused unless `-d`; prints `session:window` |
+| `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [-c DIR] [cmd]` | splits the target pane right (`-h`, the default) or down (`-v`) by `PCT` percent; prints the new `%N` pane id |
+| `send-keys [-t TARGET] [-l] KEYS…` | sends tmux key names as keys and every other word as literal text; `-l` makes every word literal |
+| `capture-pane -p [-t TARGET] [-S -N]` | prints the visible screen, or the last `N` rendered rows with `-S -N` |
+| `list-panes [-t TARGET] [-a] [-F FMT]` | lists the panes of a window, of the current window, or of every workspace with `-a` |
+| `list-windows [-t TARGET] [-F FMT]` | lists the tabs of a session |
+| `list-sessions [-F FMT]` | lists the workspaces |
+| `has-session [-t NAME]` | exits 0 when the session exists, 1 with `can't find session: NAME` otherwise |
+| `display-message -p [-t TARGET] [-F FMT]` | prints one line for the target pane |
+| `kill-pane -t TARGET`, `kill-window -t TARGET`, `rename-window -t TARGET -n NAME` | closes a pane, closes a tab, renames a tab |
+
+Key names are `Enter`, `Escape`, `Space`, `Tab`, `BSpace`, `Up`, `Down`, `Left`, `Right`, `DC`, `Home`, `End`, `PPage`, `NPage`, `IC`, `C-a`…`C-z`, `M-a`…`M-z`, and `F1`…`F12`; any other word is literal text.
+
+Targets follow tmux: `-t session`, `session:window`, `session:window.pane`, a `%N` pane id, or an Orbix id (`w1`, `w1:t1`, `w1:p1`). A session is a workspace label or id, a window is a tab label or its Orbix number, and a pane is its Orbix pane number; `%N` encodes the Orbix pane id `w{ws}:p{pane}` as `ws * 100000 + pane`, so it stays valid for the life of the session. Without `-t`, a command acts on the focused workspace's active tab. A target that names nothing prints `can't find session: TARGET`, `can't find window: TARGET`, or `can't find pane: TARGET` on stderr and exits 1.
+
+Formats accept `#{pane_id}`, `#{pane_index}`, `#{pane_title}`, `#{pane_width}`, `#{pane_height}`, `#{pane_active}`, `#{pane_current_command}`, `#{pane_current_path}`, `#{session_name}`, `#{window_index}`, `#{window_name}`, `#{window_panes}`, and `#{window_active}`. Anything else — another command, another option, another format name, `new-session` without `-d`, `-x`/`-y` (a pane's size is `server.headless_cols` and `server.headless_rows`), `-S`/`-f`, or a `-L` socket name (pass `orbix --session NAME tmux …` instead) — prints `orbix tmux shim: unsupported <arguments>` on stderr and exits 1; nothing is silently ignored. `tmux -V` prints `tmux (orbix shim <version>)`.
+
+## tmux shim
+
+```bash
+orbix shim install [--dir DIR] [--json]
+orbix shim uninstall [--dir DIR] [--json]
+orbix shim status [--dir DIR] [--json]
+```
+
+`orbix shim install` creates `<dir>/tmux` as a symlink to this Orbix binary (default `<dir>`: `<config_dir>/bin`), so a shell runs the tmux shim through argv[0] and `tmux -L NAME …` acts on the Orbix session `NAME`. It prints the PATH line to add (`export PATH="<dir>:$PATH"`) and whether `tmux` on PATH resolves to the shim, to another `tmux`, or to nothing. The shim writes only that one symlink: an existing `tmux` that is not its own symlink is never replaced or removed (`shim_refused`, exit 1). `status` exits 0 when the symlink points at this binary and 1 when it does not; `uninstall` removes the symlink and succeeds when it is already gone. `--json` prints `{"installed", "dir", "link", "target", "tmux_on_path", "shim_on_path"}`.
+
 ## Workspaces
 
 ```bash
@@ -326,8 +374,8 @@ orbix pane run <pane_id> <command>
 ```
 
 `<key>` uses Orbix key-combo syntax: plain printable keys such as `a`,
-special keys such as `enter`, `tab`, `esc`, `backspace`, `left`, `right`,
-`up`, and `down`, modifier chords such as `ctrl+h`, `control+j`, `alt+x`,
+special keys such as `enter`, `tab`, `esc`, `backspace`, `delete`, `insert`,
+`home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up`, and `down`, modifier chords such as `ctrl+h`, `control+j`, `alt+x`,
 and `shift+tab`, function keys such as `f1`, and named punctuation such as
 `minus`, `plus`, and `backtick`. Legacy `C-c` and `c-c` are accepted as
 aliases for `ctrl+c`.

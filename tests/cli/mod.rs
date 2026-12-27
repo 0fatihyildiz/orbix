@@ -21,5 +21,6 @@ mod sessions;
 mod surface;
 mod targets;
 mod teams;
+mod tmux;
 mod tokens;
 mod workspace;

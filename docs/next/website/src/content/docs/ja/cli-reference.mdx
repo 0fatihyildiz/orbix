@@ -196,6 +196,54 @@ orbix session delete <name> [--json]
 
 デフォルトセッションを明示的に停止する必要があるときは、セッション名として `default` を使ってください。
 
+## tmux 互換
+
+tmux 向けに書かれたツールやエージェントは、tmux 互換のコマンド面で Orbix を操作できます。`orbix tmux <command>`、または `orbix shim install` が Orbix バイナリへの `tmux` シンボリックリンクを PATH に置いた後は、そのまま `tmux` です（シムは argv[0] からも自分を認識します）。tmux のセッションは Orbix のワークスペース、ウィンドウはタブ、ペインはペインです。シム経由で起動したチームメイトは対象のワークスペースまたはタブ内のネイティブな Orbix ペインで、コマンドも通常どおり追跡されるため、`send-keys` や `capture-pane` は `orbix agent …` と組み合わせられます。
+
+```bash
+orbix tmux new-session -d -s proj
+orbix tmux new-window -t proj -n build -d 'npm run build'
+orbix tmux split-window -t proj:build -h -p 40
+orbix tmux send-keys -t proj:build 'npm test' Enter
+orbix tmux capture-pane -p -t proj:build -S -50
+orbix tmux list-panes -a -F '#{pane_id} #{pane_current_command}'
+orbix tmux display-message -p -t proj -F '#{session_name}:#{window_index}'
+orbix tmux kill-window -t proj:build
+orbix --session work tmux list-sessions
+```
+
+対応サブセット:
+
+| tmux コマンド | Orbix での動作 |
+| --- | --- |
+| `new-session -d -s NAME [-c DIR] [cmd]` | `NAME` というラベルのワークスペースをフォーカスせずに作成します。`cmd` は最初のペインに入力されます |
+| `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | 対象ワークスペースにタブを作成します（`-d` がなければフォーカス）。`session:window` を出力します |
+| `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [-c DIR] [cmd]` | 対象ペインを右（`-h`、既定）または下（`-v`）に `PCT` パーセントで分割します。新しい `%N` ペイン ID を出力します |
+| `send-keys [-t TARGET] [-l] KEYS…` | tmux のキー名はキーとして、それ以外の単語はリテラルテキストとして送ります。`-l` ですべての単語をリテラルにします |
+| `capture-pane -p [-t TARGET] [-S -N]` | 可視画面、または `-S -N` で直近 `N` 行を出力します |
+| `list-panes [-t TARGET] [-a] [-F FMT]` | ウィンドウのペイン、現在のウィンドウのペイン、`-a` で全ワークスペースのペインを一覧表示します |
+| `list-windows [-t TARGET] [-F FMT]` | セッションのタブを一覧表示します |
+| `list-sessions [-F FMT]` | ワークスペースを一覧表示します |
+| `has-session [-t NAME]` | セッションがあれば終了コード 0、なければ `can't find session: NAME` で 1 |
+| `display-message -p [-t TARGET] [-F FMT]` | 対象ペインの 1 行を出力します |
+| `kill-pane -t TARGET`、`kill-window -t TARGET`、`rename-window -t TARGET -n NAME` | ペインを閉じる、タブを閉じる、タブの名前を変更する |
+
+キー名は `Enter`、`Escape`、`Space`、`Tab`、`BSpace`、`Up`、`Down`、`Left`、`Right`、`DC`、`Home`、`End`、`PPage`、`NPage`、`IC`、`C-a`…`C-z`、`M-a`…`M-z`、`F1`…`F12` です。それ以外の単語はリテラルテキストです。
+
+ターゲットは tmux に従います: `-t session`、`session:window`、`session:window.pane`、`%N` ペイン ID、または Orbix の ID（`w1`、`w1:t1`、`w1:p1`）。セッションはワークスペースのラベルまたは ID、ウィンドウはタブのラベルまたは Orbix の番号、ペインは Orbix のペイン番号です。`%N` は Orbix ペイン ID `w{ws}:p{pane}` を `ws * 100000 + pane` としてエンコードするため、セッションの生存中は有効です。`-t` がなければ、コマンドはフォーカス中のワークスペースのアクティブなタブに作用します。何も指さないターゲットは stderr に `can't find session: TARGET`、`can't find window: TARGET`、または `can't find pane: TARGET` を出力して終了コード 1 になります。
+
+フォーマットは `#{pane_id}`、`#{pane_index}`、`#{pane_title}`、`#{pane_width}`、`#{pane_height}`、`#{pane_active}`、`#{pane_current_command}`、`#{pane_current_path}`、`#{session_name}`、`#{window_index}`、`#{window_name}`、`#{window_panes}`、`#{window_active}` を受け付けます。それ以外 — 別のコマンド、別のオプション、別のフォーマット名、`-d` のない `new-session`、`-x`/`-y`（ペインサイズは `server.headless_cols` と `server.headless_rows`）、`-S`/`-f`、`-L` ソケット名（代わりに `orbix --session NAME tmux …` を使ってください） — は stderr に `orbix tmux shim: unsupported <arguments>` を出力して終了コード 1 になります。黙って無視されるものはありません。`tmux -V` は `tmux (orbix shim <version>)` を出力します。
+
+## tmux シム
+
+```bash
+orbix shim install [--dir DIR] [--json]
+orbix shim uninstall [--dir DIR] [--json]
+orbix shim status [--dir DIR] [--json]
+```
+
+`orbix shim install` は `<dir>/tmux` をこの Orbix バイナリへのシンボリックリンクとして作成します（既定の `<dir>`: `<config_dir>/bin`）。これによりシェルは argv[0] 経由で tmux シムを実行し、`tmux -L NAME …` は Orbix のセッション `NAME` に作用します。追加する PATH 行（`export PATH="<dir>:$PATH"`）と、PATH 上の `tmux` がシムか、別の `tmux` か、何もないかを出力します。シムが書き込むのはこの 1 つのシンボリックリンクだけです。自分のシンボリックリンクでない既存の `tmux` は置き換えも削除もされません（`shim_refused`、終了コード 1）。`status` はシンボリックリンクがこのバイナリを指していれば終了コード 0、そうでなければ 1 です。`uninstall` はシンボリックリンクを削除し、すでに無ければ成功します。`--json` は `{"installed", "dir", "link", "target", "tmux_on_path", "shim_on_path"}` を出力します。
+
 ## ワークスペース
 
 ```bash
@@ -298,7 +346,7 @@ orbix pane send-keys <pane_id> <key> [key ...]
 orbix pane run <pane_id> <command>
 ```
 
-`<key>` は Orbix のキーコンボ構文を使います: `a` のような通常の印字可能キー、`enter`、`tab`、`esc`、`backspace`、`left`、`right`、`up`、`down` のような特殊キー、`ctrl+h`、`control+j`、`alt+x`、`shift+tab` のような修飾キーコード、`f1` のようなファンクションキー、そして `minus`、`plus`、`backtick` のような名前付き記号です。レガシーな `C-c` と `c-c` は `ctrl+c` のエイリアスとして受け付けられます。
+`<key>` は Orbix のキーコンボ構文を使います: `a` のような通常の印字可能キー、`enter`、`tab`、`esc`、`backspace`、`delete`、`insert`、`home`、`end`、`pageup`、`pagedown`、`left`、`right`、`up`、`down` のような特殊キー、`ctrl+h`、`control+j`、`alt+x`、`shift+tab` のような修飾キーコード、`f1` のようなファンクションキー、そして `minus`、`plus`、`backtick` のような名前付き記号です。レガシーな `C-c` と `c-c` は `ctrl+c` のエイリアスとして受け付けられます。
 
 標準表記は `esc` ですが、`escape` も使えます。
 

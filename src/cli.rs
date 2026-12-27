@@ -37,11 +37,13 @@ mod protocol_guard;
 mod reported_response;
 mod server;
 mod server_not_running;
+pub(crate) mod shim;
 mod spec;
 mod status;
 pub(crate) mod tab;
 mod target;
 mod title;
+pub(crate) mod tmux;
 mod token;
 mod workspace;
 pub(crate) mod workspace_bindings;
@@ -120,7 +122,9 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         return Ok(CommandOutcome::NotCli);
     };
 
-    if spec::print_requested_help(args)? {
+    // tmux's own flags include `-h` (split horizontally), so `orbix tmux …` never asks the
+    // spec tree for help; the shim prints its own.
+    if command != "tmux" && spec::print_requested_help(args)? {
         return Ok(CommandOutcome::Handled(0));
     }
 
@@ -159,6 +163,8 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "orchestrate" => orchestrate::run_orchestrate_command(&args[2..])?,
         "mcp" => mcp::run_mcp_command(&args[2..])?,
         "integration" => integration::run_integration_command(&args[2..])?,
+        "tmux" => tmux::run_tmux_command(&args[2..])?,
+        "shim" => shim::run_shim_command(&args[2..])?,
         "session" => run_session_command(&args[2..])?,
         _ => return Ok(CommandOutcome::NotCli),
     };

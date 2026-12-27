@@ -823,6 +823,25 @@ agent 的 `target` 是精确的窗格 ID 或精确的 agent 名。当多个活�
 }
 ```
 
+## tmux 兼容
+
+`orbix tmux <command>` 是同一 socket API 之上的 tmux 兼容命令面，让为 tmux 编写的工具和 agent 驱动 Orbix 窗格；`orbix shim install` 把指向 Orbix 二进制的 `tmux` 符号链接放到 PATH 上，使普通的 `tmux` 运行它。tmux 的 session 对应 Orbix 的 workspace，window 对应 tab，pane 对应 pane，因此通过 shim 启动的队友是原生 Orbix 窗格，可以与 `orbix agent …` 组合。
+
+| tmux 命令 | 在 Orbix 中的行为 |
+| --- | --- |
+| `new-session -d -s NAME [-c DIR] [cmd]` | 带标签的 `workspace.create`，随后对 `cmd` 执行 `pane.send_input` |
+| `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | `tab.create`，随后对 `cmd` 执行 `pane.send_input` |
+| `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [cmd]` | 带方向和比例的 `pane.split`，随后 `pane.send_input` |
+| `send-keys [-t TARGET] [-l] KEYS…` | 字面单词用 `pane.send_text`，tmux 键名用 `pane.send_keys` |
+| `capture-pane -p [-t TARGET] [-S -N]` | 可见屏幕或最近 `N` 行的 `pane.read` |
+| `list-panes [-t TARGET] [-a] [-F FMT]` | `pane.list`，并用 `pane.layout` 和 `pane.process_info` 取尺寸和当前命令 |
+| `list-windows [-t TARGET] [-F FMT]`、`list-sessions [-F FMT]` | `tab.list`、`workspace.list` |
+| `has-session [-t NAME]` | `workspace.list`；退出码 0 或 1 |
+| `display-message -p [-t TARGET] [-F FMT]` | 目标窗格的一行格式化输出 |
+| `kill-pane -t TARGET`、`kill-window -t TARGET`、`rename-window -t TARGET -n NAME` | `pane.close`、`tab.close`、`tab.rename` |
+
+目标、键名和格式遵循 tmux，连同子集一起列在 [CLI 参考](/docs/zh-cn/cli-reference) 中。子集之外的任何内容都以 `orbix tmux shim: unsupported <arguments>` 退出码 1 结束；不会被静默忽略。
+
 ## 协议稳定性
 
 由客户端渲染的 Orbix UI 对本地和 SSH 服务器使用稳定的端点代数。客户端和服务器构建不必一致。连接时，双方会协商核心快照、屏幕、输入和 blob 编解码器，服务器则公布支持的 API 方法和可选能力。已保存的 SSH 机器需要 `surface_interest` 来确保只有选中的机器传输窗格画面，并需要 `health_check` 来发现空闲连接的故障。缺少这些能力的服务器会显示 Attention，直到明确更新。详见[连接机器](/zh-cn/docs/connecting-machines/)。缺少方法时,只禁用该服务器上的对应操作并显示客户端本地通知;操作被拒绝或超时也不会断开连接。只有早于端点第 1 代的服务器需要最后更新一次。

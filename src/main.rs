@@ -536,6 +536,9 @@ fn main() -> io::Result<()> {
             std::process::exit(2);
         }
     };
+    // A `tmux` symlink to this binary (`orbix shim install`) runs the tmux shim.
+    let mut raw_args = raw_args;
+    cli::shim::rewrite_argv0_invocation(&mut raw_args);
     #[cfg(windows)]
     if let Some(result) = platform::maybe_activate_desktop_notification(&raw_args) {
         return result;
@@ -650,6 +653,8 @@ fn main() -> io::Result<()> {
         println!("       orbix pane <subcommand> ...");
         println!("       orbix session <subcommand> ...");
         println!("       orbix integration <subcommand> ...");
+        println!("       orbix tmux <command> ...");
+        println!("       orbix shim install|uninstall|status [--dir DIR]");
         println!();
         println!("Common commands:");
         for (command, description) in [

@@ -829,6 +829,25 @@ orbix agent wait w1:p1 --until blocked
 }
 ```
 
+## tmux 互換
+
+`orbix tmux <command>` は同じソケット API の上にある tmux 互換のコマンド面で、tmux 向けに書かれたツールやエージェントが Orbix のペインを操作できます。`orbix shim install` は Orbix バイナリへの `tmux` シンボリックリンクを PATH に置き、そのままの `tmux` で実行できるようにします。tmux のセッションは Orbix のワークスペース、ウィンドウはタブ、ペインはペインです。シム経由で起動したチームメイトはネイティブな Orbix ペインで、`orbix agent …` と組み合わせられます。
+
+| tmux コマンド | Orbix での動作 |
+| --- | --- |
+| `new-session -d -s NAME [-c DIR] [cmd]` | ラベル付きの `workspace.create`、続いて `cmd` の `pane.send_input` |
+| `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | `tab.create`、続いて `cmd` の `pane.send_input` |
+| `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [cmd]` | 方向と比率を指定した `pane.split`、続いて `pane.send_input` |
+| `send-keys [-t TARGET] [-l] KEYS…` | リテラルの単語には `pane.send_text`、tmux のキー名には `pane.send_keys` |
+| `capture-pane -p [-t TARGET] [-S -N]` | 可視画面、または直近 `N` 行の `pane.read` |
+| `list-panes [-t TARGET] [-a] [-F FMT]` | サイズと現在のコマンドのための `pane.layout` と `pane.process_info` を伴う `pane.list` |
+| `list-windows [-t TARGET] [-F FMT]`、`list-sessions [-F FMT]` | `tab.list`、`workspace.list` |
+| `has-session [-t NAME]` | `workspace.list`。終了コード 0 または 1 |
+| `display-message -p [-t TARGET] [-F FMT]` | 対象ペインのフォーマット済み 1 行 |
+| `kill-pane -t TARGET`、`kill-window -t TARGET`、`rename-window -t TARGET -n NAME` | `pane.close`、`tab.close`、`tab.rename` |
+
+ターゲット、キー名、フォーマットは tmux に従い、サブセットとともに [CLI リファレンス](/docs/ja/cli-reference) に記載されています。サブセット外はすべて `orbix tmux shim: unsupported <arguments>` で終了コード 1 になり、黙って無視されるものはありません。
+
 ## プロトコルの安定性
 
 クライアント描画の Orbix UI は、ローカルサーバーと SSH サーバーに安定したエンドポイント世代を使います。クライアントとサーバーのビルドが一致する必要はありません。接続時にコアのスナップショット、画面、入力、blob コーデックを合意し、サーバーが対応 API メソッドと任意の能力を通知します。保存済み SSH マシンには、選択中のマシンだけがペイン画面を送信するための `surface_interest` と、通信のない接続の障害を検知する `health_check` が必要です。未対応のサーバーは明示的に更新するまで Attention になります。詳しくは[マシンへの接続](/ja/docs/connecting-machines/)を参照してください。メソッドがない場合は、そのサーバー上の該当アクションだけを無効にしてクライアント側通知を表示します。拒否やタイムアウトも接続を終了せず通知します。エンドポイント世代 1 より前のサーバーだけは最後の 1 回の更新が必要です。

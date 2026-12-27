@@ -196,6 +196,54 @@ orbix session delete <name> [--json]
 
 需要显式停止默认会话时,把会话名写成 `default`。
 
+## tmux 兼容
+
+为 tmux 编写的工具和 agent 可以通过一个 tmux 兼容的命令面驱动 Orbix：`orbix tmux <command>`；或者在 `orbix shim install` 把指向 Orbix 二进制的 `tmux` 符号链接放到 PATH 之后，直接用 `tmux`（shim 也会从 argv[0] 认出自己）。tmux 的 session 对应 Orbix 的 workspace，window 对应 tab，pane 对应 pane。通过 shim 启动的队友是目标 workspace 或 tab 中的原生 Orbix 窗格，其命令照常被跟踪，因此 `send-keys` 和 `capture-pane` 能与 `orbix agent …` 组合使用。
+
+```bash
+orbix tmux new-session -d -s proj
+orbix tmux new-window -t proj -n build -d 'npm run build'
+orbix tmux split-window -t proj:build -h -p 40
+orbix tmux send-keys -t proj:build 'npm test' Enter
+orbix tmux capture-pane -p -t proj:build -S -50
+orbix tmux list-panes -a -F '#{pane_id} #{pane_current_command}'
+orbix tmux display-message -p -t proj -F '#{session_name}:#{window_index}'
+orbix tmux kill-window -t proj:build
+orbix --session work tmux list-sessions
+```
+
+支持的子集：
+
+| tmux 命令 | 在 Orbix 中的行为 |
+| --- | --- |
+| `new-session -d -s NAME [-c DIR] [cmd]` | 创建标签为 `NAME` 的 workspace（不聚焦）；`cmd` 会输入到它的第一个窗格 |
+| `new-window [-n NAME] [-d] [-t TARGET] [-c DIR] [cmd]` | 在目标 workspace 中创建 tab，除非有 `-d` 否则聚焦；输出 `session:window` |
+| `split-window [-h\|-v] [-d] [-p PCT] [-t TARGET] [-c DIR] [cmd]` | 把目标窗格向右（`-h`，默认）或向下（`-v`）按 `PCT` 百分比分割；输出新的 `%N` 窗格 ID |
+| `send-keys [-t TARGET] [-l] KEYS…` | tmux 键名作为按键发送，其余单词作为字面文本发送；`-l` 让所有单词都是字面文本 |
+| `capture-pane -p [-t TARGET] [-S -N]` | 打印可见屏幕，或用 `-S -N` 打印最近 `N` 行 |
+| `list-panes [-t TARGET] [-a] [-F FMT]` | 列出一个 window 的窗格、当前 window 的窗格，或加 `-a` 时所有 workspace 的窗格 |
+| `list-windows [-t TARGET] [-F FMT]` | 列出一个 session 的 tab |
+| `list-sessions [-F FMT]` | 列出 workspace |
+| `has-session [-t NAME]` | session 存在时退出码 0，否则以 `can't find session: NAME` 退出码 1 |
+| `display-message -p [-t TARGET] [-F FMT]` | 为目标窗格打印一行 |
+| `kill-pane -t TARGET`、`kill-window -t TARGET`、`rename-window -t TARGET -n NAME` | 关闭窗格、关闭 tab、重命名 tab |
+
+键名有 `Enter`、`Escape`、`Space`、`Tab`、`BSpace`、`Up`、`Down`、`Left`、`Right`、`DC`、`Home`、`End`、`PPage`、`NPage`、`IC`、`C-a`…`C-z`、`M-a`…`M-z` 和 `F1`…`F12`；其他任何单词都是字面文本。
+
+目标遵循 tmux：`-t session`、`session:window`、`session:window.pane`、`%N` 窗格 ID，或 Orbix ID（`w1`、`w1:t1`、`w1:p1`）。session 是 workspace 的标签或 ID，window 是 tab 的标签或其 Orbix 编号，pane 是其 Orbix 窗格编号；`%N` 把 Orbix 窗格 ID `w{ws}:p{pane}` 编码为 `ws * 100000 + pane`，因此在 session 的生命周期内始终有效。没有 `-t` 时，命令作用于聚焦 workspace 的活动 tab。指向空无的目标会在 stderr 打印 `can't find session: TARGET`、`can't find window: TARGET` 或 `can't find pane: TARGET` 并以退出码 1 结束。
+
+格式接受 `#{pane_id}`、`#{pane_index}`、`#{pane_title}`、`#{pane_width}`、`#{pane_height}`、`#{pane_active}`、`#{pane_current_command}`、`#{pane_current_path}`、`#{session_name}`、`#{window_index}`、`#{window_name}`、`#{window_panes}` 和 `#{window_active}`。其他任何内容——其他命令、其他选项、其他格式名、不带 `-d` 的 `new-session`、`-x`/`-y`（窗格尺寸由 `server.headless_cols` 和 `server.headless_rows` 决定）、`-S`/`-f`，或 `-L` 套接字名（请改用 `orbix --session NAME tmux …`）——都会在 stderr 打印 `orbix tmux shim: unsupported <arguments>` 并以退出码 1 结束；不会被静默忽略。`tmux -V` 打印 `tmux (orbix shim <version>)`。
+
+## tmux shim
+
+```bash
+orbix shim install [--dir DIR] [--json]
+orbix shim uninstall [--dir DIR] [--json]
+orbix shim status [--dir DIR] [--json]
+```
+
+`orbix shim install` 创建 `<dir>/tmux` 作为指向本 Orbix 二进制的符号链接（默认 `<dir>`：`<config_dir>/bin`），这样 shell 会通过 argv[0] 运行 tmux shim，而 `tmux -L NAME …` 作用于 Orbix 的 session `NAME`。它打印要添加的 PATH 行（`export PATH="<dir>:$PATH"`），以及 PATH 上的 `tmux` 解析到 shim、另一个 `tmux` 还是什么都没有。shim 只写入这一个符号链接：不是它自己符号链接的既有 `tmux` 永远不会被替换或删除（`shim_refused`，退出码 1）。符号链接指向本二进制时 `status` 退出码 0，否则 1；`uninstall` 删除符号链接，不存在时也成功。`--json` 打印 `{"installed", "dir", "link", "target", "tmux_on_path", "shim_on_path"}`。
+
 ## 工作区
 
 ```bash
@@ -298,7 +346,7 @@ orbix pane send-keys <pane_id> <key> [key ...]
 orbix pane run <pane_id> <command>
 ```
 
-`<key>` 使用 Orbix 的组合键语法: `a` 这类普通可打印键,`enter`、`tab`、`esc`、`backspace`、`left`、`right`、`up`、`down` 这类特殊键,`ctrl+h`、`control+j`、`alt+x`、`shift+tab` 这类修饰组合键,`f1` 这类功能键,以及 `minus`、`plus`、`backtick` 这类命名标点。旧式的 `C-c` 和 `c-c` 作为 `ctrl+c` 的别名被接受。
+`<key>` 使用 Orbix 的组合键语法: `a` 这类普通可打印键,`enter`、`tab`、`esc`、`backspace`、`delete`、`insert`、`home`、`end`、`pageup`、`pagedown`、`left`、`right`、`up`、`down` 这类特殊键,`ctrl+h`、`control+j`、`alt+x`、`shift+tab` 这类修饰组合键,`f1` 这类功能键,以及 `minus`、`plus`、`backtick` 这类命名标点。旧式的 `C-c` 和 `c-c` 作为 `ctrl+c` 的别名被接受。
 
 标准拼写是 `esc`;也接受 `escape`。
 
