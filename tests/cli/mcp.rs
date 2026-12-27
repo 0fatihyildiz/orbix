@@ -387,7 +387,7 @@ fn write_fake_child(path: &Path) {
 fn write_erroring_child(path: &Path) {
     fs::write(
         path,
-        "#!/bin/sh\ncase \"$*\" in\n  'agent tag'*) echo '{\"id\":\"cli:agent:tag\",\"error\":{\"code\":\"agent_not_found\",\"message\":\"no agent nobody\"}}' >&2; exit 1 ;;\n  'agent get'*) echo 'usage: orbix agent get <target>' >&2; exit 2 ;;\nesac\nexit 0\n",
+        "#!/bin/sh\ncase \"$*\" in\n  'agent tag'*) echo '{\"id\":\"cli:agent:tag\",\"error\":{\"code\":\"agent_not_found\",\"message\":\"no agent nobody\"}}' >&2; exit 1 ;;\n  'agent get'*) echo 'usage: orbix agent get <target>' >&2; exit 2 ;;\n  'agent send'*) echo '{\"id\":\"cli:agent:send\",\"error\":{\"code\":\"ambiguous_target\",\"message\":\"agent target worker is ambiguous; candidates: w1:p1, w2:p1\",\"candidates\":[{\"terminal_id\":\"w1-1\",\"pane_id\":\"w1:p1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"agent_status\":\"idle\"},{\"terminal_id\":\"w2-1\",\"pane_id\":\"w2:p1\",\"workspace_id\":\"w2\",\"tab_id\":\"w2:t1\",\"agent_status\":\"working\"}]}}' >&2; exit 3 ;;\nesac\nexit 0\n",
     )
     .unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -517,6 +517,29 @@ fn mcp_maps_cli_exit_codes_to_tool_results() {
     );
     assert_ne!(quiet["result"]["isError"], true, "{quiet}");
     assert_eq!(McpSession::text(&quiet), "ok");
+    // Exit 3: an ambiguous target hands the agent the whole envelope, not `code: message`,
+    // so it can pick a pane from `candidates` and call again.
+    let ambiguous = mcp.call(
+        4,
+        "orbix_agent_send",
+        json!({"to": "worker", "text": "ship it"}),
+    );
+    assert_eq!(ambiguous["result"]["isError"], true, "{ambiguous}");
+    let envelope: serde_json::Value = serde_json::from_str(McpSession::text(&ambiguous))
+        .unwrap_or_else(|error| panic!("{}: {error}", McpSession::text(&ambiguous)));
+    assert_eq!(envelope["id"], "cli:agent:send");
+    assert_eq!(envelope["error"]["code"], "ambiguous_target");
+    let candidates = envelope["error"]["candidates"]
+        .as_array()
+        .expect("candidates");
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|candidate| candidate["pane_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["w1:p1", "w2:p1"]
+    );
+    assert_eq!(candidates[1]["agent_status"], "working");
 
     assert_eq!(mcp.finish(), 0);
     cleanup_test_base(&base);
