@@ -1459,7 +1459,7 @@
               "description": "How the message reaches every recipient; `queue` by default."
             },
             "sender_kind": {
-              "description": "Set by the api layer from the authenticated caller (`pane` or `token`);\na request that states it is refused.",
+              "description": "Set by the api layer for a token caller only, as `token:<id>`: a pane\ncaller leaves it unset and the server names the sender from its pane.\nA request that states it is refused.",
               "type": [
                 "string",
                 "null"
@@ -1683,7 +1683,7 @@
               "description": "How the message reaches the recipient; `queue` by default."
             },
             "sender_kind": {
-              "description": "Set by the api layer from the authenticated caller (`pane` or `token`);\na request that states it is refused.",
+              "description": "Set by the api layer for a token caller only, as `token:<id>`: a pane\ncaller leaves it unset and the server names the sender from its pane.\nA request that states it is refused.",
               "type": [
                 "string",
                 "null"

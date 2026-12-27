@@ -404,8 +404,9 @@ cli_params! {
         /// the caller, never stated by the request.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub from_user: Option<bool> => Field::new(None::<bool>),
-        /// Set by the api layer from the authenticated caller (`pane` or `token`);
-        /// a request that states it is refused.
+        /// Set by the api layer for a token caller only, as `token:<id>`: a pane
+        /// caller leaves it unset and the server names the sender from its pane.
+        /// A request that states it is refused.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub sender_kind: Option<String> => Field::new(None::<String>),
         #[serde(default, skip_serializing_if = "super::is_false")]
@@ -478,8 +479,9 @@ cli_params! {
         /// the caller, never stated by the request.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub from_user: Option<bool> => Field::new(None::<bool>),
-        /// Set by the api layer from the authenticated caller (`pane` or `token`);
-        /// a request that states it is refused.
+        /// Set by the api layer for a token caller only, as `token:<id>`: a pane
+        /// caller leaves it unset and the server names the sender from its pane.
+        /// A request that states it is refused.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub sender_kind: Option<String> => Field::new(None::<String>),
     }

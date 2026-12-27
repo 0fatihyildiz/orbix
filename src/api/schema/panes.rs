@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::cli::pane::bindings as binding;
-use crate::cli::projection::{Field, Input, ParseError};
+use crate::cli::projection::{Field, Input};
 use crate::security::grants::Grants;
 
 use super::agents::AgentSessionInfo;
@@ -82,9 +82,7 @@ crate::cli::projection::cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct PaneMouseSetParams => PaneMouseSetProjection {
         pub pane_id: String => Field::new(String::new()).input(binding::pane_id()),
-        pub mouse: PaneMouseMode => Field::new(PaneMouseMode::Auto)
-            .input(binding::mouse_mode())
-            .validate(|mouse| matches!(mouse, PaneMouseMode::Auto | PaneMouseMode::On | PaneMouseMode::Off).then_some(()).ok_or_else(|| ParseError::Usage("mouse mode must be on, off, or auto".into()))),
+        pub mouse: PaneMouseMode => Field::new(PaneMouseMode::Auto).input(binding::mouse_mode()),
     }
 }
 
