@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod agents;
+pub mod approvals;
 pub mod commands;
 pub mod common;
 pub mod events;
@@ -18,6 +19,7 @@ pub mod workspaces;
 pub mod worktrees;
 
 pub use agents::*;
+pub use approvals::*;
 pub use commands::*;
 pub use common::*;
 pub use events::*;
@@ -164,6 +166,8 @@ operations::define_operations! {
     AgentSlots(AgentSlotsParams) => "agent.slots", false, false;
     WorktreePrune(WorktreePruneParams) => "worktree.prune", false, true;
     PaneResume(PaneResumeParams) => "pane.resume", false, false;
+    ApprovalsList(ApprovalsListParams) => "approvals.list", false, true;
+    ApprovalsAnswer(ApprovalsAnswerParams) => "approvals.answer", true, true;
 }
 
 #[cfg(test)]

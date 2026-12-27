@@ -1,0 +1,305 @@
+//! `approvals.list` and `approvals.answer`: the server side of the inbox. The
+//! list carries each blocked agent's dialog excerpt and the class the catalog
+//! read from it; the answer re-checks the agent and the dialog, then sends the
+//! keys. [`App::auto_answer_approval`] applies `[approvals]` when an agent
+//! becomes blocked and journals the rule that answered it.
+
+use crate::api::schema::{
+    AgentInfo, AgentStatus, ApprovalAnswerKeys, ApprovalInfo, ApprovalsAnswer,
+    ApprovalsAnswerParams, ApprovalsListParams, ReadFormat, ReadSource, ResponseResult,
+};
+use crate::approvals::{answer_keys, auto_answers, classify, evaluate, excerpt, Verdict};
+use crate::layout::PaneId;
+use crate::redact::sha256_hex;
+use crate::security::audit::{Actor, Outcome};
+
+use super::super::App;
+use super::responses::{encode_error, encode_error_body, encode_success};
+
+/// The journal method of an answer the policy gave without a request.
+pub(crate) const AUTO_ANSWER_JOURNAL_METHOD: &str = "approvals.auto_answer";
+
+/// The detection snapshot text a dialog is classified from.
+fn dialog_text(runtime: &crate::terminal::TerminalRuntime) -> String {
+    crate::app::api_helpers::read_terminal_snapshot(
+        runtime,
+        ReadSource::Detection,
+        ReadFormat::Text,
+        None,
+    )
+    .text
+}
+
+impl App {
+    pub(super) fn handle_approvals_list(
+        &mut self,
+        id: String,
+        params: ApprovalsListParams,
+    ) -> String {
+        encode_success(
+            id,
+            ResponseResult::ApprovalsList {
+                approvals: self.approval_infos(params.workspace.as_deref(), params.team.as_deref()),
+            },
+        )
+    }
+
+    /// Every blocked agent that matches the filters with its dialog, the
+    /// longest-blocked first.
+    pub(crate) fn approval_infos(
+        &self,
+        workspace: Option<&str>,
+        team: Option<&str>,
+    ) -> Vec<ApprovalInfo> {
+        let now_ms = crate::security::system_unix_ms();
+        let mut blocked: Vec<AgentInfo> = self
+            .collect_agent_infos()
+            .into_iter()
+            .filter(|agent| agent.agent_status == AgentStatus::Blocked)
+            .filter(|agent| workspace.is_none_or(|workspace| agent.workspace_id == workspace))
+            .filter(|agent| team.is_none_or(|team| agent.team.as_deref() == Some(team)))
+            .collect();
+        blocked.sort_by(|left, right| {
+            let since = |agent: &AgentInfo| {
+                self.state
+                    .approvals
+                    .get(&agent.terminal_id)
+                    .map_or(u64::MAX, |episode| episode.since_ms)
+            };
+            since(left)
+                .cmp(&since(right))
+                .then_with(|| left.pane_id.cmp(&right.pane_id))
+        });
+        blocked
+            .into_iter()
+            .map(|agent| {
+                let text = self
+                    .parse_current_public_pane_id(&agent.pane_id)
+                    .and_then(|(ws_idx, pane_id)| self.lookup_runtime(ws_idx, pane_id))
+                    .map(|(runtime, _)| dialog_text(runtime))
+                    .unwrap_or_default();
+                let dialog = excerpt(&text);
+                let class = classify(agent.agent.as_deref(), &dialog);
+                ApprovalInfo {
+                    blocked_for_ms: self
+                        .state
+                        .approvals
+                        .get(&agent.terminal_id)
+                        .map(|episode| now_ms.saturating_sub(episode.since_ms)),
+                    answer_keys: answer_keys(agent.agent.as_deref()).map(|keys| {
+                        ApprovalAnswerKeys {
+                            yes: keys.yes.iter().map(|key| (*key).to_owned()).collect(),
+                            no: keys.no.iter().map(|key| (*key).to_owned()).collect(),
+                        }
+                    }),
+                    class: class.map(|class| class.id),
+                    excerpt: dialog,
+                    pane_id: agent.pane_id,
+                    name: agent.name,
+                    kind: agent.agent,
+                    model: agent.model,
+                    team: agent.team,
+                    workspace_id: agent.workspace_id,
+                    cwd: agent.cwd,
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn handle_approvals_answer(
+        &mut self,
+        id: String,
+        params: ApprovalsAnswerParams,
+    ) -> String {
+        let explicit_keys = match (&params.answer, &params.keys) {
+            (Some(_), Some(_)) | (None, None) => {
+                return encode_error(
+                    id,
+                    "invalid_request",
+                    "approvals.answer takes exactly one of answer or keys",
+                )
+            }
+            (_, Some(keys)) if keys.is_empty() => {
+                return encode_error(id, "invalid_request", "keys must name at least one key")
+            }
+            (_, Some(keys)) => Some(keys.clone()),
+            (Some(_), None) => None,
+        };
+        let resolved = match self.resolve_agent_target(&params.target) {
+            Ok(resolved) => resolved,
+            Err(err) => return encode_error_body(id, self.agent_target_error_body(err)),
+        };
+        let agent = match self.agent_info(resolved.ws_idx, resolved.pane_id) {
+            Some(agent) => agent,
+            None => {
+                return encode_error(
+                    id,
+                    "agent_not_found",
+                    format!("agent pane {} not found", params.target),
+                )
+            }
+        };
+        if agent.agent_status != AgentStatus::Blocked {
+            return encode_error(
+                id,
+                "agent_not_blocked",
+                format!("agent {} is not blocked", params.target),
+            );
+        }
+        let kind = agent.agent.as_deref();
+        let keys = match (params.answer, explicit_keys) {
+            (Some(answer), _) => {
+                let Some(known) = answer_keys(kind) else {
+                    return encode_error(
+                        id,
+                        "approval_answer_unsupported",
+                        format!(
+                            "{} dialogs have no known {} key; pass keys from the dialog instead",
+                            kind.unwrap_or("unknown"),
+                            answer_label(answer)
+                        ),
+                    );
+                };
+                let keys = match answer {
+                    ApprovalsAnswer::Yes => known.yes,
+                    ApprovalsAnswer::No => known.no,
+                };
+                if keys.is_empty() {
+                    return encode_error(
+                        id,
+                        "approval_answer_unsupported",
+                        format!(
+                            "{} dialogs have no known {} key; pass keys from the dialog instead",
+                            kind.unwrap_or("unknown"),
+                            answer_label(answer)
+                        ),
+                    );
+                }
+                keys.iter().map(|key| (*key).to_owned()).collect()
+            }
+            (None, Some(keys)) => keys,
+            (None, None) => {
+                return encode_error(id, "invalid_request", "approvals.answer needs keys")
+            }
+        };
+        if let Some(expected) = params.class.as_deref() {
+            let actual = self
+                .lookup_runtime(resolved.ws_idx, resolved.pane_id)
+                .map(|(runtime, _)| dialog_text(runtime))
+                .and_then(|text| classify(kind, &excerpt(&text)));
+            if actual.as_ref().map(|class| class.id.as_str()) != Some(expected) {
+                return encode_error(
+                    id,
+                    "approval_dialog_changed",
+                    format!(
+                        "the dialog of {} is no longer a {expected} approval; refresh the list",
+                        params.target
+                    ),
+                );
+            }
+        }
+        if let Err(error) =
+            self.send_keys_to_pane(resolved.ws_idx, resolved.pane_id, &params.target, &keys)
+        {
+            return encode_error(id, &error.code, error.message);
+        }
+        encode_success(
+            id,
+            ResponseResult::ApprovalAnswered {
+                target: self
+                    .public_pane_id(resolved.ws_idx, resolved.pane_id)
+                    .unwrap_or(params.target),
+                keys,
+                class: params.class,
+            },
+        )
+    }
+
+    /// Applies `[approvals]` to an agent that just became blocked. Nothing
+    /// happens unless `auto_answer` is on, the catalog classifies the dialog
+    /// with confidence, the policy gives a verdict with keys, and the dialog
+    /// was not already answered in this blocked stretch. A dialog answered
+    /// once is not answered again while the agent stays blocked.
+    pub(crate) fn auto_answer_approval(&mut self, ws_idx: usize, pane_id: PaneId) {
+        if !self.state.approvals_policy.auto_answer {
+            return;
+        }
+        let Some(terminal_id) = self
+            .state
+            .workspaces
+            .get(ws_idx)
+            .and_then(|ws| ws.terminal_id(pane_id))
+            .map(|id| id.to_string())
+        else {
+            return;
+        };
+        let Some(agent) = self.agent_info(ws_idx, pane_id) else {
+            return;
+        };
+        let Some((runtime, _)) = self.lookup_runtime(ws_idx, pane_id) else {
+            return;
+        };
+        let text = dialog_text(runtime);
+        let digest = sha256_hex(text.as_bytes());
+        let already_answered = self.state.approvals.auto_answered(&terminal_id, &digest);
+        let kind = agent.agent.as_deref();
+        let Some(class) = classify(kind, &excerpt(&text)) else {
+            return;
+        };
+        let verdict = evaluate(&self.state.approvals_policy, kind, Some(&class));
+        if already_answered || !auto_answers(&self.state.approvals_policy, &verdict) {
+            return;
+        }
+        let answer = match verdict {
+            Verdict::Allow { .. } => ApprovalsAnswer::Yes,
+            Verdict::Deny { .. } => ApprovalsAnswer::No,
+            Verdict::Ask => return,
+        };
+        let Some(known) = answer_keys(kind) else {
+            return;
+        };
+        let keys: Vec<String> = match answer {
+            ApprovalsAnswer::Yes => known.yes,
+            ApprovalsAnswer::No => known.no,
+        }
+        .iter()
+        .map(|key| (*key).to_owned())
+        .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let target = self.public_pane_id(ws_idx, pane_id).unwrap_or_default();
+        let record = serde_json::json!({
+            "target": target,
+            "kind": kind.unwrap_or("unknown"),
+            "class": class.id,
+            "rule": verdict.rule().unwrap_or_default(),
+            "answer": answer_label(answer),
+            "keys": keys,
+            "text": excerpt(&text),
+        });
+        if self
+            .send_keys_to_pane(ws_idx, pane_id, &target, &keys)
+            .is_err()
+        {
+            return;
+        }
+        self.state
+            .approvals
+            .mark_auto_answered(&terminal_id, digest);
+        self.security.audit().append(
+            Actor::User,
+            AUTO_ANSWER_JOURNAL_METHOD,
+            crate::redact::redact_value("", &record),
+            Outcome::Ok,
+            None,
+        );
+    }
+}
+
+fn answer_label(answer: ApprovalsAnswer) -> &'static str {
+    match answer {
+        ApprovalsAnswer::Yes => "yes",
+        ApprovalsAnswer::No => "no",
+    }
+}

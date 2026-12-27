@@ -325,6 +325,7 @@ pub struct Config {
     pub experimental: ExperimentalConfig,
     pub remote: RemoteConfig,
     pub night: NightConfig,
+    pub approvals: super::approvals::ApprovalsConfig,
 }
 
 #[derive(Debug)]

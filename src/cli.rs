@@ -128,6 +128,12 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         return Ok(CommandOutcome::Handled(0));
     }
 
+    // `orbix approvals` on a terminal opens the inbox in the TUI instead of
+    // printing the command list.
+    if args.len() == 2 && command == "approvals" {
+        return approvals::run_inbox_or_group_help();
+    }
+
     if args.len() == 2 {
         if let Some(group) = api_group(command) {
             eprintln!("{}", projection::group_commands(&group));

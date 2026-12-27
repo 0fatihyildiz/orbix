@@ -89,6 +89,8 @@ impl Method {
             Self::AgentTag(_) => ("Tag an agent with a team, or clear its team.", "agent_info", &["invalid_agent_team", "agent_not_found", "ambiguous_target"]),
             Self::AgentBroadcast(_) => ("Send a message to every agent, or to every member of a team.", "agent_broadcast", &["empty_agent_message", "team_not_found"]),
             Self::AgentInbox(_) => ("List an agent's inbox; with `wait`, block until a message arrives.", "agent_inbox", &["agent_not_found", "ambiguous_target", "timeout"]),
+            Self::ApprovalsList(_) => ("List every agent blocked on an approval or question dialog, with an excerpt of each dialog.", "approvals_list", &[]),
+            Self::ApprovalsAnswer(_) => ("Answer a blocked agent's dialog with its kind's own yes or no keys.", "approval_answered", &["agent_not_found", "ambiguous_target", "agent_not_blocked", "approval_answer_unsupported", "approval_dialog_changed", "agent_not_ready", "invalid_key", "agent_send_keys_failed"]),
             Self::PaneSplit(_) => ("Split a pane and create a new pane beside it.", "pane_info", &["workspace_not_found", "pane_not_found", "pane_split_failed", "grant_escalation"]),
             Self::PaneSwap(_) => ("Swap two panes.", "pane_swap", &["pane_not_found", "target_pane_not_found", "invalid_pane_swap", "pane_layout_unavailable"]),
             Self::PaneMove(_) => ("Move a pane into another split, tab, or workspace.", "pane_move", &["pane_not_found", "workspace_not_found", "tab_not_found", "target_pane_not_found", "pane_layout_unavailable", "pane_move_failed"]),

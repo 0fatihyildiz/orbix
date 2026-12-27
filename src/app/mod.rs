@@ -543,6 +543,8 @@ impl App {
             resume_trust_path,
             slots_directory,
             agent_env_policy,
+            approvals_policy: config.approvals.clone(),
+            approvals: crate::approvals::BlockedEpisodes::default(),
             latest_release_notes,
             product_announcement: startup_product_announcement.map(|announcement| {
                 state::ProductAnnouncementState {
@@ -1064,6 +1066,10 @@ impl App {
                 &config.agents.env_passthrough,
                 &config.agents.env,
             );
+        }
+
+        if !invalid_section("approvals") {
+            self.state.approvals_policy = config.approvals.clone();
         }
 
         if !invalid_section("theme") {

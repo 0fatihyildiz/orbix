@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use super::agents::{
     AgentDelivery, AgentInfo, AgentKindInfo, AgentMessage, AgentSendResult, AgentSlotInfo,
 };
+use super::approvals::ApprovalInfo;
 use super::common::{ClientWindowTitleReason, NotificationShowReason};
 use super::events::EventEnvelope;
 use super::integrations::{
@@ -201,6 +202,16 @@ pub enum ResponseResult {
     },
     AgentSlots {
         slots: Vec<AgentSlotInfo>,
+    },
+    ApprovalsList {
+        approvals: Vec<ApprovalInfo>,
+    },
+    ApprovalAnswered {
+        target: String,
+        /// The keys sent, in the agent send-keys vocabulary.
+        keys: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class: Option<String>,
     },
     AgentView {
         active: bool,

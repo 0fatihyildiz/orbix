@@ -244,6 +244,7 @@ mod tests {
             "pane.clear_agent_authority",
             "pane.release_agent",
             "pane.close",
+            "approvals.answer",
             "orchestrate.run",
             "orchestrate.stop",
             "popup.close",

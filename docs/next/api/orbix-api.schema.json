@@ -2143,6 +2143,81 @@
           ],
           "type": "object"
         },
+        "ApprovalsAnswer": {
+          "description": "Which option of its dialog the agent is answered with.",
+          "oneOf": [
+            {
+              "const": "yes",
+              "description": "The kind's \"yes\" keys.",
+              "type": "string"
+            },
+            {
+              "const": "no",
+              "description": "The kind's \"no\" keys.",
+              "type": "string"
+            }
+          ]
+        },
+        "ApprovalsAnswerParams": {
+          "description": "`approvals.answer`: send one answer to a blocked agent's dialog.",
+          "properties": {
+            "answer": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/ApprovalsAnswer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The kind's own \"yes\" or \"no\" keys. Exactly one of `answer` and `keys`."
+            },
+            "class": {
+              "description": "Refuse with `approval_dialog_changed` unless the dialog still has this\nclass, so an answer composed from a list cannot land on a new dialog.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "keys": {
+              "description": "Explicit keys in the agent send-keys vocabulary, when `answer` is absent.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "type": "object"
+        },
+        "ApprovalsListParams": {
+          "description": "`approvals.list`: every agent blocked on an approval or question dialog,\neach with an excerpt of the dialog and the class the catalog read from it.",
+          "properties": {
+            "team": {
+              "description": "Only agents tagged with this team.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "workspace": {
+              "description": "Only agents in this workspace.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "ClientShellSurfaceSetParams": {
           "description": "Updates whether the requesting client shell receives and controls pane presentation.",
           "properties": {
@@ -7371,6 +7446,38 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "approvals.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/ApprovalsListParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "approvals.answer",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/ApprovalsAnswerParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -8063,6 +8170,107 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "ApprovalAnswerKeys": {
+          "description": "The keys that pick the \"yes\" and the \"no\" option of one kind's permission\ndialog, in the agent send-keys vocabulary. `no` is empty when the kind's\ndialog has no backed \"no\" option.",
+          "properties": {
+            "no": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "yes": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "yes",
+            "no"
+          ],
+          "type": "object"
+        },
+        "ApprovalInfo": {
+          "description": "One blocked agent and what its dialog is asking for.",
+          "properties": {
+            "answer_keys": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/ApprovalAnswerKeys"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The keys that answer this kind's dialog, when the catalog knows them."
+            },
+            "blocked_for_ms": {
+              "description": "How long the agent has been blocked, in milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "class": {
+              "description": "The dialog's class when the catalog recognised it with confidence, like\n`bash:git`; absent for any other dialog, which only a human can answer.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "excerpt": {
+              "description": "The last lines of the dialog, as `agent read --source detection` shows them.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "The agent's kind, like `claude`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "team": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pane_id",
+            "workspace_id",
+            "excerpt"
+          ],
+          "type": "object"
         },
         "ClientWindowTitleReason": {
           "enum": [
@@ -11474,6 +11682,55 @@
               "required": [
                 "type",
                 "slots"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "approvals": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/ApprovalInfo"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "approvals_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "approvals"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "class": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "keys": {
+                  "description": "The keys sent, in the agent send-keys vocabulary.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "approval_answered",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "target",
+                "keys"
               ],
               "type": "object"
             },

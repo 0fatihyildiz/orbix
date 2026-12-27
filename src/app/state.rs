@@ -970,6 +970,10 @@ pub struct AppState {
     pub slots_directory: std::path::PathBuf,
     /// The `[agents]` environment policy for started agents.
     pub agent_env_policy: crate::agent_env::EnvPolicy,
+    /// The `[approvals]` policy that answers blocked agents' dialogs.
+    pub approvals_policy: crate::config::ApprovalsConfig,
+    /// When each agent became blocked and which dialog was last answered for it.
+    pub approvals: crate::approvals::BlockedEpisodes,
     /// `[worktrees] max_per_repo`; `0` is unlimited.
     pub worktree_max_per_repo: usize,
     /// Where Orbix-created worktrees are recorded (`<state_dir>/worktrees.json`).
@@ -1228,6 +1232,8 @@ impl AppState {
                 &[],
                 &std::collections::BTreeMap::new(),
             ),
+            approvals_policy: crate::config::ApprovalsConfig::default(),
+            approvals: crate::approvals::BlockedEpisodes::default(),
             worktree_max_per_repo: 0,
             worktree_registry_path: std::path::PathBuf::from("/tmp/orbix-worktrees.json"),
             resume_trust_path: std::path::PathBuf::from("/tmp/orbix-resume-trust.json"),

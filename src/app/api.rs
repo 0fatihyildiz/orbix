@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 mod agent_view;
 mod agents;
+mod approvals;
 mod env;
 mod integrations;
 mod layouts;
@@ -769,6 +770,7 @@ impl App {
         }
 
         // Queued agent messages ride the settle transition; a released agent's inbox goes with it.
+        // A block opens an approvals episode that the policy may answer right away.
         if let Some(terminal_id) = self
             .state
             .workspaces
@@ -778,8 +780,19 @@ impl App {
         {
             if update.agent_released {
                 self.state.agent_inboxes.remove(&terminal_id);
-            } else if update.state == crate::detect::AgentState::Idle {
-                self.deliver_pending_agent_messages(update.ws_idx, update.pane_id);
+                self.state.approvals.remove(&terminal_id);
+            } else {
+                if update.state == crate::detect::AgentState::Idle {
+                    self.deliver_pending_agent_messages(update.ws_idx, update.pane_id);
+                }
+                let entered_blocked = self.state.approvals.observe(
+                    &terminal_id,
+                    update.state == crate::detect::AgentState::Blocked,
+                    crate::security::system_unix_ms(),
+                );
+                if entered_blocked {
+                    self.auto_answer_approval(update.ws_idx, update.pane_id);
+                }
             }
         }
     }
@@ -1221,6 +1234,12 @@ impl App {
             Method::AgentExplain(target) => return self.handle_agent_explain(request.id, target),
             Method::AgentSendKeys(params) => {
                 return self.handle_agent_send_keys(request.id, params);
+            }
+            Method::ApprovalsList(params) => {
+                return self.handle_approvals_list(request.id, params);
+            }
+            Method::ApprovalsAnswer(params) => {
+                return self.handle_approvals_answer(request.id, params);
             }
             Method::PaneSplit(params) => return self.handle_pane_split(request.id, params),
             Method::PaneSwap(params) => return self.handle_pane_swap(request.id, params),

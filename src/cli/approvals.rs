@@ -1,5 +1,6 @@
-//! `orbix approvals list|wait|answer`: every agent blocked on an approval or question
-//! dialog, answered from one place by composing the agent API in-process.
+//! `orbix approvals list|wait|answer|classes`: every agent blocked on an
+//! approval or question dialog, answered from one place. Run without a
+//! subcommand on a terminal, `orbix approvals` opens the inbox in the TUI.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -9,21 +10,25 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::api::schema::{
-    AgentInfo, AgentReadParams, AgentSendKeysParams, AgentStatus, AgentTarget, EmptyParams, Method,
-    ReadFormat, ReadSource, Request, ResponseResult, SuccessResponse,
+    ApprovalInfo, ApprovalsAnswer, ApprovalsAnswerParams, ApprovalsListParams, Method, Request,
+    ResponseResult, SuccessResponse,
 };
+use crate::approvals::{answer_keys, catalog_kind, classes};
 use crate::cli::agent::bindings::timeout;
 use crate::cli::projection::cli_projection;
 use crate::cli::projection::{self, boolean, optional_text, Field, Input, ParseError};
 
-/// Lines of the blocking dialog kept per agent.
-const EXCERPT_LINES: usize = 12;
 const WAIT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const WAIT_POLL_INTERVAL_MAX: Duration = Duration::from_secs(5);
 const LIST_ID: &str = "cli:approvals:list";
 const WAIT_ID: &str = "cli:approvals:wait";
 const ANSWER_ID: &str = "cli:approvals:answer";
-const ANSWER_NEEDS_INPUT: &str = "orbix approvals answer: pass --keys (for example --keys y or --keys 1,enter) or --text; detection reports that an agent is blocked, not which key approves it";
+const CLASSES_ID: &str = "cli:approvals:classes";
+const ANSWER_NEEDS_INPUT: &str = "orbix approvals answer: pass --yes, --no, --keys (for example --keys y or --keys 1,enter) or --text; detection reports that an agent is blocked, not which key approves it";
+/// Environment variable that asks the TUI to open the approvals inbox as soon
+/// as its first snapshot arrives; set by `orbix approvals` on a terminal.
+pub(crate) const STARTUP_OVERLAY_ENV_VAR: &str = "ORBIX_STARTUP_OVERLAY";
+pub(crate) const STARTUP_OVERLAY_APPROVALS: &str = "approvals";
 
 pub(crate) struct Filters {
     pub(crate) workspace: Option<String>,
@@ -77,6 +82,9 @@ pub(crate) struct Answer {
     pub(crate) all: bool,
     pub(crate) keys: Vec<String>,
     pub(crate) text: Option<String>,
+    pub(crate) yes: bool,
+    pub(crate) no: bool,
+    pub(crate) class: Option<String>,
     pub(crate) workspace: Option<String>,
     pub(crate) team: Option<String>,
 }
@@ -94,9 +102,20 @@ cli_projection! {
         keys => Field::new(Vec::new()).input(Input::<Vec<String>>::value("keys", "K1,K2,...", |slot, value| {
             slot.extend(value.split(',').map(str::trim).filter(|key| !key.is_empty()).map(str::to_owned));
             Ok(())
-        }).configure(|arg| arg.conflicts_with("text").help("Comma-separated logical keys, as for agent send-keys (for example y, 1,enter, or esc)"))),
+        }).configure(|arg| arg.conflicts_with("text").conflicts_with("yes").conflicts_with("no").help("Comma-separated logical keys, as for agent send-keys (for example y, 1,enter, or esc)"))),
         text => Field::new(None).input(optional_text("text", "TEXT").configure(|arg| {
-            arg.help("Type this text one key at a time, then press enter")
+            arg.conflicts_with("yes").conflicts_with("no").help("Type this text one key at a time, then press enter")
+        })),
+        yes => Field::new(false).input(Input::flag("yes", |slot, _| {
+            *slot = true;
+            Ok(())
+        }).configure(|arg| arg.conflicts_with("no").help("Answer with the agent kind's own \"yes\" key (classes lists them)"))),
+        no => Field::new(false).input(Input::flag("no", |slot, _| {
+            *slot = true;
+            Ok(())
+        }).help("Answer with the agent kind's own \"no\" key (classes lists them)")),
+        class => Field::new(None).input(optional_text("class", "CLASS").configure(|arg| {
+            arg.help("Only dialogs of this class (approvals classes), and refuse if the dialog changed; with --all, answer every blocked agent of this class")
         })),
         workspace => Field::new(None).input(optional_text("workspace", "ID").configure(|arg| {
             arg.help("Only agents in this workspace, with --all")
@@ -104,6 +123,20 @@ cli_projection! {
         team => Field::new(None).input(optional_text("team", "TEAM").configure(|arg| {
             arg.help("Only agents tagged with this team, with --all")
         })),
+    }
+}
+
+pub(crate) struct Classes {
+    pub(crate) kind: Option<String>,
+    pub(crate) json: bool,
+}
+
+cli_projection! {
+    ClassesProjection for Classes {
+        kind => Field::new(None).input(optional_text("kind", "K").configure(|arg| {
+            arg.help("Only the classes of this agent kind, like claude")
+        })),
+        json => json_flag(),
     }
 }
 
@@ -116,9 +149,20 @@ enum Operation {
     Answer {
         /// `None` selects every blocked agent (`--all`).
         target: Option<String>,
-        keys: Vec<String>,
+        answer: AnswerInput,
+        /// Refuse unless the dialog still has this class.
+        class: Option<String>,
         filters: Filters,
     },
+    Classes {
+        kind: Option<String>,
+        json: bool,
+    },
+}
+
+enum AnswerInput {
+    Kind(ApprovalsAnswer),
+    Keys(Vec<String>),
 }
 
 fn leaf(name: &'static str, arguments: Vec<clap::Arg>, about: &'static str) -> Command {
@@ -129,6 +173,7 @@ pub(crate) fn command() -> Command {
     Command::new("approvals")
         .about("See and answer every agent blocked on an approval or question dialog")
         .subcommand_required(true)
+        .arg_required_else_help(true)
         .subcommand(leaf(
             "list",
             FiltersProjection::arguments(),
@@ -149,10 +194,33 @@ pub(crate) fn command() -> Command {
                 AnswerProjection::arguments(),
                 "Answer a blocked agent's dialog",
             )
-            .override_usage("orbix approvals answer (<TARGET>|--all) (--keys K1,K2,...|--text TEXT) [--workspace ID] [--team TEAM]")
+            .override_usage("orbix approvals answer (<TARGET>|--all) (--yes|--no|--keys K1,K2,...|--text TEXT) [--class CLASS] [--workspace ID] [--team TEAM]")
             .group(ArgGroup::new("approvals_target").args(["target", "all"]).required(true))
-            .after_help("The target is checked to still be blocked right before anything is sent. Detection reports the blocked state, not which key approves, so there is no default answer: pass --keys in the agent send-keys vocabulary (esc to cancel) or --text. --all sends the same input to every blocked agent that matches --workspace/--team and reports one result per target, like agent broadcast; a failing target does not stop the others."),
+            .after_help("The target is checked to still be blocked right before anything is sent. Detection reports the blocked state, not which key approves, so there is no default answer: --yes and --no use the agent kind's own keys (approvals classes lists them) and are refused for a kind without them; otherwise pass --keys in the agent send-keys vocabulary (esc to cancel) or --text. --class answers only a dialog of that class and fails with approval_dialog_changed when the dialog is no longer one. --all sends the same input to every blocked agent that matches --class/--workspace/--team and reports one result per target, like agent broadcast; a failing target does not stop the others."),
         )
+        .subcommand(
+            leaf(
+                "classes",
+                ClassesProjection::arguments(),
+                "List the dialog classes the approvals policy can match, per agent kind",
+            )
+            .after_help("A class names what a permission dialog asks for, read from the dialog text with patterns backed by the agent's detection manifest. [approvals.policy.<kind>] allow and deny rules match a class (bash:git) or a family (bash).")
+            .override_usage("orbix approvals classes [--kind K] [--json]"),
+        )
+}
+
+/// `orbix approvals` with no subcommand: the inbox in the TUI when stdin and
+/// stdout are a terminal, otherwise the command list.
+pub(crate) fn run_inbox_or_group_help() -> std::io::Result<super::CommandOutcome> {
+    use std::io::IsTerminal;
+
+    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        // The client reads and clears this once its first snapshot arrives.
+        std::env::set_var(STARTUP_OVERLAY_ENV_VAR, STARTUP_OVERLAY_APPROVALS);
+        return Ok(super::CommandOutcome::NotCli);
+    }
+    eprintln!("{}", projection::group_commands(&command()));
+    Ok(super::CommandOutcome::Handled(2))
 }
 
 pub(super) fn run_approvals_command(args: &[String]) -> std::io::Result<i32> {
@@ -168,7 +236,7 @@ pub(super) fn run_approvals_command(args: &[String]) -> std::io::Result<i32> {
         };
     match operation {
         Operation::List(filters) => {
-            let approvals = match blocked_agents(LIST_ID, &filters)? {
+            let approvals = match list_approvals(LIST_ID, &filters, None)? {
                 Ok(approvals) => approvals,
                 Err(error) => return super::print_response(&error),
             };
@@ -180,12 +248,14 @@ pub(super) fn run_approvals_command(args: &[String]) -> std::io::Result<i32> {
         } => wait_for_approvals(filters, timeout_ms),
         Operation::Answer {
             target,
-            keys,
+            answer,
+            class,
             filters,
         } => match target {
-            Some(target) => answer_one(&target, &keys),
-            None => answer_all(&keys, &filters),
+            Some(target) => answer_one(&target, answer, class.as_deref()),
+            None => answer_all(answer, class.as_deref(), &filters),
         },
+        Operation::Classes { kind, json } => print_classes(kind.as_deref(), json),
     }
 }
 
@@ -206,6 +276,23 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
                 timeout_ms: wait.timeout_ms,
             }
         }
+        "classes" => {
+            let classes = ClassesProjection::from_matches(matches)?;
+            if let Some(kind) = classes
+                .kind
+                .as_deref()
+                .filter(|kind| catalog_kind(Some(kind)).is_none())
+            {
+                return Err(ParseError::Usage(format!(
+                    "orbix approvals classes: no dialog classes are known for kind {kind:?}; try {}",
+                    known_kinds()
+                )));
+            }
+            Operation::Classes {
+                kind: classes.kind,
+                json: classes.json,
+            }
+        }
         "answer" => {
             let answer = AnswerProjection::from_matches(matches)?;
             // Clap waives a `requires` on an arg that conflicts with a present one, and --all
@@ -215,32 +302,45 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
                     "orbix approvals answer: --workspace and --team narrow --all; a single target takes neither".into(),
                 ));
             }
-            let mut keys = answer.keys;
-            if let Some(text) = &answer.text {
-                // `agent.prompt` refuses blocked agents, so text is typed through send-keys,
-                // where a lone space trims away and must be spelled `space`.
-                keys.extend(
-                    text.chars()
-                        .map(|ch| {
-                            match ch {
-                            ' ' => Ok("space".to_owned()),
-                            ch if ch.is_control() => Err(ParseError::Usage(
-                                "orbix approvals answer: --text must not contain control characters"
-                                    .into(),
-                            )),
-                            ch => Ok(ch.to_string()),
-                        }
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
-                );
-                keys.push("enter".into());
+            if !answer.all && answer.target.is_none() {
+                return Err(ParseError::Usage(
+                    "orbix approvals answer: pass a target or --all".into(),
+                ));
             }
-            if keys.is_empty() {
-                return Err(ParseError::Usage(ANSWER_NEEDS_INPUT.into()));
-            }
+            let input = if answer.yes {
+                AnswerInput::Kind(ApprovalsAnswer::Yes)
+            } else if answer.no {
+                AnswerInput::Kind(ApprovalsAnswer::No)
+            } else {
+                let mut keys = answer.keys;
+                if let Some(text) = &answer.text {
+                    // `agent.prompt` refuses blocked agents, so text is typed through send-keys,
+                    // where a lone space trims away and must be spelled `space`.
+                    keys.extend(
+                        text.chars()
+                            .map(|ch| {
+                                match ch {
+                                    ' ' => Ok("space".to_owned()),
+                                    ch if ch.is_control() => Err(ParseError::Usage(
+                                        "orbix approvals answer: --text must not contain control characters"
+                                            .into(),
+                                    )),
+                                    ch => Ok(ch.to_string()),
+                                }
+                            })
+                            .collect::<Result<Vec<_>, _>>()?,
+                    );
+                    keys.push("enter".into());
+                }
+                if keys.is_empty() {
+                    return Err(ParseError::Usage(ANSWER_NEEDS_INPUT.into()));
+                }
+                AnswerInput::Keys(keys)
+            };
             Operation::Answer {
                 target: if answer.all { None } else { answer.target },
-                keys,
+                answer: input,
+                class: answer.class,
                 filters: Filters {
                     workspace: answer.workspace,
                     team: answer.team,
@@ -256,91 +356,66 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
     })
 }
 
-/// One blocked agent and the tail of its detection snapshot.
-#[derive(Serialize)]
-struct Approval {
-    pane_id: String,
-    name: Option<String>,
-    kind: Option<String>,
-    model: Option<String>,
-    team: Option<String>,
-    workspace_id: String,
-    cwd: Option<String>,
-    excerpt: String,
+fn known_kinds() -> String {
+    ["claude", "codex"].join(", ")
 }
 
-/// The `agent list` entries that are blocked and match the filters, oldest block first.
 /// `Err` carries the server's error envelope.
-fn blocked_agents(
+fn list_approvals(
     id: &str,
     filters: &Filters,
-) -> std::io::Result<Result<Vec<AgentInfo>, serde_json::Value>> {
+    class: Option<&str>,
+) -> std::io::Result<Result<Vec<ApprovalInfo>, serde_json::Value>> {
     let response = super::send_request(&Request {
         id: id.into(),
-        method: Method::AgentList(EmptyParams::default()),
+        method: Method::ApprovalsList(ApprovalsListParams {
+            workspace: filters.workspace.clone(),
+            team: filters.team.clone(),
+        }),
     })?;
     if response.get("error").is_some() {
         return Ok(Err(response));
     }
     let Ok(parsed) = serde_json::from_value::<SuccessResponse>(response) else {
         return Err(std::io::Error::other(
-            "agent list response was not a success response",
+            "approvals list response was not a success response",
         ));
     };
-    let ResponseResult::AgentList { agents } = parsed.result else {
+    let ResponseResult::ApprovalsList { approvals } = parsed.result else {
         return Err(std::io::Error::other(
-            "agent list response had an unexpected result",
+            "approvals list response had an unexpected result",
         ));
     };
-    let mut blocked: Vec<AgentInfo> = agents
+    Ok(Ok(approvals
         .into_iter()
-        .filter(|agent| agent.agent_status == AgentStatus::Blocked)
-        .filter(|agent| {
-            filters
-                .workspace
-                .as_deref()
-                .is_none_or(|workspace| agent.workspace_id == workspace)
-        })
-        .filter(|agent| {
-            filters
-                .team
-                .as_deref()
-                .is_none_or(|team| agent.team.as_deref() == Some(team))
-        })
-        .collect();
-    // `state_change_seq` only moves on a state change, so a blocked agent's seq is when it
-    // became blocked; without it on every entry the list order stands in.
-    if blocked.iter().all(|agent| agent.state_change_seq > 0) {
-        blocked.sort_by_key(|agent| agent.state_change_seq);
-    }
-    Ok(Ok(blocked))
+        .filter(|approval| class.is_none_or(|class| approval.class.as_deref() == Some(class)))
+        .collect()))
 }
 
-/// `Ok(true)` when the target still hosts a blocked agent; `Err` is the server's error.
-fn still_blocked(id: &str, target: &str) -> std::io::Result<Result<bool, serde_json::Value>> {
-    let response = super::send_request(&Request {
-        id: id.into(),
-        method: Method::AgentGet(AgentTarget {
-            target: target.to_owned(),
-        }),
-    })?;
-    if response.get("error").is_some() {
-        return Ok(Err(response));
+fn answer_params(target: &str, answer: &AnswerInput, class: Option<&str>) -> ApprovalsAnswerParams {
+    ApprovalsAnswerParams {
+        target: target.to_owned(),
+        answer: match answer {
+            AnswerInput::Kind(answer) => Some(*answer),
+            AnswerInput::Keys(_) => None,
+        },
+        keys: match answer {
+            AnswerInput::Kind(_) => None,
+            AnswerInput::Keys(keys) => Some(keys.clone()),
+        },
+        class: class.map(str::to_owned),
     }
-    Ok(Ok(response["result"]["agent"]["agent_status"] == "blocked"))
 }
 
-fn send_keys(
+fn answer_approval(
     id: &str,
     target: &str,
-    keys: &[String],
+    answer: &AnswerInput,
+    class: Option<&str>,
 ) -> std::io::Result<Result<(), serde_json::Value>> {
     let response = super::send_request(&Request {
         id: id.into(),
-        method: Method::AgentSendKeys(AgentSendKeysParams {
-            target: target.to_owned(),
-            keys: keys.to_vec(),
-        }),
+        method: Method::ApprovalsAnswer(answer_params(target, answer, class)),
     })?;
     match response.get("error") {
         Some(_) => Ok(Err(response)),
@@ -348,66 +423,11 @@ fn send_keys(
     }
 }
 
-/// The last lines of the detection snapshot, trailing whitespace removed.
-fn excerpt(text: &str) -> String {
-    let mut lines: Vec<&str> = text.lines().map(str::trim_end).collect();
-    while lines.last().is_some_and(|line| line.is_empty()) {
-        lines.pop();
-    }
-    let start = lines.len().saturating_sub(EXCERPT_LINES);
-    lines[start..]
-        .iter()
-        .skip_while(|line| line.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn approvals_with_excerpts(id: &str, agents: Vec<AgentInfo>) -> std::io::Result<Vec<Approval>> {
-    let mut approvals = Vec::with_capacity(agents.len());
-    for agent in agents {
-        // An agent that left between the list and this read keeps an empty excerpt; the
-        // answer's own re-check reports it.
-        let excerpt = match dialog_excerpt(id, &agent.pane_id)? {
-            Ok(text) => excerpt(&text),
-            Err(_) => String::new(),
-        };
-        approvals.push(Approval {
-            pane_id: agent.pane_id,
-            name: agent.name,
-            kind: agent.agent,
-            model: agent.model,
-            team: agent.team,
-            workspace_id: agent.workspace_id,
-            cwd: agent.cwd,
-            excerpt,
-        });
-    }
-    Ok(approvals)
-}
-
-fn dialog_excerpt(id: &str, target: &str) -> std::io::Result<Result<String, serde_json::Value>> {
-    let response = super::send_request(&Request {
-        id: id.into(),
-        method: Method::AgentRead(AgentReadParams {
-            target: target.to_owned(),
-            source: ReadSource::Detection,
-            lines: None,
-            format: ReadFormat::Text,
-            strip_ansi: true,
-        }),
-    })?;
-    match response.get("error") {
-        Some(_) => Ok(Err(response)),
-        None => Ok(Ok(response["result"]["read"]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned())),
-    }
-}
-
-fn print_approvals(id: &str, filters: &Filters, agents: Vec<AgentInfo>) -> std::io::Result<i32> {
-    let approvals = approvals_with_excerpts(id, agents)?;
+fn print_approvals(
+    id: &str,
+    filters: &Filters,
+    approvals: Vec<ApprovalInfo>,
+) -> std::io::Result<i32> {
     if filters.json {
         let result = json!({
             "type": "approvals",
@@ -435,6 +455,9 @@ fn print_approvals(id: &str, filters: &Filters, agents: Vec<AgentInfo>) -> std::
             write!(out, "  {}", approval.pane_id)?;
         }
         write!(out, "  {}", approval.kind.as_deref().unwrap_or("unknown"))?;
+        if let Some(class) = &approval.class {
+            write!(out, "  class={class}")?;
+        }
         if let Some(model) = &approval.model {
             write!(out, "  model={model}")?;
         }
@@ -442,9 +465,74 @@ fn print_approvals(id: &str, filters: &Filters, agents: Vec<AgentInfo>) -> std::
             write!(out, "  team={team}")?;
         }
         write!(out, "  workspace={}", approval.workspace_id)?;
-        writeln!(out, "  cwd={}", approval.cwd.as_deref().unwrap_or("-"))?;
+        write!(out, "  cwd={}", approval.cwd.as_deref().unwrap_or("-"))?;
+        if let Some(blocked_for_ms) = approval.blocked_for_ms {
+            write!(
+                out,
+                "  blocked={}",
+                crate::approvals::format_age(blocked_for_ms)
+            )?;
+        }
+        writeln!(out)?;
         for line in approval.excerpt.lines() {
             writeln!(out, "  {line}")?;
+        }
+    }
+    Ok(0)
+}
+
+#[derive(Serialize)]
+pub(crate) struct KindClasses<'a> {
+    kind: &'a str,
+    yes: &'a [&'a str],
+    no: &'a [&'a str],
+    classes: &'a [crate::approvals::classes::ClassInfo],
+}
+
+pub(crate) fn kind_classes(kind: Option<&str>) -> Vec<KindClasses<'static>> {
+    let kinds: Vec<&'static str> = match catalog_kind(kind) {
+        Some(kind) => vec![kind],
+        None => vec!["claude", "codex"],
+    };
+    kinds
+        .into_iter()
+        .map(|kind| {
+            let keys = answer_keys(Some(kind))
+                .unwrap_or(crate::approvals::classes::AnswerKeys { yes: &[], no: &[] });
+            KindClasses {
+                kind,
+                yes: keys.yes,
+                no: keys.no,
+                classes: classes(Some(kind)),
+            }
+        })
+        .collect()
+}
+
+fn print_classes(kind: Option<&str>, json: bool) -> std::io::Result<i32> {
+    let kinds = kind_classes(kind);
+    if json {
+        return super::print_response(&json!({
+            "id": CLASSES_ID,
+            "result": { "type": "approval_classes", "kinds": kinds },
+        }));
+    }
+    let mut out = std::io::stdout().lock();
+    for entry in &kinds {
+        let no = if entry.no.is_empty() {
+            "none".to_owned()
+        } else {
+            entry.no.join(",")
+        };
+        writeln!(
+            out,
+            "{}  yes={}  no={}",
+            entry.kind,
+            entry.yes.join(","),
+            no
+        )?;
+        for class in entry.classes {
+            writeln!(out, "  {}  {}", class.id, class.label)?;
         }
     }
     Ok(0)
@@ -454,8 +542,10 @@ fn wait_for_approvals(filters: Filters, timeout_ms: Option<u64>) -> std::io::Res
     let deadline = timeout_ms.and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
     let mut interval = WAIT_POLL_INTERVAL;
     loop {
-        match blocked_agents(WAIT_ID, &filters)? {
-            Ok(agents) if !agents.is_empty() => return print_approvals(WAIT_ID, &filters, agents),
+        match list_approvals(WAIT_ID, &filters, None)? {
+            Ok(approvals) if !approvals.is_empty() => {
+                return print_approvals(WAIT_ID, &filters, approvals)
+            }
             Ok(_) => {}
             Err(error) => return super::print_response(&error),
         }
@@ -472,19 +562,8 @@ fn wait_for_approvals(filters: Filters, timeout_ms: Option<u64>) -> std::io::Res
     }
 }
 
-fn answer_one(target: &str, keys: &[String]) -> std::io::Result<i32> {
-    match still_blocked(ANSWER_ID, target)? {
-        Err(error) => return super::print_response(&error),
-        Ok(false) => {
-            return super::print_response(&cli_error(
-                ANSWER_ID,
-                "agent_not_blocked",
-                format!("agent {target} is not blocked"),
-            ))
-        }
-        Ok(true) => {}
-    }
-    match send_keys(ANSWER_ID, target, keys)? {
+fn answer_one(target: &str, answer: AnswerInput, class: Option<&str>) -> std::io::Result<i32> {
+    match answer_approval(ANSWER_ID, target, &answer, class)? {
         Ok(()) => {
             let sent = json!({"to": target, "ok": true});
             super::print_response(&answered(ANSWER_ID, vec![sent]))
@@ -493,25 +572,19 @@ fn answer_one(target: &str, keys: &[String]) -> std::io::Result<i32> {
     }
 }
 
-fn answer_all(keys: &[String], filters: &Filters) -> std::io::Result<i32> {
-    let agents = match blocked_agents(ANSWER_ID, filters)? {
-        Ok(agents) => agents,
+fn answer_all(answer: AnswerInput, class: Option<&str>, filters: &Filters) -> std::io::Result<i32> {
+    let approvals = match list_approvals(ANSWER_ID, filters, class)? {
+        Ok(approvals) => approvals,
         Err(error) => return super::print_response(&error),
     };
-    let mut results = Vec::with_capacity(agents.len());
-    for agent in agents {
-        let target = agent.name.unwrap_or(agent.pane_id);
-        let error = match still_blocked(ANSWER_ID, &target)? {
+    let mut results = Vec::with_capacity(approvals.len());
+    for approval in approvals {
+        let to = approval.name.unwrap_or_else(|| approval.pane_id.clone());
+        let error = match answer_approval(ANSWER_ID, &approval.pane_id, &answer, class)? {
+            Ok(()) => None,
             Err(error) => Some(error["error"].clone()),
-            Ok(false) => Some(json!({
-                "code": "agent_not_blocked",
-                "message": format!("agent {target} is not blocked"),
-            })),
-            Ok(true) => send_keys(ANSWER_ID, &target, keys)?
-                .err()
-                .map(|error| error["error"].clone()),
         };
-        let mut result = json!({"to": target, "ok": error.is_none()});
+        let mut result = json!({"to": to, "ok": error.is_none()});
         if let Some(error) = error {
             result["error"] = error;
         }
@@ -586,7 +659,8 @@ mod tests {
     fn approvals_answer_requires_explicit_keys_or_text() {
         let Operation::Answer {
             target: Some(target),
-            keys,
+            answer: AnswerInput::Keys(keys),
+            class,
             filters,
         } = parse(&["answer", "reviewer", "--keys", "y, enter"]).unwrap()
         else {
@@ -594,21 +668,52 @@ mod tests {
         };
         assert_eq!(target, "reviewer");
         assert_eq!(keys, ["y", "enter"]);
+        assert!(class.is_none());
         assert!(filters.workspace.is_none());
         let Operation::Answer {
             target: None,
-            keys,
+            answer: AnswerInput::Keys(keys),
+            class,
             filters,
-        } = parse(&["answer", "--all", "--text", "Yes +", "--team", "backend"]).unwrap()
+        } = parse(&[
+            "answer", "--all", "--text", "Yes +", "--team", "backend", "--class", "edit",
+        ])
+        .unwrap()
         else {
             panic!("answer --all")
         };
         // Text is typed through send-keys: one key per character, then enter.
         assert_eq!(keys, ["Y", "e", "s", "space", "+", "enter"]);
+        assert_eq!(class.as_deref(), Some("edit"));
         assert_eq!(filters.team.as_deref(), Some("backend"));
-        // No default answer: a missing --keys/--text is a usage error, as is control
-        // characters in --text and a batch filter next to a single target; a missing
-        // target or --all is Clap's own error.
+        // --yes and --no use the kind's own keys; the request carries exactly one input.
+        let Operation::Answer { answer, .. } = parse(&["answer", "w1:p2", "--yes"]).unwrap() else {
+            panic!("answer --yes")
+        };
+        let params = answer_params("w1:p2", &answer, Some("bash:git"));
+        assert_eq!(params.answer, Some(ApprovalsAnswer::Yes));
+        assert_eq!(
+            (params.keys, params.class.as_deref()),
+            (None, Some("bash:git"))
+        );
+        let Operation::Answer { answer, .. } = parse(&["answer", "--all", "--no"]).unwrap() else {
+            panic!("answer --no")
+        };
+        let params = answer_params("w1:p2", &answer, None);
+        assert_eq!(params.answer, Some(ApprovalsAnswer::No));
+        let Operation::Answer { answer, .. } =
+            parse(&["answer", "w1:p2", "--keys", "esc"]).unwrap()
+        else {
+            panic!("answer --keys")
+        };
+        let params = answer_params("w1:p2", &answer, None);
+        assert_eq!(
+            (params.answer, params.keys),
+            (None, Some(vec!["esc".to_owned()]))
+        );
+        // No default answer: a missing input is a usage error, as are control
+        // characters in --text, a batch filter next to a single target, and no
+        // target at all; conflicting inputs are Clap's own error.
         for values in [
             vec!["answer", "reviewer"],
             vec!["answer", "--all"],
@@ -625,6 +730,9 @@ mod tests {
             vec!["answer"],
             vec!["answer", "reviewer", "--all", "--keys", "y"],
             vec!["answer", "--keys", "y", "--text", "yes"],
+            vec!["answer", "reviewer", "--yes", "--keys", "y"],
+            vec!["answer", "reviewer", "--yes", "--no"],
+            vec!["answer", "reviewer", "--no", "--text", "no"],
             vec!["answer", "-x", "--keys", "y"],
         ] {
             assert!(
@@ -635,16 +743,33 @@ mod tests {
     }
 
     #[test]
-    fn approvals_excerpt_keeps_the_last_trimmed_lines() {
-        assert_eq!(excerpt("  a  \n\nb\n\n\n"), "  a\n\nb");
-        let long: String = (0..20).map(|n| format!("line {n}\n")).collect();
+    fn approvals_classes_list_the_catalog_per_kind() {
+        let Operation::Classes { kind, json } =
+            parse(&["classes", "--kind", "claude", "--json"]).unwrap()
+        else {
+            panic!("classes")
+        };
+        assert_eq!((kind.as_deref(), json), (Some("claude"), true));
+        assert!(matches!(
+            parse(&["classes", "--kind", "pi"]),
+            Err(ParseError::Usage(message)) if message.contains("no dialog classes are known for kind \"pi\"")
+        ));
+        let kinds = kind_classes(None);
+        assert_eq!(kinds.len(), 2);
         assert_eq!(
-            excerpt(&long),
-            (8..20)
-                .map(|n| format!("line {n}"))
-                .collect::<Vec<_>>()
-                .join("\n")
+            (kinds[0].kind, kinds[0].yes, kinds[0].no),
+            ("claude", &["1"][..], &["3"][..])
         );
-        assert_eq!(excerpt(""), "");
+        assert_eq!(kinds[0].classes.len(), 6);
+        assert_eq!(
+            (kinds[1].kind, kinds[1].yes, kinds[1].no),
+            ("codex", &["enter"][..], &[][..])
+        );
+        assert_eq!(kind_classes(Some("codex")).len(), 1);
+    }
+
+    #[test]
+    fn approvals_excerpt_keeps_the_last_trimmed_lines() {
+        assert_eq!(crate::approvals::excerpt("  a  \n\nb\n\n\n"), "  a\n\nb");
     }
 }

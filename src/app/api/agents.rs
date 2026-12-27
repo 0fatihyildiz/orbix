@@ -4,7 +4,7 @@ use bytes::Bytes;
 
 use crate::api::schema::{
     AgentPromptParams, AgentRenameParams, AgentSendKeysParams, AgentStartParams, AgentTagParams,
-    AgentTarget, PaneReadResult, ResponseResult,
+    AgentTarget, ErrorBody, PaneReadResult, ResponseResult,
 };
 use crate::app::App;
 
@@ -428,13 +428,41 @@ impl App {
             Ok(resolved) => resolved,
             Err(err) => return encode_error_body(id, self.agent_target_error_body(err)),
         };
+        match self.send_keys_to_pane(
+            resolved.ws_idx,
+            resolved.pane_id,
+            &params.target,
+            &params.keys,
+        ) {
+            Ok(()) => encode_success(id, ResponseResult::Ok {}),
+            Err(error) => encode_error_body(id, error),
+        }
+    }
+
+    /// Encodes `keys` in the agent send-keys vocabulary and writes them into the
+    /// pane, after checking that the pane still hosts its agent. `target` names
+    /// the agent in error messages.
+    pub(super) fn send_keys_to_pane(
+        &mut self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        target: &str,
+        keys: &[String],
+    ) -> Result<(), ErrorBody> {
+        let error = |code: &str, message: String| {
+            Err(ErrorBody {
+                code: code.into(),
+                message,
+                candidates: Vec::new(),
+            })
+        };
         let Some(terminal_id) = self
             .state
             .workspaces
-            .get(resolved.ws_idx)
-            .and_then(|workspace| workspace.terminal_id(resolved.pane_id))
+            .get(ws_idx)
+            .and_then(|workspace| workspace.terminal_id(pane_id))
         else {
-            return agent_not_found(id, &params.target);
+            return error("agent_not_found", format!("agent pane {target} not found"));
         };
         let Some(expected_agent) = self
             .state
@@ -442,26 +470,29 @@ impl App {
             .get(terminal_id)
             .and_then(|terminal| terminal.effective_known_agent())
         else {
-            return agent_not_ready(id, &params.target);
+            return error(
+                "agent_not_ready",
+                format!("agent {target} is not an active named agent"),
+            );
         };
-        let Some(runtime) = self.lookup_runtime_sender(resolved.ws_idx, resolved.pane_id) else {
-            return agent_not_found(id, &params.target);
+        let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
+            return error("agent_not_found", format!("agent pane {target} not found"));
         };
         if !super::super::agents::runtime_hosts_agent(runtime, expected_agent) {
-            return agent_not_ready(id, &params.target);
+            return error(
+                "agent_not_ready",
+                format!("agent {target} is not an active named agent"),
+            );
         }
-        let encoded = match super::super::api_helpers::encode_api_keys(runtime, &params.keys) {
+        let encoded = match super::super::api_helpers::encode_api_keys(runtime, keys) {
             Ok(encoded) => encoded,
-            Err(key) => {
-                return encode_error(id, "invalid_key", format!("unsupported key {key}"));
-            }
+            Err(key) => return error("invalid_key", format!("unsupported key {key}")),
         };
         let bytes: Vec<u8> = encoded.into_iter().flatten().collect();
-        if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
-            return encode_error(id, "agent_send_keys_failed", err.to_string());
+        match runtime.try_send_bytes(Bytes::from(bytes)) {
+            Ok(()) => Ok(()),
+            Err(err) => error("agent_send_keys_failed", err.to_string()),
         }
-
-        encode_success(id, ResponseResult::Ok {})
     }
 }
 

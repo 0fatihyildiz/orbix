@@ -1,5 +1,6 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 
+mod approvals;
 mod io;
 mod keybinds;
 mod model;
@@ -12,6 +13,7 @@ mod window_title;
 mod write;
 
 pub use self::{
+    approvals::{ApprovalsConfig, ApprovalsDefault},
     io::{
         config_diagnostic_summary, config_dir, config_path, load_live_config,
         remove_keybinding_config_sections, remove_section_key, state_dir, upsert_section_bool,
@@ -127,6 +129,7 @@ impl Config {
             .chain(self.invalid_sidebar_bounds_diagnostic())
             .chain(self.invalid_headless_size_diagnostic())
             .chain(self.agents_diagnostics())
+            .chain(self.approvals.diagnostics())
             .collect()
     }
 

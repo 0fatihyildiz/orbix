@@ -384,6 +384,14 @@ fn load_live_config_from_str(content: &str) -> Result<LoadedConfig, Vec<String>>
         &mut invalid_sections,
         |section| config.remote = section,
     );
+    load_live_section(
+        table,
+        "approvals",
+        "approvals config",
+        &mut diagnostics,
+        &mut invalid_sections,
+        |section| config.approvals = section,
+    );
 
     diagnostics.extend(config.theme.diagnostics());
 
