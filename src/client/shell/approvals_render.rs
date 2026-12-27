@@ -46,7 +46,8 @@ pub(super) fn render_approvals_overlay(
         .enumerate()
         .map(|(index, row)| row_line_count(row, index == approvals.selected))
         .sum();
-    let height = (body_lines.saturating_add(5) as u16).clamp(8, screen.height.saturating_sub(2));
+    // Borders, the title, the two rules, and the footer take six lines besides the rows.
+    let height = (body_lines.saturating_add(6) as u16).clamp(8, screen.height.saturating_sub(2));
     let popup = popup(screen, width, height)?;
     let inner = panel(b, popup, p.accent, p.panel_bg)?;
     let title = if approvals.loading {

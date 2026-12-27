@@ -513,7 +513,9 @@ impl ClientShellState {
             return false;
         }
         let (code, modifiers) = crate::config::normalize_key_combo((key.code, key.modifiers));
-        if modifiers != crossterm::event::KeyModifiers::empty() && code != KeyCode::Esc {
+        // `A` arrives as shift+a; any other modified key is swallowed by the inbox.
+        let modifiers = modifiers.difference(crossterm::event::KeyModifiers::SHIFT);
+        if !modifiers.is_empty() && code != KeyCode::Esc {
             return true;
         }
         match code {
