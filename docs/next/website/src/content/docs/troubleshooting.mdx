@@ -107,6 +107,10 @@ The operating system or outer terminal may consume the chord before Orbix receiv
 
 First confirm that normal OpenSSH works with `ssh <host>`. For a passphrase-protected key in a non-interactive shell, CI job, or mobile terminal, load the key into `ssh-agent` before starting remote attach. See [Persistence and remote access](/docs/persistence-remote/#remote-attach-over-ssh).
 
+## A pane is stuck in the alternate screen after a full-screen program exits
+
+A full-screen program that crashes or is killed (`kill -9`, a lost SSH session) never restores the alternate screen, mouse tracking, bracketed paste, or the cursor it switched on, so the shell that follows draws over the wrong screen and mouse clicks land as escape sequences. Orbix resets those modes itself. On Linux and macOS it watches a pane while a full-screen program is in front: once another program has held the foreground and the shell is back in the foreground with the alternate screen or mouse tracking still on, Orbix sends the reset that program should have sent. On Windows there is no such watch, so the reset runs only when the pane's own process exits. In both cases the scrollback and the text on screen are kept; a program that exits cleanly is left alone, because it restores its own modes.
+
 ## Find diagnostic logs
 
 Orbix logs live in `~/.config/orbix/` by default:
