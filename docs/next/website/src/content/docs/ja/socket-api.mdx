@@ -477,6 +477,10 @@ v1 には Orbix が管理するプラグインストレージ API はありま�
 
 `plugin.pane.open` は、インストール済みで有効かつプラットフォーム互換のプラグインを要求し、要求されたマニフェストの `[[panes]]` エントリーポイントを argv ベースのターミナルペインとして起動します。マニフェストのペイン `placement` のデフォルトは `overlay` です。リクエストの `placement` は `overlay`、`popup`、`split`、`tab`、`zoomed` でマニフェストを上書きできます。overlay と popup はアクティブなタイルペインを起動コンテキストとして使います。ポップアップターミナルはセッションモーダルで、タブレイアウトを変更しません。任意の `width` と `height` は、外側のサイズをターミナルセル数または `"80%"` のような割合で指定します。省略した寸法はデフォルトでターミナルの半分になり、小さすぎる値は最小サイズに制限されます。ポップアップはペイン id を持たず、`pane.*` とエージェント API の対象外で、ペインのライフサイクルイベントを発行せず、プラグインのフォーカスコンテキストを背後のタイルペインに維持し、そのプロセスへ `ORBIX_PANE_ID` を渡しません。起動は `ok` を返し、`popup.close` はアクティブなポップアップを閉じ、ポップアップがない場合は `popup_not_open` を返します。split と zoomed は既存のペインを対象とし、tab はワークスペースを対象にできます。split、tab、zoomed、overlay は通常の Orbix ペインとして振る舞い、`plugin.pane.focus` と `plugin.pane.close` は引き続きそれらのペインに作用します。
 
+## グラント
+
+すべてのメソッドは `read`、`write`、`spawn`、`orchestrate`、`manage` のいずれか 1 つのグラントを必要とします。リクエストが自分の出身ペインを明示している場合（エンベロープの `caller_pane_id`、または `agent.spawn`、`agent.inbox`、`agent.send`、`agent.broadcast`、`orchestrate.run`、`pane.current`、`pane.split`、`tab.create`、`workspace.create`、`worktree.create`、`worktree.open` が持つ `caller_pane_id`/`from_pane_id` パラメータ）、そのペインのグラントに必要なものがなければ `permission_denied`（`pane <id> lacks grant <grant> for <method>`）で拒否されます。呼び出し元を明示しないリクエストはユーザーであり、何でもできます。解決された呼び出し元はディスパッチ前にメソッドのパラメータに書き込まれるため、リクエストが作成するペインはその呼び出し元のグラントから `manage` を除いたものを継承します。`pane.split` と `agent.spawn` の `grants` はそれをさらに絞り込み、できなければ `grant_escalation`（CLI では終了コード 2）で失敗します。`PaneInfo.grants` と `AgentInfo.grants` がペインのグラントを報告し、CLI の `agent grants` がそれを表示します。グラントはエージェントを拘束しますが、サンドボックスではありません。呼び出し元は `ORBIX_PANE_ID` による自己申告です。
+
 ## ソケットトランスポート
 
 Orbix はローカルソケット上の改行区切り JSON を使います。Unix では Unix ドメインソケットです。Windows では名前付きパイプです。
@@ -491,6 +495,12 @@ Orbix はローカルソケット上の改行区切り JSON を使います。Un
 
 ```json
 {"id":"req_1","result":{"type":"pong"}}
+```
+
+`params` の横には 2 つの省略可能なエンベロープフィールドが乗ります: リクエストの出身ペインを示す `caller_pane_id`（CLI は `ORBIX_PANE_ID` を送ります）と、API トークンの `auth`（CLI は `ORBIX_TOKEN` を送ります）。古いサーバーはどちらも無視します。
+
+```json
+{"id":"req_2","method":"pane.split","params":{"direction":"right"},"caller_pane_id":"w1-1"}
 ```
 
 JSON のデコードまで到達したリクエスト行では、メソッドやパラメーターが無効な場合も含め、エラーレスポンスにもリクエストの `id` がそのまま含まれます。JSON が無効、またはトップレベルの文字列 `id` を一意に特定できない場合、エラーレスポンスは空の `id` を使います。無効な UTF-8 などのトランスポートエラーでは、レスポンスを返さずに接続を閉じる場合があります。

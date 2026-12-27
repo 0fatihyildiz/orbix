@@ -262,7 +262,7 @@ orbix pane resize --direction left|right|up|down [--amount FLOAT] [--pane ID|--c
 orbix pane zoom [<pane_id>|--pane ID|--current] [--toggle|--on|--off]
 orbix pane rename <pane_id> <label>|--clear
 orbix pane input [<pane_id>|--pane ID|--current] --right-click orbix|pane
-orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--right-click orbix|pane] [--focus] [--no-focus]
+orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--right-click orbix|pane] [--grants read,write,...] [--focus] [--no-focus]
 orbix pane swap --direction left|right|up|down [--pane ID|--current]
 orbix pane swap --source-pane ID --target-pane ID
 orbix pane move <pane_id> --tab <tab_id> --split right|down [--target-pane ID] [--ratio FLOAT] [--focus|--no-focus]
@@ -384,6 +384,7 @@ For the pane-versus-agent model and complete orchestration examples, see [Agent 
 orbix agent list
 orbix agent kinds [--json]
 orbix agent get <target>
+orbix agent grants <target> [--json]
 orbix agent read <target> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi]
 orbix agent send-keys <target> <key> [key ...]
 orbix agent prompt <target> <text> [--wait] [--until STATUS]... [--timeout MS]
@@ -398,7 +399,7 @@ orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
 orbix agent attach <target> [--takeover]
 orbix agent start <name> --kind KIND [--model MODEL] --pane ID [--timeout MS] [-- <agent-args...>]
-orbix agent spawn <name> --kind KIND [--model MODEL] [--pane ID] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
+orbix agent spawn <name> --kind KIND [--model MODEL] [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
 orbix agent tag <target> --team TEAM|--clear
 orbix agent explain <target> [--json|--verbose]
 orbix agent explain --file PATH --agent LABEL [--json|--verbose]
@@ -440,6 +441,21 @@ Teams are optional routing tags. `agent spawn --team TEAM` tags the new agent an
 `agent explain` asks the running server to classify the same bottom-buffer detection snapshot used by screen detection, so live output reflects the server's active manifest cache. Because this uses the `agent.explain` socket method, restart or hand off to an updated server after upgrading Orbix before using live explain. Use `--file PATH --agent LABEL` to explain a saved fixture locally instead. The default output shows the agent, final state, manifest source and version, matched rule with its region evidence, and any fallback, skip, or warning reasons. Add `--verbose` for visible evidence flags, cached remote version, local override shadowing, remote update status, and the full evaluated-rules list with matcher and region evidence. Add `--json` for issue reports or tests.
 
 Use `pane send-text`, `pane send-keys`, `pane run`, and `terminal attach` for ordinary terminals, servers, tests, shells, or low-level terminal control. Use `pane run` when you want to submit a command with Enter.
+
+## Grants
+
+Grants say what a CLI run inside a pane may do through the Orbix API. Every pane carries a set of five: `read` (list, read, and observe), `write` (type into other panes: `agent prompt`, `agent send`, `agent send-keys`, `pane send-text`, `pane send-keys`, `pane send-input`, `pane run`), `spawn` (`agent start`, `agent spawn`, `pane split`, `tab create`, `workspace create`, `worktree create`, `worktree open`, `plugin pane open`), `orchestrate` (`orchestrate run`, `orchestrate stop`, `agent broadcast`, `agent tag`), and `manage` (close, move, and resize panes, rename or release agents, remove worktrees, manage plugins and integrations, `server stop`, `token`). The API schema documents the grant every method needs.
+
+- A pane created without pane context — from the TUI, or from a CLI run with no `ORBIX_PANE_ID` — has every grant. Nothing changes for it.
+- A pane created by a CLI run inside another pane (`agent spawn`, `pane split`, `tab create`, `workspace create`, `worktree create`, `worktree open`) inherits that pane's grants without `manage`. `agent spawn --grants read,write` and `pane split --grants read,write` narrow the new pane further; asking for a grant the creator does not hold, or for `manage`, is a usage error (`grant_escalation`, exit 2) and creates nothing.
+- Every request from a pane is checked against the grant its method needs. A missing grant answers `permission_denied` with `pane <id> lacks grant <grant> for <method>` (exit 1), and the attempt is journaled.
+- `grants` appears on every pane (`pane list`, `pane get`, the `pane split` response) and every agent (`agent list`, `agent get`, the `agent start` and `agent spawn` responses). `orbix agent grants <target>` prints the grants of an agent's pane.
+
+Grants contain agents; they are not a sandbox. The caller is whoever sets `ORBIX_PANE_ID`, so a process that unsets it or opens the socket directly is the user again. Use grants to keep an honest agent inside its lane, and a VM or container for isolation.
+
+```bash
+orbix agent grants <target> [--json]
+```
 
 ## Direct terminal attach
 

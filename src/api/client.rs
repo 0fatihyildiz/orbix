@@ -10,6 +10,7 @@ use crate::api::schema::{
     ErrorResponse, Method, PingParams, Request, ResponseResult, SuccessResponse,
 };
 use crate::ipc::LocalStream;
+use crate::security::caller::RequestContext;
 
 /// API connection target resolved by clients at the process edge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,20 @@ impl ConnectionTarget {
 #[derive(Debug, Clone)]
 pub struct ApiClient {
     target: ConnectionTarget,
+    context: RequestContext,
+}
+
+/// A request on the wire: the `Request` plus the envelope fields a client may
+/// add, which older servers ignore.
+#[derive(serde::Serialize)]
+struct WireRequest<'a> {
+    id: &'a str,
+    #[serde(flatten)]
+    method: &'a Method,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caller_pane_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth: Option<&'a str>,
 }
 
 impl ApiClient {
@@ -40,7 +55,16 @@ impl ApiClient {
     }
 
     pub fn for_target(target: ConnectionTarget) -> Self {
-        Self { target }
+        Self {
+            target,
+            context: RequestContext::default(),
+        }
+    }
+
+    /// Sends `context` with every request: the caller's pane and credential.
+    pub fn with_context(mut self, context: RequestContext) -> Self {
+        self.context = context;
+        self
     }
 
     pub fn socket_path(&self) -> PathBuf {
@@ -54,7 +78,7 @@ impl ApiClient {
 
     pub fn request_value(&self, request: &Request) -> Result<serde_json::Value, ApiClientError> {
         let mut stream = self.connect()?;
-        write_request(&mut stream, request)?;
+        write_request(&mut stream, request, &self.context)?;
 
         let mut reader = BufReader::new(stream);
         read_json_line(&mut reader)
@@ -68,7 +92,7 @@ impl ApiClient {
         let mut stream = self.connect()?;
         set_timeout_best_effort(&stream, TimeoutKind::Send, timeout)?;
         set_timeout_best_effort(&stream, TimeoutKind::Recv, timeout)?;
-        write_request(&mut stream, request)?;
+        write_request(&mut stream, request, &self.context)?;
 
         let mut reader = BufReader::new(stream);
         read_json_line(&mut reader)
@@ -96,7 +120,7 @@ impl ApiClient {
         let response = match timeout {
             Some(timeout) => {
                 let mut stream = self.connect()?;
-                write_request(&mut stream, &request)?;
+                write_request(&mut stream, &request, &self.context)?;
                 crate::ipc::set_local_stream_polling(&mut stream, true)?;
                 let mut reader = BufReader::new(DeadlineReader {
                     stream: &mut stream,
@@ -182,8 +206,22 @@ impl From<serde_json::Error> for ApiClientError {
     }
 }
 
-fn write_request(stream: &mut LocalStream, request: &Request) -> Result<(), ApiClientError> {
-    stream.write_all(serde_json::to_string(request)?.as_bytes())?;
+fn write_request(
+    stream: &mut LocalStream,
+    request: &Request,
+    context: &RequestContext,
+) -> Result<(), ApiClientError> {
+    let line = if context == &RequestContext::default() {
+        serde_json::to_string(request)?
+    } else {
+        serde_json::to_string(&WireRequest {
+            id: &request.id,
+            method: &request.method,
+            caller_pane_id: context.caller_pane_id.as_deref(),
+            auth: context.auth.as_deref(),
+        })?
+    };
+    stream.write_all(line.as_bytes())?;
     stream.write_all(b"\n")?;
     stream.flush()?;
     Ok(())

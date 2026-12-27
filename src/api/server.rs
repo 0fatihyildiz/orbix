@@ -23,7 +23,8 @@ use crate::ipc::{
     socket_file_identity, LocalStream, LocalStreamRead, SocketFileIdentity,
 };
 use crate::security::audit::{Actor, Outcome, PendingRecord};
-use crate::security::{param_caller_pane_id, Security};
+use crate::security::caller::{self, Caller, RequestContext};
+use crate::security::Security;
 use crate::server::shutdown::{ServerStop, ShutdownReason};
 
 #[cfg(test)]
@@ -395,10 +396,31 @@ fn handle_connection_with_stop(
     let method = api_method_name(&request.method);
     let changes_ui = request_changes_ui(&request);
     crate::logging::api_request_started(&request_id, method, changes_ui);
-    // The journal entry is prepared before dispatch consumes the request and
-    // written once the response exists.
+    // Who is asking, from the envelope or the method's own caller parameter; the
+    // journal entry is prepared before dispatch consumes the request.
+    let context = RequestContext::from_line(line);
+    let caller = caller::resolve(security, &context, &request.method);
     let mut audit = security.audit().begin(&request.method);
-    let caller = param_caller_pane_id(&request.method).map(str::to_owned);
+    let mut request = request;
+    if let Some(caller) = &caller {
+        if let Err(message) = caller::check(caller, &request.method) {
+            let response = error_response_json(request.id.clone(), "permission_denied", message);
+            record_audit(security, audit.take(), Some(caller), Some(&response));
+            let result = write_text_line_allow_disconnect(&mut stream, &response);
+            return match result {
+                Ok(()) => {
+                    crate::logging::api_request_completed(&request_id, method, "error", changes_ui);
+                    Ok(())
+                }
+                Err(err) => {
+                    crate::logging::api_request_failed(&request_id, method, &err.to_string());
+                    Err(err)
+                }
+            };
+        }
+        // The app inherits grants from the pane that was checked here.
+        caller::stamp(&mut request.method, Some(&caller.pane_id));
+    }
 
     match request.method {
         #[cfg(unix)]
@@ -486,12 +508,7 @@ fn handle_connection_with_stop(
                 event_hub,
                 running,
             )?;
-            record_audit(
-                security,
-                audit.take(),
-                caller.as_deref(),
-                response.as_deref(),
-            );
+            record_audit(security, audit.take(), caller.as_ref(), response.as_deref());
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
         Method::AgentWait(params) => {
@@ -514,12 +531,7 @@ fn handle_connection_with_stop(
                 event_hub,
                 running,
             )?;
-            record_audit(
-                security,
-                audit.take(),
-                caller.as_deref(),
-                response.as_deref(),
-            );
+            record_audit(security, audit.take(), caller.as_ref(), response.as_deref());
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
         Method::AgentInbox(params) if params.wait => {
@@ -555,7 +567,7 @@ fn handle_connection_with_stop(
             );
             // Before the write: `server.stop` can end the process as soon as the
             // client has its answer.
-            record_audit(security, audit.take(), caller.as_deref(), Some(&response));
+            record_audit(security, audit.take(), caller.as_ref(), Some(&response));
             let result = write_text_line_allow_disconnect(&mut stream, &response);
             let _ = response_write_tx.send(());
             match &result {
@@ -579,15 +591,15 @@ fn handle_connection_with_stop(
 fn record_audit(
     security: &Security,
     audit: Option<PendingRecord>,
-    caller: Option<&str>,
+    caller: Option<&Caller>,
     response: Option<&str>,
 ) {
     let Some(audit) = audit else {
         return;
     };
-    let actor = caller.map_or(Actor::User, |pane_id| Actor::Pane {
-        agent: security.registry().agent_of(pane_id),
-        pane_id: pane_id.to_owned(),
+    let actor = caller.map_or(Actor::User, |caller| Actor::Pane {
+        agent: security.registry().agent_of(&caller.pane_id),
+        pane_id: caller.pane_id.clone(),
     });
     match response {
         Some(response) => {

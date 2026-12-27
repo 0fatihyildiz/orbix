@@ -776,6 +776,11 @@ pub(super) fn print_clap_error(error: &clap::Error) -> std::io::Result<i32> {
     Ok(error.exit_code())
 }
 
+/// The caller pane and credential every request of this CLI run carries.
+pub(crate) fn request_context_from_env() -> crate::security::caller::RequestContext {
+    target::request_context_from_env()
+}
+
 pub(super) fn send_ok_request(method: Method) -> std::io::Result<i32> {
     let response = send_request(&Request {
         id: "cli:request".into(),

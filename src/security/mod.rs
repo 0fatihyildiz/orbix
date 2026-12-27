@@ -6,6 +6,7 @@
 //! nothing, which is what the TUI's own `App` and unit tests get.
 
 pub(crate) mod audit;
+pub(crate) mod caller;
 pub(crate) mod classify;
 pub(crate) mod grants;
 
@@ -51,22 +52,6 @@ impl Security {
 
     pub(crate) fn registry(&self) -> &grants::GrantRegistry {
         &self.registry
-    }
-}
-
-/// The pane a request says it comes from, through the `caller_pane_id` or
-/// `from_pane_id` parameter of the methods that carry one. The request envelope
-/// carries the same identity for every method and takes precedence over this.
-pub(crate) fn param_caller_pane_id(method: &crate::api::schema::Method) -> Option<&str> {
-    use crate::api::schema::Method;
-    match method {
-        Method::AgentSpawn(params) => params.caller_pane_id.as_deref(),
-        Method::AgentInbox(params) => params.caller_pane_id.as_deref(),
-        Method::OrchestrateRun(params) => params.caller_pane_id.as_deref(),
-        Method::PaneCurrent(params) => params.caller_pane_id.as_deref(),
-        Method::AgentSend(params) => params.from_pane_id.as_deref(),
-        Method::AgentBroadcast(params) => params.from_pane_id.as_deref(),
-        _ => None,
     }
 }
 

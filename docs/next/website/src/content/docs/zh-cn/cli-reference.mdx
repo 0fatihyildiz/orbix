@@ -257,7 +257,7 @@ orbix pane focus --direction left|right|up|down [--pane ID|--current]
 orbix pane resize --direction left|right|up|down [--amount FLOAT] [--pane ID|--current]
 orbix pane zoom [<pane_id>|--pane ID|--current] [--toggle|--on|--off]
 orbix pane rename <pane_id> <label>|--clear
-orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--focus] [--no-focus]
+orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--grants read,write,...] [--focus] [--no-focus]
 orbix pane swap --direction left|right|up|down [--pane ID|--current]
 orbix pane swap --source-pane ID --target-pane ID
 orbix pane move <pane_id> --tab <tab_id> --split right|down [--target-pane ID] [--ratio FLOAT] [--focus|--no-focus]
@@ -363,6 +363,7 @@ orbix pane report-metadata <pane_id> \
 orbix agent list
 orbix agent kinds [--json]
 orbix agent get <target>
+orbix agent grants <target> [--json]
 orbix agent read <target> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi]
 orbix agent send-keys <target> <key> [key ...]
 orbix agent prompt <target> <text> [--wait] [--until STATUS]... [--timeout MS]
@@ -377,7 +378,7 @@ orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
 orbix agent attach <target> [--takeover]
 orbix agent start <name> --kind KIND [--model MODEL] --pane ID [--timeout MS] [-- <agent-args...>]
-orbix agent spawn <name> --kind KIND [--model MODEL] [--pane ID] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
+orbix agent spawn <name> --kind KIND [--model MODEL] [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
 orbix agent tag <target> --team TEAM|--clear
 orbix agent explain <target> [--json|--verbose]
 orbix agent explain --file PATH --agent LABEL [--json|--verbose]
@@ -419,6 +420,21 @@ orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--worksp
 `agent explain` 请求运行中的服务器对屏幕检测所用的同一份底部缓冲区检测快照进行分类,因此实时输出反映服务器生效的清单缓存。因为它使用 `agent.explain` socket 方法,升级 Orbix 后,请先重启或交接到更新后的服务器,再使用实时 explain。用 `--file PATH --agent LABEL` 可以改为在本地解释一份保存的样本。默认输出显示智能体、最终状态、清单来源和版本、匹配的规则及其区域证据,以及任何回退、跳过或警告原因。加 `--verbose` 可以看到可见证据标志、缓存的远程版本、本地覆盖的遮蔽情况、远程更新状态,以及带匹配器和区域证据的完整已评估规则列表。提交问题报告或写测试时加 `--json`。
 
 普通终端、服务器、测试、shell 或底层终端控制,请使用 `pane send-text`、`pane send-keys`、`pane run` 和 `terminal attach`。想带回车提交命令时用 `pane run`。
+
+## 权限
+
+权限（grants）决定在窗格内运行的 CLI 能通过 Orbix API 做什么。每个窗格携带一组共五种权限：`read`（列出、读取、观察）、`write`（向其他窗格输入：`agent prompt`、`agent send`、`agent send-keys`、`pane send-text`、`pane send-keys`、`pane send-input`、`pane run`）、`spawn`（`agent start`、`agent spawn`、`pane split`、`tab create`、`workspace create`、`worktree create`、`worktree open`、`plugin pane open`）、`orchestrate`（`orchestrate run`、`orchestrate stop`、`agent broadcast`、`agent tag`）和 `manage`（关闭、移动、调整窗格，重命名或释放智能体，移除 Worktree，管理插件与集成，`server stop`、`token`）。每个方法所需的权限记录在 API schema 中。
+
+- 没有窗格上下文时创建的窗格（来自 TUI，或没有 `ORBIX_PANE_ID` 的 CLI 运行）拥有全部权限，行为不变。
+- 由另一个窗格内的 CLI 运行创建的窗格（`agent spawn`、`pane split`、`tab create`、`workspace create`、`worktree create`、`worktree open`）继承该窗格的权限，但不包含 `manage`。`agent spawn --grants read,write` 和 `pane split --grants read,write` 可以进一步收窄新窗格；要求创建者不具备的权限或 `manage` 是用法错误（`grant_escalation`，退出码 2），不会创建任何东西。
+- 来自窗格的每个请求都会按其方法所需的权限校验。缺少权限时返回 `permission_denied`（`pane <id> lacks grant <grant> for <method>`，退出码 1），该尝试会写入审计日志。
+- `grants` 出现在每个窗格（`pane list`、`pane get`、`pane split` 响应）和每个智能体（`agent list`、`agent get`、`agent start` 与 `agent spawn` 响应）上。`orbix agent grants <target>` 打印智能体所在窗格的权限。
+
+权限约束的是智能体，而不是沙箱。调用者就是设置 `ORBIX_PANE_ID` 的那个进程，取消它或直接连接套接字的进程又变回了用户。用权限让诚实的智能体待在自己的车道上，隔离则交给 VM 或容器。
+
+```bash
+orbix agent grants <target> [--json]
+```
 
 ## 直接终端附加
 

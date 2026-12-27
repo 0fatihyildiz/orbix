@@ -74,10 +74,13 @@ pub(super) fn is_remote() -> bool {
 }
 
 pub(super) fn api_client() -> io::Result<ApiClient> {
+    // Read before the thread-local target is borrowed: the context reads the
+    // target too, to tell a local run from a `--machine` run.
+    let context = request_context_from_env();
     TARGET.with(|target| {
         let mut target = target.borrow_mut();
         let Some(target) = target.as_mut() else {
-            return Ok(ApiClient::local());
+            return Ok(ApiClient::local().with_context(context));
         };
         #[cfg(test)]
         if let Some(client) = &target.client_override {
@@ -221,6 +224,18 @@ pub(super) fn caller_pane_id() -> Option<String> {
     std::env::var("ORBIX_PANE_ID")
         .ok()
         .filter(|value| !value.trim().is_empty())
+}
+
+/// Caller identity and credential the CLI attaches to every request of a local
+/// run. A `--machine` run attaches neither: the remote Orbix reads its own
+/// environment, so a token reaches it only when it is set there too.
+pub(crate) fn request_context_from_env() -> crate::security::caller::RequestContext {
+    crate::security::caller::RequestContext {
+        caller_pane_id: caller_pane_id(),
+        auth: std::env::var("ORBIX_TOKEN")
+            .ok()
+            .filter(|value| !value.trim().is_empty()),
+    }
 }
 
 fn parse_machine_prefix(args: &[String]) -> Result<Option<(String, Vec<String>)>, String> {

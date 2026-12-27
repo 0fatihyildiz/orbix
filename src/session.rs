@@ -273,11 +273,19 @@ fn stop_socket_with_timeout(
     label: &str,
 ) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
-    let request = serde_json::json!({
+    let mut request = serde_json::json!({
         "id": "cli:session:stop",
         "method": "server.stop",
         "params": {}
     });
+    // A caller inside a pane, or a token, is subject to grants like any other request.
+    if let Ok(serde_json::Value::Object(envelope)) =
+        serde_json::to_value(crate::cli::request_context_from_env())
+    {
+        if let Some(request) = request.as_object_mut() {
+            request.extend(envelope);
+        }
+    }
     let stream = crate::ipc::connect_local_stream(&socket_path).map_err(|err| {
         format!(
             "{label} is not running or cannot be reached at {}: {err}",

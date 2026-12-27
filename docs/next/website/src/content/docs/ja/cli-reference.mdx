@@ -257,7 +257,7 @@ orbix pane focus --direction left|right|up|down [--pane ID|--current]
 orbix pane resize --direction left|right|up|down [--amount FLOAT] [--pane ID|--current]
 orbix pane zoom [<pane_id>|--pane ID|--current] [--toggle|--on|--off]
 orbix pane rename <pane_id> <label>|--clear
-orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--focus] [--no-focus]
+orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--grants read,write,...] [--focus] [--no-focus]
 orbix pane swap --direction left|right|up|down [--pane ID|--current]
 orbix pane swap --source-pane ID --target-pane ID
 orbix pane move <pane_id> --tab <tab_id> --split right|down [--target-pane ID] [--ratio FLOAT] [--focus|--no-focus]
@@ -363,6 +363,7 @@ orbix pane report-metadata <pane_id> \
 orbix agent list
 orbix agent kinds [--json]
 orbix agent get <target>
+orbix agent grants <target> [--json]
 orbix agent read <target> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi]
 orbix agent send-keys <target> <key> [key ...]
 orbix agent prompt <target> <text> [--wait] [--until STATUS]... [--timeout MS]
@@ -377,7 +378,7 @@ orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
 orbix agent attach <target> [--takeover]
 orbix agent start <name> --kind KIND [--model MODEL] --pane ID [--timeout MS] [-- <agent-args...>]
-orbix agent spawn <name> --kind KIND [--model MODEL] [--pane ID] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
+orbix agent spawn <name> --kind KIND [--model MODEL] [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>]
 orbix agent tag <target> --team TEAM|--clear
 orbix agent explain <target> [--json|--verbose]
 orbix agent explain --file PATH --agent LABEL [--json|--verbose]
@@ -419,6 +420,21 @@ orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--worksp
 `agent explain` は、スクリーン検出が使うのと同じ下部バッファの検出スナップショットの分類を実行中のサーバーに依頼します。そのためライブの出力はサーバーのアクティブなマニフェストキャッシュを反映します。これは `agent.explain` ソケットメソッドを使うので、Orbix のアップグレード後にライブ explain を使う前に、サーバーを再起動するか更新済みサーバーへハンドオフしてください。保存済みフィクスチャをローカルで説明するには `--file PATH --agent LABEL` を使います。デフォルトの出力には、エージェント、最終状態、マニフェストのソースとバージョン、リージョンの証拠付きでマッチしたルール、そしてフォールバック・スキップ・警告の理由が表示されます。`--verbose` を付けると、可視の証拠フラグ、キャッシュされたリモートバージョン、ローカルオーバーライドのシャドーイング、リモート更新状況、マッチャーとリージョンの証拠付きの評価済みルール全リストが表示されます。issue の報告やテストには `--json` を付けてください。
 
 通常のターミナル、サーバー、テスト、シェル、低レベルなターミナル制御には `pane send-text`、`pane send-keys`、`pane run`、`terminal attach` を使ってください。Enter 付きでコマンドを送信したいときは `pane run` を使います。
+
+## グラント
+
+グラントは、ペインの中で実行された CLI が Orbix API に対して何をできるかを表します。すべてのペインは 5 種類のセットを持ちます: `read`（一覧・読み取り・観測）、`write`（他のペインへの入力: `agent prompt`、`agent send`、`agent send-keys`、`pane send-text`、`pane send-keys`、`pane send-input`、`pane run`）、`spawn`（`agent start`、`agent spawn`、`pane split`、`tab create`、`workspace create`、`worktree create`、`worktree open`、`plugin pane open`）、`orchestrate`（`orchestrate run`、`orchestrate stop`、`agent broadcast`、`agent tag`）、`manage`（ペインの close・move・resize、エージェントの rename・release、Worktree の削除、プラグインとインテグレーションの管理、`server stop`、`token`）。各メソッドが必要とするグラントは API スキーマに記載されています。
+
+- ペインコンテキストなしで作成されたペイン（TUI から、または `ORBIX_PANE_ID` のない CLI 実行から）はすべてのグラントを持ちます。今までと変わりません。
+- 別のペインの中の CLI 実行によって作成されたペイン（`agent spawn`、`pane split`、`tab create`、`workspace create`、`worktree create`、`worktree open`）は、そのペインのグラントから `manage` を除いたものを継承します。`agent spawn --grants read,write` と `pane split --grants read,write` は新しいペインをさらに絞り込みます。作成元が持たないグラントや `manage` を要求すると、使い方エラー（`grant_escalation`、終了コード 2）になり、何も作成されません。
+- ペインからのリクエストはすべて、メソッドが必要とするグラントと照合されます。グラントが足りない場合は `permission_denied`（`pane <id> lacks grant <grant> for <method>`、終了コード 1）が返り、試行はジャーナルに記録されます。
+- `grants` はすべてのペイン（`pane list`、`pane get`、`pane split` の応答）とすべてのエージェント（`agent list`、`agent get`、`agent start` と `agent spawn` の応答）に含まれます。`orbix agent grants <target>` はエージェントのペインのグラントを表示します。
+
+グラントはエージェントを拘束しますが、サンドボックスではありません。呼び出し元は `ORBIX_PANE_ID` を設定した者にすぎず、それを解除したりソケットに直接接続したプロセスは再びユーザーになります。グラントは誠実なエージェントをレーン内に留めておくために使い、隔離には VM やコンテナを使ってください。
+
+```bash
+orbix agent grants <target> [--json]
+```
 
 ## ダイレクトターミナルアタッチ
 

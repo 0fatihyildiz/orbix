@@ -513,7 +513,11 @@ fn agent_grants(params: bindings::Grants) -> std::io::Result<i32> {
         });
     println!(
         "{}\tpane {}\tgrants: {}",
-        agent, response["result"]["agent"]["pane_id"], grants
+        agent,
+        response["result"]["agent"]["pane_id"]
+            .as_str()
+            .unwrap_or_default(),
+        grants
     );
     Ok(0)
 }

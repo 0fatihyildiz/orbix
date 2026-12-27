@@ -62,6 +62,14 @@ Every api method that changes what runs or where (panes, agents, keystrokes, lay
 - Writing is best-effort: a failed append is logged to the server log and never fails the request. A journal that ends before the session did is incomplete, not clean.
 - Reads, waits, and the agent state reports panes send (`pane.report_*`) are not recorded, so the journal stays small and the hot paths stay hot.
 
+### Per-pane grants contain agents; they are not a sandbox
+
+Every pane carries a grant set — `read`, `write`, `spawn`, `orchestrate`, `manage` — and every api method needs exactly one of them (the table is `src/security/classify.rs`, pinned by a test). A request that names the pane it comes from (`caller_pane_id` in the envelope, or the method's `caller_pane_id`/`from_pane_id` parameter; the CLI fills both from `ORBIX_PANE_ID`) is refused with `permission_denied` when that pane's set lacks the grant, and the attempt is journaled.
+
+- Panes created without pane context (the TUI, a CLI run outside any pane) have every grant: unchanged behavior. A pane created by a pane-context caller inherits the caller's grants without `manage`, and `--grants` can only narrow them (`grant_escalation` otherwise), so a worker can never hand out what its creator could not.
+- The caller is self-declared. Anything running as your user can drop `ORBIX_PANE_ID` and be the user again, edit its own environment, or open the socket directly. Grants keep an honest agent inside its lane and make a confused one fail loudly; isolation is the job of a VM or container.
+- Grants live in server memory and are lost when the server restarts: restored panes are unrestricted until they are recreated.
+
 ### `orbix mcp` is the CLI over stdio
 
 `orbix mcp` exposes the Orbix CLI as tools to whichever MCP client starts it: one JSON-RPC message per line on stdin and stdout, with no network listener. It runs as your user against the same socket, so anyone who can start it under your account can run every CLI command, including `agent send-keys` and `approvals answer`. Register it only with clients you trust: the client configuration is keystroke access. Tool calls run one at a time, and closing stdin cancels the running call.
