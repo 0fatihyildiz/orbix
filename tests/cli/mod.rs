@@ -17,4 +17,5 @@ mod protocol;
 mod protocol_guard;
 mod sessions;
 mod surface;
+mod tokens;
 mod workspace;

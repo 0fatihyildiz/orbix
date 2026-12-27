@@ -37,6 +37,12 @@ Every pane carries a grant set (`read`, `write`, `spawn`, `orchestrate`, `manage
 
 Grants are not a sandbox. The caller is whoever sets `ORBIX_PANE_ID`: a process that unsets it is the user again. Use grants to keep an honest agent inside its lane, and a VM or container for isolation. Grants live in server memory and do not survive a restart.
 
+## API tokens
+
+`orbix token create --grants … [--workspace ID] [--team TEAM] [--ttl DURATION]` prints a token once and keeps only its digest. Send it as `ORBIX_TOKEN`; every request is checked against the token's grants, like a pane's, and against its workspace or team scope. Unknown, expired, or revoked tokens answer `invalid_token`; requests outside the grants or scope answer `permission_denied`. Creating or revoking tokens needs `manage`, so a token cannot mint tokens unless it holds it.
+
+A token is a bearer credential inside your account: anything that can read your environment can use it. `token revoke <id>` is the remedy. Tokens never reach a `--machine` target unless the remote environment sets `ORBIX_TOKEN` too.
+
 ## `orbix mcp` is the CLI over stdio
 
 `orbix mcp` exposes the Orbix CLI as tools to whichever MCP client starts it: one JSON-RPC message per line on stdin and stdout, with no network listener. It runs as your user against the same socket, so anyone who can start it under your account can run every CLI command, including `agent send-keys` and `approvals answer`. Register it only with clients you trust: the client configuration is keystroke access. Tool calls run one at a time, and closing stdin cancels the running call.

@@ -159,6 +159,9 @@ impl Method {
             Method::PluginPaneOpen(_) => audited(SPAWN),
             Method::PluginPaneFocus(_) => WRITE,
             Method::PluginPaneClose(_) => audited(MANAGE),
+            Method::TokenCreate(_) => audited(MANAGE),
+            Method::TokenList(_) => READ,
+            Method::TokenRevoke(_) => audited(MANAGE),
         }
     }
 
@@ -286,6 +289,9 @@ mod tests {
         ("plugin.pane.open", Grant::Spawn, true),
         ("plugin.pane.focus", Grant::Write, false),
         ("plugin.pane.close", Grant::Manage, true),
+        ("token.create", Grant::Manage, true),
+        ("token.list", Grant::Read, false),
+        ("token.revoke", Grant::Manage, true),
     ];
 
     #[test]

@@ -126,6 +126,10 @@ impl Grants {
     pub fn is_all(&self) -> bool {
         self.0.len() == Grant::ALL.len()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 impl std::fmt::Display for Grants {

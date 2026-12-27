@@ -34,6 +34,7 @@ pub(crate) mod pane;
 pub(crate) mod plugin;
 pub(crate) mod projection;
 mod protocol_guard;
+mod reported_response;
 mod server;
 mod server_not_running;
 mod spec;
@@ -41,6 +42,7 @@ mod status;
 pub(crate) mod tab;
 mod target;
 mod title;
+mod token;
 mod workspace;
 pub(crate) mod workspace_bindings;
 pub(crate) mod worktree;
@@ -125,6 +127,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         }
         "api" => api::run_api_command(&args[2..])?,
         "audit" => audit::run_audit_command(&args[2..])?,
+        "token" => token::run_token_command(&args[2..])?,
         "status" => status::run_status_command(&args[2..])?,
         "completion" | "completions" => completion::run_completion_command(&args[2..])?,
         "config" => run_config_command(&args[2..])?,
@@ -163,6 +166,7 @@ fn api_group(name: &str) -> Option<clap::Command> {
         "pane" => pane::command(),
         "plugin" => plugin::command(),
         "orchestrate" => orchestrate::command(),
+        "token" => token::command(),
         _ => return None,
     })
 }
@@ -837,6 +841,16 @@ pub(crate) fn server_not_running_was_reported(err: &std::io::Error) -> bool {
     server_not_running::was_reported(err)
 }
 
+pub(crate) fn error_response_was_reported(err: &std::io::Error) -> bool {
+    reported_response::was_reported(err)
+}
+
+pub(crate) fn error_response_reported(
+    err: &std::io::Error,
+) -> Option<&crate::api::schema::ErrorResponse> {
+    reported_response::reported_response(err)
+}
+
 /// Returns the `ErrorResponse` carried by a `server_not_running` marker, if any,
 /// so the edge that surfaces the error can print it exactly once (deferred
 /// printing: recovering callers like plugin offline fallback print nothing).
@@ -875,6 +889,9 @@ fn map_server_not_running_or_io(
                 &client.socket_path(),
             ))
         }
+        // The server answered with an error (a refused grant, a bad token, a
+        // protocol probe): print that answer, not a transport failure.
+        ApiClientError::ErrorResponse(response) => reported_response::reported(response),
         err => api_client_error_to_io(err),
     }
 }

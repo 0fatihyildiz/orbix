@@ -19,6 +19,7 @@ use super::plugins::{
 use super::server::ServerCapabilities;
 use super::session::SessionSnapshot;
 use super::tabs::TabInfo;
+use super::tokens::TokenInfo;
 use super::workspaces::WorkspaceInfo;
 use super::worktrees::{WorktreeInfo, WorktreeSourceInfo};
 
@@ -149,6 +150,17 @@ pub enum ResponseResult {
     },
     AgentKinds {
         kinds: Vec<AgentKindInfo>,
+    },
+    /// The token is shown here once; the server keeps only its digest.
+    TokenCreated {
+        token: String,
+        info: TokenInfo,
+    },
+    TokenList {
+        tokens: Vec<TokenInfo>,
+    },
+    TokenRevoked {
+        token: TokenInfo,
     },
     AgentView {
         active: bool,

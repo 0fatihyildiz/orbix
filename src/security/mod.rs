@@ -9,8 +9,12 @@ pub(crate) mod audit;
 pub(crate) mod caller;
 pub(crate) mod classify;
 pub(crate) mod grants;
+pub(crate) mod tokens;
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) fn system_unix_ms() -> u64 {
@@ -20,10 +24,41 @@ pub(crate) fn system_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Unix milliseconds, from the system clock or pinned to a fixed value so
+/// expiry can be tested without sleeping.
+#[derive(Clone, Default)]
+pub(crate) struct Clock(Arc<AtomicU64>);
+
+impl Clock {
+    /// The system clock.
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// A clock that always reads `now_ms` until [`Clock::set`] moves it.
+    #[cfg(test)]
+    pub(crate) fn pinned(now_ms: u64) -> Self {
+        Self(Arc::new(AtomicU64::new(now_ms)))
+    }
+
+    pub(crate) fn now_ms(&self) -> u64 {
+        match self.0.load(Ordering::Relaxed) {
+            0 => system_unix_ms(),
+            pinned => pinned,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set(&self, now_ms: u64) {
+        self.0.store(now_ms.max(1), Ordering::Relaxed);
+    }
+}
+
 #[derive(Clone)]
 pub struct Security {
     audit: audit::AuditJournal,
     registry: grants::GrantRegistry,
+    tokens: tokens::TokenStore,
 }
 
 impl Security {
@@ -33,6 +68,7 @@ impl Security {
         Self {
             audit: audit::AuditJournal::disabled(),
             registry: grants::GrantRegistry::default(),
+            tokens: tokens::TokenStore::disabled(),
         }
     }
 
@@ -43,6 +79,7 @@ impl Security {
         Self {
             audit: audit::AuditJournal::open(state_dir.join(audit::JOURNAL_FILE_NAME)),
             registry: grants::GrantRegistry::default(),
+            tokens: tokens::TokenStore::open(state_dir.join("tokens.json"), Clock::new()),
         }
     }
 
@@ -52,6 +89,10 @@ impl Security {
 
     pub(crate) fn registry(&self) -> &grants::GrantRegistry {
         &self.registry
+    }
+
+    pub(crate) fn tokens(&self) -> &tokens::TokenStore {
+        &self.tokens
     }
 }
 
@@ -90,5 +131,27 @@ pub(crate) fn open_private_append(path: &Path) -> std::io::Result<std::fs::File>
             .append(true)
             .create(true)
             .open(path)
+    }
+}
+
+/// Writes `contents` to `path` as a file only the user may read or write,
+/// replacing an existing file.
+pub(crate) fn write_private_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(contents)?;
+        file.flush()
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, contents)
     }
 }

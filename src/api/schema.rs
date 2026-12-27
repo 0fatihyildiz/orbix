@@ -13,6 +13,7 @@ pub mod response;
 pub mod server;
 pub mod session;
 pub mod tabs;
+pub mod tokens;
 pub mod workspaces;
 pub mod worktrees;
 
@@ -28,6 +29,7 @@ pub use response::*;
 pub use server::*;
 pub use session::*;
 pub use tabs::*;
+pub use tokens::*;
 pub use workspaces::*;
 pub use worktrees::*;
 
@@ -156,6 +158,9 @@ operations::define_operations! {
     PluginPaneOpen(PluginPaneOpenParams) => "plugin.pane.open", true, false;
     PluginPaneFocus(PluginPaneFocusParams) => "plugin.pane.focus", true, false;
     PluginPaneClose(PluginPaneCloseParams) => "plugin.pane.close", true, false;
+    TokenCreate(TokenCreateParams) => "token.create", false, false;
+    TokenList(EmptyParams) => "token.list", false, false;
+    TokenRevoke(TokenTarget) => "token.revoke", false, false;
 }
 
 #[cfg(test)]

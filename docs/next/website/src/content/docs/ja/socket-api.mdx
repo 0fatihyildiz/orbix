@@ -111,6 +111,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | イベント | `events.subscribe`、`events.wait` |
 | インテグレーション | `integration.install`、`integration.uninstall` |
 | プラグイン | `plugin.link`、`plugin.list`、`plugin.unlink`、`plugin.enable`、`plugin.disable`、`plugin.action.list`、`plugin.action.invoke`、`plugin.log.list`、`plugin.pane.open`、`plugin.pane.focus`、`plugin.pane.close` |
+| トークン | `token.create`、`token.list`、`token.revoke` |
 
 `agent.wait` はサーバー所有でイベント駆動です。解決したペイン占有者に固定されるため、置換されたエージェントが待機を満たすことはありません。`agent.prompt` は `until` と `timeout_ms` を持つ省略可能な `wait` オブジェクトを受け付けます。これにより、プロンプト送信と待機開始を 1 つのリクエストで行い、別々の呼び出し間の競合を避けられます。解決したエージェントがすでに `blocked` の場合、`agent.prompt` は入力を送信せず、待機も開始せずに `agent_blocked` を返します。
 
@@ -480,6 +481,12 @@ v1 には Orbix が管理するプラグインストレージ API はありま�
 ## グラント
 
 すべてのメソッドは `read`、`write`、`spawn`、`orchestrate`、`manage` のいずれか 1 つのグラントを必要とします。リクエストが自分の出身ペインを明示している場合（エンベロープの `caller_pane_id`、または `agent.spawn`、`agent.inbox`、`agent.send`、`agent.broadcast`、`orchestrate.run`、`pane.current`、`pane.split`、`tab.create`、`workspace.create`、`worktree.create`、`worktree.open` が持つ `caller_pane_id`/`from_pane_id` パラメータ）、そのペインのグラントに必要なものがなければ `permission_denied`（`pane <id> lacks grant <grant> for <method>`）で拒否されます。呼び出し元を明示しないリクエストはユーザーであり、何でもできます。解決された呼び出し元はディスパッチ前にメソッドのパラメータに書き込まれるため、リクエストが作成するペインはその呼び出し元のグラントから `manage` を除いたものを継承します。`pane.split` と `agent.spawn` の `grants` はそれをさらに絞り込み、できなければ `grant_escalation`（CLI では終了コード 2）で失敗します。`PaneInfo.grants` と `AgentInfo.grants` がペインのグラントを報告し、CLI の `agent grants` がそれを表示します。グラントはエージェントを拘束しますが、サンドボックスではありません。呼び出し元は `ORBIX_PANE_ID` による自己申告です。
+
+## API トークン
+
+`token.create`（`grants`、`name?`、`workspace_id?`、`team?`、`ttl_ms?`）はトークンを発行し、`token` 文字列を一度だけ、その `info`（`id`、`name`、`grants`、`workspace_id`、`team`、`created_at`、`expires_at`、`revoked_at`）とともに `token_created` で返します。サーバーはシークレットの SHA-256 ダイジェストのみを保存します。`token.list` はすべてのトークンの `info` を `token_list` で返し、`token.revoke`（`id`）は `revoked_at` を設定して `token_revoked` を返します。3 つとも `manage` グラントが必要です。
+
+クライアントはエンベロープの `auth` フィールドでトークンを提示します。不明・期限切れ・失効したトークンは `invalid_token` を返します。それ以外の場合はトークンのグラントがペインと同様に確認され（`token <id> lacks grant <grant> for <method>`）、続いてスコープが確認されます。`workspace_id` のトークンは別のワークスペースを名指しするリクエストと、自分のワークスペースを名指ししない `workspace.create`、`tab.create`、`worktree.create`、`worktree.open` で拒否されます。`team` のトークンは別のチームを名指しするリクエストで拒否され、チームを名指ししないリクエストには自分のチームが書き込まれ、`agent.send` は自分のチームにしか送れません。トークンが行うリクエストは `actor: {kind: "token", token_id}` としてジャーナルに記録されます。
 
 ## ソケットトランスポート
 

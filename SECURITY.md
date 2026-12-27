@@ -70,6 +70,15 @@ Every pane carries a grant set — `read`, `write`, `spawn`, `orchestrate`, `man
 - The caller is self-declared. Anything running as your user can drop `ORBIX_PANE_ID` and be the user again, edit its own environment, or open the socket directly. Grants keep an honest agent inside its lane and make a confused one fail loudly; isolation is the job of a VM or container.
 - Grants live in server memory and are lost when the server restarts: restored panes are unrestricted until they are recreated.
 
+### Scoped api tokens are the socket, narrowed
+
+`orbix token create --grants … [--workspace ID] [--team TEAM] [--ttl DURATION]` mints `orbix_<id>_<secret>` and prints it once; the server keeps only the SHA-256 digest of the secret in `tokens.json` under the state directory (`0600`). A client sends the token in the request's `auth` field (the CLI does this for every request when `ORBIX_TOKEN` is set, and never for a `--machine` run, where the remote Orbix reads its own environment).
+
+- An unknown, expired, or revoked token answers `invalid_token` before any method runs. Otherwise every request is checked against the token's grants exactly like a pane's, then against its scope: a workspace token cannot name another workspace or create workspaces, tabs, or worktrees outside it, and a team token cannot name another team and may only `agent.send` to its own.
+- Creating, listing, and revoking tokens needs the `manage` grant, so a token without `manage` cannot mint tokens. Tokens are created by the user, who already has every grant; a token is a credential you hand out, not a privilege you gain.
+- A token is a bearer credential inside your account: anything that can read your shell's environment or the token store can use it. `token revoke <id>` is the remedy. The store holds digests, never secrets, and is unreadable to other users on Unix; on Windows it inherits the profile's access control.
+- Every request a token makes is journaled with `actor: {kind: "token", token_id}`.
+
 ### `orbix mcp` is the CLI over stdio
 
 `orbix mcp` exposes the Orbix CLI as tools to whichever MCP client starts it: one JSON-RPC message per line on stdin and stdout, with no network listener. It runs as your user against the same socket, so anyone who can start it under your account can run every CLI command, including `agent send-keys` and `approvals answer`. Register it only with clients you trust: the client configuration is keystroke access. Tool calls run one at a time, and closing stdin cancels the running call.

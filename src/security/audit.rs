@@ -45,6 +45,8 @@ pub enum Actor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
     },
+    /// A request signed with an api token; the token's public id.
+    Token { token_id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

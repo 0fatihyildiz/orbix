@@ -427,7 +427,7 @@ orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--worksp
 
 - ペインコンテキストなしで作成されたペイン（TUI から、または `ORBIX_PANE_ID` のない CLI 実行から）はすべてのグラントを持ちます。今までと変わりません。
 - 別のペインの中の CLI 実行によって作成されたペイン（`agent spawn`、`pane split`、`tab create`、`workspace create`、`worktree create`、`worktree open`）は、そのペインのグラントから `manage` を除いたものを継承します。`agent spawn --grants read,write` と `pane split --grants read,write` は新しいペインをさらに絞り込みます。作成元が持たないグラントや `manage` を要求すると、使い方エラー（`grant_escalation`、終了コード 2）になり、何も作成されません。
-- ペインからのリクエストはすべて、メソッドが必要とするグラントと照合されます。グラントが足りない場合は `permission_denied`（`pane <id> lacks grant <grant> for <method>`、終了コード 1）が返り、試行はジャーナルに記録されます。
+- ペインからのリクエストはすべて、メソッドが必要とするグラントと照合されます。グラントが足りない場合は `permission_denied`（`pane <id> lacks grant <grant> for <method>`、終了コード 1）が返り、試行はジャーナルに記録されます。CLI はまず `ping` を送るため、`read` のないペインは `orbix` コマンドをまったく使えません。
 - `grants` はすべてのペイン（`pane list`、`pane get`、`pane split` の応答）とすべてのエージェント（`agent list`、`agent get`、`agent start` と `agent spawn` の応答）に含まれます。`orbix agent grants <target>` はエージェントのペインのグラントを表示します。
 
 グラントはエージェントを拘束しますが、サンドボックスではありません。呼び出し元は `ORBIX_PANE_ID` を設定した者にすぎず、それを解除したりソケットに直接接続したプロセスは再びユーザーになります。グラントは誠実なエージェントをレーン内に留めておくために使い、隔離には VM やコンテナを使ってください。
@@ -435,6 +435,18 @@ orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--worksp
 ```bash
 orbix agent grants <target> [--json]
 ```
+
+## API トークン
+
+```bash
+orbix token create --grants read[,write,...] [--workspace ID] [--team TEAM] [--ttl DURATION] [--name LABEL] [--json]
+orbix token list [--json]
+orbix token revoke <id> [--json]
+```
+
+トークンは、ソケットの代わりにスクリプトやインテグレーションが保持できる資格情報です。`token create` はトークンを一度だけ `orbix_<id>_<secret>`（32 バイトの乱数を base64url したもの）として出力し、状態ディレクトリの `tokens.json`（モード `0600`）にはその SHA-256 ダイジェストのみを保存します。紛失したトークンは revoke して作り直してください。`--grants`（必須）はトークンを付けるすべてのリクエストが収まらなければならないグラントのセット、`--workspace` と `--team` は 1 つのワークスペースやチームに固定するスコープ、`--ttl`（`30s`、`10m`、`24h`、`7d`）は有効期限、`--name` は `token list` でのラベルです。`token list` は id、名前、グラント、スコープ、有効期限を表示し、`token revoke <id>` は以降そのトークンを拒否します。
+
+トークンを使うには `ORBIX_TOKEN` をエクスポートします。すべての `orbix` コマンドがリクエストの `auth` フィールドにそれを載せ、サーバーはメソッドを実行する前にトークンのグラントとスコープを確認します。不明・期限切れ・失効したトークンは `invalid_token`、トークンのグラントやスコープの外にあるリクエストは `permission_denied` を返し、どちらも終了コード 1 です。トークンが行うリクエストはすべて `actor: {kind: "token", token_id}` としてジャーナルに記録されます。トークンの作成・一覧・失効には `manage` グラントが必要なので、`manage` を持たないトークンはトークンを作れません。CLI はコマンドの前に必ず `ping` でサーバーを確認するため、`read` のないトークンやペインは生のソケットでのみ使えます。`--machine` 実行はトークンを送りません。リモートの Orbix は自分の環境を読みます。
 
 ## ダイレクトターミナルアタッチ
 
@@ -626,6 +638,7 @@ MCP クライアントにはコマンド `orbix`、引数 `mcp` として登録�
 | --- | --- |
 | `ORBIX_CONFIG_PATH` | 設定ファイルパスを上書きする。 |
 | `ORBIX_SESSION` | CLI コマンドの名前付きセッションを選択する。 |
+| `ORBIX_TOKEN` | すべてのリクエストにこの API トークンを送ります。[API トークン](#api-トークン) を参照。 |
 | `ORBIX_SOCKET_PATH` | 低レベルなソケットパスの上書き。 |
 | `ORBIX_ENV` | Orbix 管理のペインプロセス内で `1` に設定される。 |
 | `ORBIX_PANE_ID` | 実行中ペインプロセスの公開ペイン id。 |

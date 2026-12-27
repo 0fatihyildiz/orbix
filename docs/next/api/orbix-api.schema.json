@@ -4860,6 +4860,60 @@
           ],
           "type": "string"
         },
+        "TokenCreateParams": {
+          "description": "`token.create`: a token is returned once and stored as a digest.",
+          "properties": {
+            "grants": {
+              "$ref": "#/schemas/request/$defs/Grants",
+              "description": "Grants the token carries; every request it signs must need one of them."
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "team": {
+              "description": "Only requests about this team are allowed; requests that name no team\nare narrowed to it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ttl_ms": {
+              "description": "Lifetime in milliseconds; the token never expires when omitted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "workspace_id": {
+              "description": "Only requests about this workspace are allowed; creation of\nworkspaces, tabs, and worktrees is refused.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "grants"
+          ],
+          "type": "object"
+        },
+        "TokenTarget": {
+          "description": "`token.revoke`: the token's public id.",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
         "WorkspaceCloseParams": {
           "properties": {
             "close_group": {
@@ -6964,6 +7018,54 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/PluginPaneCloseParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "token.create",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/TokenCreateParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "token.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "token.revoke",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/TokenTarget"
             }
           },
           "required": [
@@ -10858,6 +10960,62 @@
               "type": "object"
             },
             {
+              "description": "The token is shown here once; the server keeps only its digest.",
+              "properties": {
+                "info": {
+                  "$ref": "#/schemas/success_response/$defs/TokenInfo"
+                },
+                "token": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "token_created",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "token",
+                "info"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "tokens": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/TokenInfo"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "token_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "tokens"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "token": {
+                  "$ref": "#/schemas/success_response/$defs/TokenInfo"
+                },
+                "type": {
+                  "const": "token_revoked",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "token"
+              ],
+              "type": "object"
+            },
+            {
               "properties": {
                 "active": {
                   "type": "boolean"
@@ -11916,6 +12074,63 @@
             "focused",
             "pane_count",
             "agent_status"
+          ],
+          "type": "object"
+        },
+        "TokenInfo": {
+          "description": "A token as listed; never the secret or its digest.",
+          "properties": {
+            "created_at": {
+              "description": "Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expires_at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "grants": {
+              "$ref": "#/schemas/success_response/$defs/Grants"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "revoked_at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "team": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "workspace_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "grants",
+            "created_at"
           ],
           "type": "object"
         },

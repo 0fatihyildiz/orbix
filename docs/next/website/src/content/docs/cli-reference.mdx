@@ -448,7 +448,7 @@ Grants say what a CLI run inside a pane may do through the Orbix API. Every pane
 
 - A pane created without pane context — from the TUI, or from a CLI run with no `ORBIX_PANE_ID` — has every grant. Nothing changes for it.
 - A pane created by a CLI run inside another pane (`agent spawn`, `pane split`, `tab create`, `workspace create`, `worktree create`, `worktree open`) inherits that pane's grants without `manage`. `agent spawn --grants read,write` and `pane split --grants read,write` narrow the new pane further; asking for a grant the creator does not hold, or for `manage`, is a usage error (`grant_escalation`, exit 2) and creates nothing.
-- Every request from a pane is checked against the grant its method needs. A missing grant answers `permission_denied` with `pane <id> lacks grant <grant> for <method>` (exit 1), and the attempt is journaled.
+- Every request from a pane is checked against the grant its method needs. A missing grant answers `permission_denied` with `pane <id> lacks grant <grant> for <method>` (exit 1), and the attempt is journaled. Because the CLI probes with `ping` first, a pane without `read` cannot use `orbix` commands at all.
 - `grants` appears on every pane (`pane list`, `pane get`, the `pane split` response) and every agent (`agent list`, `agent get`, the `agent start` and `agent spawn` responses). `orbix agent grants <target>` prints the grants of an agent's pane.
 
 Grants contain agents; they are not a sandbox. The caller is whoever sets `ORBIX_PANE_ID`, so a process that unsets it or opens the socket directly is the user again. Use grants to keep an honest agent inside its lane, and a VM or container for isolation.
@@ -456,6 +456,18 @@ Grants contain agents; they are not a sandbox. The caller is whoever sets `ORBIX
 ```bash
 orbix agent grants <target> [--json]
 ```
+
+## API tokens
+
+```bash
+orbix token create --grants read[,write,...] [--workspace ID] [--team TEAM] [--ttl DURATION] [--name LABEL] [--json]
+orbix token list [--json]
+orbix token revoke <id> [--json]
+```
+
+A token is a credential a script or integration can hold instead of your socket. `token create` prints it once, as `orbix_<id>_<secret>` (32 random bytes in base64url), and stores only its SHA-256 digest in `tokens.json` under the state directory (mode `0600`); a lost token is revoked and replaced. `--grants` (required) is the grant set every request carrying the token must fit, `--workspace` and `--team` pin it to one workspace or team, `--ttl` (`30s`, `10m`, `24h`, `7d`) sets its lifetime, and `--name` labels it in `token list`. `token list` shows id, name, grants, scope, and expiry; `token revoke <id>` refuses the token from then on.
+
+Use a token by exporting `ORBIX_TOKEN`: every `orbix` command then sends it in the request's `auth` field, and the server checks the token's grants and scope before the method runs. An unknown, expired, or revoked token answers `invalid_token`; a request outside the token's grants or scope answers `permission_denied`; both exit 1. Every request a token makes is journaled as `actor: {kind: "token", token_id}`. Creating, listing, and revoking tokens needs the `manage` grant, so a token cannot mint tokens unless it holds `manage`. The CLI itself probes the server with `ping` before every command, so a token or pane without `read` works only over the raw socket. A `--machine` run sends no token: the remote Orbix reads its own environment.
 
 ## Direct terminal attach
 
@@ -694,6 +706,7 @@ These meanings apply to reads. For `pane wait-output` only, both `recent` and `r
 | --- | --- |
 | `ORBIX_CONFIG_PATH` | Override the config file path. |
 | `ORBIX_SESSION` | Select a named session for CLI commands. |
+| `ORBIX_TOKEN` | Send this api token with every request; see [API tokens](#api-tokens). |
 | `ORBIX_SOCKET_PATH` | Low-level socket path override. |
 | `ORBIX_PROCESS_DETECTION` | Linux process detection strategy: `native` (default) or opt-in `child-groups`. |
 | `ORBIX_ENV` | Set to `1` inside Orbix-managed pane processes. |

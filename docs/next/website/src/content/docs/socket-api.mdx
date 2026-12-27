@@ -113,6 +113,7 @@ Raw socket method names use dot notation:
 | Layout | `layout.export`, `layout.apply`, `layout.set_split_ratio` |
 | Agent | `agent.list`, `agent.kinds`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.send`, `agent.broadcast`, `agent.inbox`, `agent.rename`, `agent.tag`, `agent.focus`, `agent.start`, `agent.spawn`, `agent.view.set`, `agent.view.clear` |
 | Orchestration | `orchestrate.run`, `orchestrate.status`, `orchestrate.stop` |
+| Token | `token.create`, `token.list`, `token.revoke` |
 | Events | `events.subscribe`, `events.wait` |
 | Integrations | `integration.install`, `integration.uninstall` |
 | Plugins | `plugin.link`, `plugin.list`, `plugin.unlink`, `plugin.enable`, `plugin.disable`, `plugin.action.list`, `plugin.action.invoke`, `plugin.log.list`, `plugin.pane.open`, `plugin.pane.focus`, `plugin.pane.close` |
@@ -624,6 +625,12 @@ continue to operate on those panes.
 ## Grants
 
 Every method needs exactly one grant: `read`, `write`, `spawn`, `orchestrate`, or `manage`. A request that names the pane it comes from — `caller_pane_id` in the envelope, or the `caller_pane_id`/`from_pane_id` parameter that `agent.spawn`, `agent.inbox`, `agent.send`, `agent.broadcast`, `orchestrate.run`, `pane.current`, `pane.split`, `tab.create`, `workspace.create`, `worktree.create`, and `worktree.open` carry — is refused with `permission_denied` (`pane <id> lacks grant <grant> for <method>`) when that pane's grant set lacks the grant. A request without a caller is the user and may do anything. The resolved caller is written into the method's parameter before dispatch, so a pane the request creates inherits that caller's grants without `manage`; `grants` on `pane.split` and `agent.spawn` narrows them further or fails with `grant_escalation` (exit 2 from the CLI). `PaneInfo.grants` and `AgentInfo.grants` report a pane's grants; the CLI's `agent grants` prints them. Grants contain agents; they do not sandbox them: the caller is self-declared through `ORBIX_PANE_ID`.
+
+## API tokens
+
+`token.create` (`grants`, `name?`, `workspace_id?`, `team?`, `ttl_ms?`) mints a token and answers `token_created` with the `token` string once and its `info` (`id`, `name`, `grants`, `workspace_id`, `team`, `created_at`, `expires_at`, `revoked_at`); the server stores only the SHA-256 digest of the secret. `token.list` answers `token_list` with every token's `info`, and `token.revoke` (`id`) sets `revoked_at` and answers `token_revoked`. All three need the `manage` grant.
+
+A client presents a token in the envelope's `auth` field. An unknown, expired, or revoked token answers `invalid_token`; otherwise the token's grants are checked like a pane's (`token <id> lacks grant <grant> for <method>`), then its scope: a `workspace_id` token is refused for requests naming another workspace and for `workspace.create`, `tab.create`, `worktree.create`, and `worktree.open` unless they name its workspace; a `team` token is refused for requests naming another team, has its team written into requests that name none, and may only `agent.send` to its team. Requests a token makes are journaled with `actor: {kind: "token", token_id}`.
 
 ## Socket transport
 

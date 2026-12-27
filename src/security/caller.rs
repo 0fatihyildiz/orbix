@@ -1,14 +1,21 @@
-//! Who a request is from and what that allows. A client states its caller in
-//! the request envelope (`caller_pane_id`, set by the CLI from `ORBIX_PANE_ID`)
-//! or in the method's own `caller_pane_id`/`from_pane_id` parameter; the
-//! envelope wins. The caller's grant set, looked up in the registry, must
-//! contain the grant the method's class requires. A request that names no pane
-//! is the user and may do anything: the operating-system account is the trust
-//! boundary, and grants only contain agents that identify themselves.
+//! Who a request is from and what that allows. A client presents a token
+//! (`auth`, set by the CLI from `ORBIX_TOKEN`) or states its pane in the request
+//! envelope (`caller_pane_id`, from `ORBIX_PANE_ID`) or in the method's own
+//! `caller_pane_id`/`from_pane_id` parameter; a token wins over a pane, and the
+//! envelope wins over the parameter. The caller's grant set must contain the
+//! grant the method's class requires, and a token must stay inside its
+//! workspace or team scope. A request that names neither is the user and may do
+//! anything: the operating-system account is the trust boundary, and grants
+//! only contain agents that identify themselves.
 
 use crate::api::schema::Method;
+use crate::security::audit::Actor;
 use crate::security::grants::Grants;
+use crate::security::tokens::AuthToken;
 use crate::security::Security;
+
+const ENVELOPE_PANE_KEY: &str = "\"caller_pane_id\"";
+const ENVELOPE_AUTH_KEY: &str = "\"auth\"";
 
 /// Envelope fields every request may carry besides `id`, `method`, and `params`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
@@ -24,7 +31,7 @@ impl RequestContext {
     /// decoded as a `Request`, which ignores them, so they are parsed separately
     /// and only when the line mentions one of the keys.
     pub fn from_line(line: &str) -> Self {
-        if !line.contains("\"caller_pane_id\"") && !line.contains("\"auth\"") {
+        if !line.contains(ENVELOPE_PANE_KEY) && !line.contains(ENVELOPE_AUTH_KEY) {
             return Self::default();
         }
         serde_json::from_str::<Envelope>(line)
@@ -50,15 +57,44 @@ impl From<Envelope> for RequestContext {
     }
 }
 
-/// The pane a request comes from, when it says.
+/// Who a request is answered for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Caller {
-    pub pane_id: String,
-    pub grants: Grants,
+pub(crate) enum Caller {
+    Pane { pane_id: String, grants: Grants },
+    Token(AuthToken),
 }
 
-/// Resolves the caller: the envelope's pane, else the method's own parameter. A
-/// pane the registry does not know is unrestricted.
+impl Caller {
+    pub(crate) fn grants(&self) -> &Grants {
+        match self {
+            Caller::Pane { grants, .. } => grants,
+            Caller::Token(token) => &token.grants,
+        }
+    }
+
+    /// `pane <id>` or `token <id>`, for messages.
+    pub(crate) fn describe(&self) -> String {
+        match self {
+            Caller::Pane { pane_id, .. } => format!("pane {pane_id}"),
+            Caller::Token(token) => format!("token {}", token.id),
+        }
+    }
+
+    pub(crate) fn actor(&self, security: &Security) -> Actor {
+        match self {
+            Caller::Pane { pane_id, .. } => Actor::Pane {
+                agent: security.registry().agent_of(pane_id),
+                pane_id: pane_id.clone(),
+            },
+            Caller::Token(token) => Actor::Token {
+                token_id: token.id.clone(),
+            },
+        }
+    }
+}
+
+/// Resolves the pane caller: the envelope's pane, else the method's own
+/// parameter. A pane the registry does not know is unrestricted.
 pub(crate) fn resolve(
     security: &Security,
     context: &RequestContext,
@@ -68,7 +104,7 @@ pub(crate) fn resolve(
         .caller_pane_id
         .as_deref()
         .or_else(|| param_caller_pane_id(method))?;
-    Some(Caller {
+    Some(Caller::Pane {
         pane_id: pane_id.to_owned(),
         grants: security.registry().grants_of(pane_id),
     })
@@ -92,11 +128,14 @@ pub(crate) fn param_caller_pane_id(method: &Method) -> Option<&str> {
     }
 }
 
-/// Writes the resolved caller into every caller parameter the method has, so
-/// the app inherits grants from the pane the api layer checked, whichever way
-/// the client spelled it.
-pub(crate) fn stamp(method: &mut Method, caller: Option<&str>) {
-    let caller = caller.map(str::to_owned);
+/// Writes the resolved pane into every caller parameter the method has, so the
+/// app inherits grants from the pane the api layer checked, whichever way the
+/// client spelled it. A token names no pane and writes nothing.
+pub(crate) fn stamp(method: &mut Method, caller: Option<&Caller>) {
+    let Some(Caller::Pane { pane_id, .. }) = caller else {
+        return;
+    };
+    let caller = Some(pane_id.clone());
     match method {
         Method::PaneSplit(params) => params.caller_pane_id = caller,
         Method::TabCreate(params) => params.caller_pane_id = caller,
@@ -113,18 +152,127 @@ pub(crate) fn stamp(method: &mut Method, caller: Option<&str>) {
     }
 }
 
-/// Whether `caller` may run `method`, and the error response when it may not.
+/// Whether `caller` may run `method`: the grant its class requires, then for a
+/// token the workspace and team it is scoped to.
 pub(crate) fn check(caller: &Caller, method: &Method) -> Result<(), String> {
     let required = method.class().grant;
-    if caller.grants.contains(required) {
-        return Ok(());
+    if !caller.grants().contains(required) {
+        return Err(format!(
+            "{} lacks grant {} for {}",
+            caller.describe(),
+            required.as_str(),
+            crate::api::api_method_name(method)
+        ));
     }
-    Err(format!(
-        "pane {} lacks grant {} for {}",
-        caller.pane_id,
-        required.as_str(),
-        crate::api::api_method_name(method)
-    ))
+    check_scope(caller, method)
+}
+
+/// A token pinned to a workspace or team may only touch that workspace or team.
+/// A request that names neither is allowed unless it would create a workspace,
+/// tab, or worktree outside the scope; `agent.send` to an agent by name is
+/// refused for a team-scoped token because the recipient's team is unknown here.
+fn check_scope(caller: &Caller, method: &Method) -> Result<(), String> {
+    let Caller::Token(token) = caller else {
+        return Ok(());
+    };
+    let name = crate::api::api_method_name(method);
+    let params = params_of(method);
+    if let Some(workspace) = &token.workspace_id {
+        match named_workspace(&params) {
+            Some(named) if named != workspace.as_str() => {
+                return Err(format!(
+                    "token {} is scoped to workspace {workspace}; {name} names workspace {named}",
+                    token.id
+                ))
+            }
+            Some(_) => {}
+            None if creates_a_workspace(name) => {
+                return Err(format!(
+                    "token {} is scoped to workspace {workspace}; {name} would act outside it",
+                    token.id
+                ))
+            }
+            None => {}
+        }
+    }
+    if let Some(team) = &token.team {
+        if let Some(named) = params.get("team").and_then(serde_json::Value::as_str) {
+            if named != team {
+                return Err(format!(
+                    "token {} is scoped to team {team}; {name} names team {named}",
+                    token.id
+                ));
+            }
+        }
+        if name == "agent.send"
+            && (params["team"] != serde_json::Value::Bool(true)
+                || params["to"].as_str() != Some(team.as_str()))
+        {
+            return Err(format!(
+                "token {id} is scoped to team {team}; address the team with agent send {team} <text> --team",
+                id = token.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Narrows a team-scoped token's request to its team when the request names none.
+pub(crate) fn stamp_scope(method: &mut Method, caller: &Caller) {
+    let Caller::Token(token) = caller else {
+        return;
+    };
+    let Some(team) = &token.team else {
+        return;
+    };
+    match method {
+        Method::AgentSpawn(params) => params.team.get_or_insert_with(|| team.clone()),
+        Method::AgentBroadcast(params) => params.team.get_or_insert_with(|| team.clone()),
+        Method::AgentTag(params) => params.team.get_or_insert_with(|| team.clone()),
+        Method::OrchestrateRun(params) => params.team.get_or_insert_with(|| team.clone()),
+        _ => return,
+    };
+}
+
+/// Methods that would create a workspace, tab, or worktree somewhere the
+/// request does not name.
+fn creates_a_workspace(name: &str) -> bool {
+    matches!(
+        name,
+        "workspace.create" | "tab.create" | "worktree.create" | "worktree.open"
+    )
+}
+
+fn params_of(method: &Method) -> serde_json::Value {
+    serde_json::to_value(method)
+        .ok()
+        .and_then(|value| value.get("params").cloned())
+        .unwrap_or_default()
+}
+
+/// The workspace a request names: its `workspace_id`, or the workspace prefix of
+/// a pane, tab, or target id such as `w1-2`, `w1:p2`, `w1:t1`, or `t_w1_1`.
+fn named_workspace(params: &serde_json::Value) -> Option<String> {
+    if let Some(workspace) = params
+        .get("workspace_id")
+        .and_then(serde_json::Value::as_str)
+    {
+        return Some(workspace.to_owned());
+    }
+    ["pane_id", "target_pane_id", "pane", "tab_id", "target"]
+        .into_iter()
+        .filter_map(|key| params.get(key).and_then(serde_json::Value::as_str))
+        .find_map(workspace_of_id)
+}
+
+fn workspace_of_id(id: &str) -> Option<String> {
+    let rest = match id.strip_prefix("t_w") {
+        // `t_w4_2`: a tab by raw number.
+        Some(rest) => rest,
+        None => id.strip_prefix('w')?,
+    };
+    let end = rest.find(['-', ':', '_'])?;
+    Some(format!("w{}", &rest[..end]))
 }
 
 #[cfg(test)]
@@ -132,34 +280,53 @@ mod tests {
     use super::*;
     use crate::api::schema::operations::samples::sample_request;
     use crate::api::schema::Request;
+    use crate::security::grants::Grant;
 
-    fn caller(line: &str) -> RequestContext {
-        RequestContext::from_line(line)
+    fn context(caller_pane_id: Option<&str>) -> RequestContext {
+        RequestContext {
+            caller_pane_id: caller_pane_id.map(str::to_owned),
+            auth: None,
+        }
+    }
+
+    fn token(grants: &[Grant], workspace_id: Option<&str>, team: Option<&str>) -> Caller {
+        Caller::Token(AuthToken {
+            id: "tabc".into(),
+            grants: Grants::from_iter(grants.iter().copied()),
+            workspace_id: workspace_id.map(str::to_owned),
+            team: team.map(str::to_owned),
+        })
     }
 
     #[test]
     fn envelope_fields_are_read_only_when_present() {
         assert_eq!(
-            caller(r#"{"id":"1","method":"ping","params":{}}"#),
+            RequestContext::from_line(r#"{"id":"1","method":"ping","params":{}}"#),
             RequestContext::default()
         );
         assert_eq!(
-            caller(
-                r#"{"id":"1","method":"ping","params":{},"caller_pane_id":"w1-2","auth":"orbix_a_b"}"#
+            RequestContext::from_line(
+                r#"{"id":"1","method":"ping","params":{},"caller_pane_id":"w1-2","auth":"orbix_t1_x"}"#
             ),
             RequestContext {
                 caller_pane_id: Some("w1-2".into()),
-                auth: Some("orbix_a_b".into())
+                auth: Some("orbix_t1_x".into())
             }
         );
         // A parameter that merely mentions the key is not an envelope field.
         assert_eq!(
-            caller(r#"{"id":"1","method":"pane.current","params":{"caller_pane_id":"w1-3"}}"#),
+            RequestContext::from_line(
+                r#"{"id":"1","method":"pane.current","params":{"caller_pane_id":"w1-3"}}"#
+            ),
             RequestContext::default()
         );
         assert_eq!(
-            caller(r#"{"id":"1","method":"pane.current","params":{z"#),
+            RequestContext::from_line(r#"{"id":"1","method":"pane.current","params":{z"#),
             RequestContext::default()
+        );
+        assert_eq!(
+            serde_json::to_value(context(Some("w1-2"))).unwrap(),
+            serde_json::json!({"caller_pane_id": "w1-2"})
         );
     }
 
@@ -173,27 +340,41 @@ mod tests {
             }),
         };
         let resolved = resolve(&security, &RequestContext::default(), &request.method).unwrap();
-        assert_eq!(resolved.pane_id, "sample");
-        assert!(resolved.grants.is_all());
-        let resolved = resolve(
-            &security,
-            &RequestContext {
-                caller_pane_id: Some("w9-9".into()),
-                auth: None,
-            },
-            &request.method,
-        )
-        .unwrap();
-        assert_eq!(resolved.pane_id, "w9-9");
+        assert_eq!(resolved.describe(), "pane sample");
+        assert!(resolved.grants().is_all());
+        let resolved = resolve(&security, &context(Some("w9-9")), &request.method).unwrap();
+        assert_eq!(resolved.describe(), "pane w9-9");
+        assert_eq!(
+            resolved.actor(&security),
+            Actor::Pane {
+                pane_id: "w9-9".into(),
+                agent: None
+            }
+        );
 
-        stamp(&mut request.method, Some("w7-1"));
+        let pane = Caller::Pane {
+            pane_id: "w7-1".into(),
+            grants: Grants::all(),
+        };
+        stamp(&mut request.method, Some(&pane));
+        {
+            let Method::PaneCurrent(params) = &request.method else {
+                panic!()
+            };
+            assert_eq!(params.caller_pane_id.as_deref(), Some("w7-1"));
+        }
+        // A token names no pane and writes nothing.
+        stamp(
+            &mut request.method,
+            Some(&token(&[Grant::Read], None, None)),
+        );
         let Method::PaneCurrent(params) = &request.method else {
             panic!()
         };
         assert_eq!(params.caller_pane_id.as_deref(), Some("w7-1"));
 
         let mut send = sample_request("agent.send");
-        stamp(&mut send.method, Some("w7-1"));
+        stamp(&mut send.method, Some(&pane));
         let Method::AgentSend(params) = &send.method else {
             panic!()
         };
@@ -201,24 +382,105 @@ mod tests {
 
         let mut untouched = sample_request("agent.rename");
         let before = format!("{untouched:?}");
-        stamp(&mut untouched.method, Some("w7-1"));
+        stamp(&mut untouched.method, None);
         assert_eq!(format!("{untouched:?}"), before);
     }
 
     #[test]
     fn a_caller_without_the_required_grant_is_denied_with_the_method_named() {
         let request = sample_request("server.stop");
-        let caller = Caller {
+        let pane = Caller::Pane {
             pane_id: "w1-2".into(),
-            grants: Grants::from_iter([crate::security::grants::Grant::Read]),
+            grants: Grants::from_iter([Grant::Read]),
         };
-        let error = check(&caller, &request.method).unwrap_err();
-        assert_eq!(error, "pane w1-2 lacks grant manage for server.stop");
-        assert!(check(&caller, &sample_request("pane.list").method).is_ok());
-        let unrestricted = Caller {
-            pane_id: "w1-2".into(),
-            grants: Grants::all(),
+        assert_eq!(
+            check(&pane, &request.method).unwrap_err(),
+            "pane w1-2 lacks grant manage for server.stop"
+        );
+        assert!(check(&pane, &sample_request("pane.list").method).is_ok());
+        let token = token(&[Grant::Read], None, None);
+        assert_eq!(
+            check(&token, &request.method).unwrap_err(),
+            "token tabc lacks grant manage for server.stop"
+        );
+        assert_eq!(
+            token.actor(&Security::detached()),
+            Actor::Token {
+                token_id: "tabc".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_scoped_token_stays_inside_its_workspace_and_team() {
+        let scoped = token(&[Grant::Read, Grant::Spawn], Some("w1"), None);
+        assert!(check(&scoped, &sample_request("pane.list").method).is_ok());
+        let mut pane_list = sample_request("pane.list");
+        if let Method::PaneList(params) = &mut pane_list.method {
+            params.workspace_id = Some("w2".into());
+        }
+        assert!(check(&scoped, &pane_list.method)
+            .unwrap_err()
+            .contains("scoped to workspace w1; pane.list names workspace w2"));
+        let mut get = sample_request("pane.get");
+        if let Method::PaneGet(target) = &mut get.method {
+            target.pane_id = "w1-2".into();
+        }
+        assert!(check(&scoped, &get.method).is_ok());
+        if let Method::PaneGet(target) = &mut get.method {
+            target.pane_id = "w3:p2".into();
+        }
+        assert!(check(&scoped, &get.method)
+            .unwrap_err()
+            .contains("names workspace w3"));
+        assert!(check(&scoped, &sample_request("workspace.create").method)
+            .unwrap_err()
+            .contains("workspace.create would act outside it"));
+        assert!(check(&scoped, &sample_request("tab.create").method).is_err());
+        assert!(check(&scoped, &sample_request("pane.split").method).is_ok());
+        assert!(check(
+            &token(&[Grant::Read, Grant::Spawn], None, None),
+            &sample_request("tab.create").method
+        )
+        .is_ok());
+
+        let team = token(
+            &[Grant::Orchestrate, Grant::Spawn, Grant::Write],
+            None,
+            Some("backend"),
+        );
+        assert!(check(&team, &sample_request("agent.broadcast").method).is_ok());
+        let mut broadcast = sample_request("agent.broadcast");
+        if let Method::AgentBroadcast(params) = &mut broadcast.method {
+            params.team = Some("frontend".into());
+        }
+        assert!(check(&team, &broadcast.method)
+            .unwrap_err()
+            .contains("names team frontend"));
+        assert!(check(&team, &sample_request("agent.send").method)
+            .unwrap_err()
+            .contains("address the team"));
+        let mut send = sample_request("agent.send");
+        if let Method::AgentSend(params) = &mut send.method {
+            params.team = true;
+            params.to = "backend".into();
+        }
+        assert!(check(&team, &send.method).is_ok());
+
+        let mut spawn = sample_request("agent.spawn");
+        stamp_scope(&mut spawn.method, &team);
+        let Method::AgentSpawn(params) = &spawn.method else {
+            panic!()
         };
-        assert!(check(&unrestricted, &request.method).is_ok());
+        assert_eq!(params.team.as_deref(), Some("backend"));
+        assert_eq!(
+            named_workspace(&serde_json::json!({"tab_id": "t_w4_2"})).as_deref(),
+            Some("w4")
+        );
+        assert_eq!(
+            named_workspace(&serde_json::json!({"target": "reviewer"})),
+            None
+        );
+        assert_eq!(workspace_of_id("reviewer"), None);
     }
 }

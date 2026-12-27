@@ -24,6 +24,7 @@ use crate::ipc::{
 };
 use crate::security::audit::{Actor, Outcome, PendingRecord};
 use crate::security::caller::{self, Caller, RequestContext};
+use crate::security::tokens::TokenRecordDraft;
 use crate::security::Security;
 use crate::server::shutdown::{ServerStop, ShutdownReason};
 
@@ -399,9 +400,41 @@ fn handle_connection_with_stop(
     // Who is asking, from the envelope or the method's own caller parameter; the
     // journal entry is prepared before dispatch consumes the request.
     let context = RequestContext::from_line(line);
-    let caller = caller::resolve(security, &context, &request.method);
     let mut audit = security.audit().begin(&request.method);
     let mut request = request;
+    // A token is checked first and names no pane; an unknown, expired, or
+    // revoked token is refused before any method runs.
+    let caller = match context.auth.as_deref() {
+        Some(token) => match security.tokens().authenticate(token) {
+            Ok(token) => Some(Caller::Token(token)),
+            Err((error, token_id)) => {
+                let response =
+                    error_response_json(request.id.clone(), error.code(), error.message());
+                record_audit_actor(
+                    audit.take(),
+                    token_id.map_or(Actor::User, |token_id| Actor::Token { token_id }),
+                    Some(&response),
+                );
+                let result = write_text_line_allow_disconnect(&mut stream, &response);
+                return match result {
+                    Ok(()) => {
+                        crate::logging::api_request_completed(
+                            &request_id,
+                            method,
+                            "error",
+                            changes_ui,
+                        );
+                        Ok(())
+                    }
+                    Err(err) => {
+                        crate::logging::api_request_failed(&request_id, method, &err.to_string());
+                        Err(err)
+                    }
+                };
+            }
+        },
+        None => caller::resolve(security, &context, &request.method),
+    };
     if let Some(caller) = &caller {
         if let Err(message) = caller::check(caller, &request.method) {
             let response = error_response_json(request.id.clone(), "permission_denied", message);
@@ -418,8 +451,10 @@ fn handle_connection_with_stop(
                 }
             };
         }
-        // The app inherits grants from the pane that was checked here.
-        caller::stamp(&mut request.method, Some(&caller.pane_id));
+        // The app inherits grants from the pane that was checked here, and a
+        // team-scoped token's request is narrowed to its team.
+        caller::stamp(&mut request.method, Some(caller));
+        caller::stamp_scope(&mut request.method, caller);
     }
 
     match request.method {
@@ -559,6 +594,7 @@ fn handle_connection_with_stop(
                     id: request_id.clone(),
                     method: method_body,
                 },
+                security,
                 api_tx,
                 capabilities,
                 server_stop,
@@ -594,13 +630,14 @@ fn record_audit(
     caller: Option<&Caller>,
     response: Option<&str>,
 ) {
+    let actor = caller.map_or(Actor::User, |caller| caller.actor(security));
+    record_audit_actor(audit, actor, response);
+}
+
+fn record_audit_actor(audit: Option<PendingRecord>, actor: Actor, response: Option<&str>) {
     let Some(audit) = audit else {
         return;
     };
-    let actor = caller.map_or(Actor::User, |caller| Actor::Pane {
-        agent: security.registry().agent_of(&caller.pane_id),
-        pane_id: caller.pane_id.clone(),
-    });
     match response {
         Some(response) => {
             let result = api_response_result(response);
@@ -647,6 +684,7 @@ fn finish_wait_response(
 
 fn handle_request(
     request: Request,
+    security: &Security,
     api_tx: &ApiRequestSender,
     capabilities: Option<ServerCapabilities>,
     server_stop: Option<&ServerStop>,
@@ -680,6 +718,31 @@ fn handle_request(
             r#"{"id":"","error":{"code":"internal_error","message":"failed to encode response"}}"#
                 .to_string()
         });
+    }
+
+    // Tokens are answered here too: the store belongs to the api layer.
+    if let Method::TokenCreate(params) = request.method {
+        return token_created(request.id, params, security);
+    }
+    if matches!(&request.method, Method::TokenList(_)) {
+        return match security.tokens().list() {
+            Ok(tokens) => serde_json::to_string(&SuccessResponse {
+                id: request.id,
+                result: ResponseResult::TokenList { tokens },
+            })
+            .unwrap_or_else(|_| "{}".to_string()),
+            Err(error) => error_response_json(request.id, error.code(), error.message()),
+        };
+    }
+    if let Method::TokenRevoke(target) = request.method {
+        return match security.tokens().revoke(&target.id) {
+            Ok(token) => serde_json::to_string(&SuccessResponse {
+                id: request.id,
+                result: ResponseResult::TokenRevoked { token },
+            })
+            .unwrap_or_else(|_| "{}".to_string()),
+            Err(error) => error_response_json(request.id, error.code(), error.message()),
+        };
     }
 
     if let Method::AgentSpawn(params) = request.method {
@@ -1177,6 +1240,35 @@ fn caller_timeout_dispatch_uses_timeout_error() {
     assert_eq!(error.error.code, "timeout");
 }
 
+fn token_created(
+    request_id: String,
+    params: crate::api::schema::TokenCreateParams,
+    security: &Security,
+) -> String {
+    if params.grants.is_empty() {
+        return error_response_json(
+            request_id,
+            "invalid_grants",
+            "a token needs at least one of read, write, spawn, orchestrate, manage".into(),
+        );
+    }
+    let draft = TokenRecordDraft {
+        name: params.name,
+        grants: params.grants,
+        workspace_id: params.workspace_id,
+        team: params.team,
+        ttl_ms: params.ttl_ms,
+    };
+    match security.tokens().create(draft) {
+        Ok((info, token)) => serde_json::to_string(&SuccessResponse {
+            id: request_id,
+            result: ResponseResult::TokenCreated { token, info },
+        })
+        .unwrap_or_else(|_| "{}".to_string()),
+        Err(error) => error_response_json(request_id, error.code(), error.message()),
+    }
+}
+
 fn error_response_json(id: String, code: &str, message: String) -> String {
     serde_json::to_string(&ErrorResponse {
         id,
@@ -1541,6 +1633,7 @@ mod tests {
                 id: "req_1".into(),
                 method: Method::Ping(crate::api::schema::PingParams::default()),
             },
+            &Security::detached(),
             &tx,
             Some(ServerCapabilities {
                 live_handoff: true,
@@ -1571,6 +1664,7 @@ mod tests {
                 id: "priority_stop".into(),
                 method: Method::ServerStop(crate::api::schema::EmptyParams::default()),
             },
+            &Security::detached(),
             &tx,
             None,
             Some(&stop),
@@ -1594,6 +1688,7 @@ mod tests {
                 id: "after_stop".into(),
                 method: Method::WorkspaceList(crate::api::schema::EmptyParams::default()),
             },
+            &Security::detached(),
             &tx,
             None,
             Some(&stop),
@@ -1615,7 +1710,15 @@ mod tests {
 
         let request_for_thread = request.clone();
         let thread = std::thread::spawn(move || {
-            handle_request(request_for_thread, &tx, None, None, None, None)
+            handle_request(
+                request_for_thread,
+                &Security::detached(),
+                &tx,
+                None,
+                None,
+                None,
+                None,
+            )
         });
 
         let msg = rx.blocking_recv().unwrap();

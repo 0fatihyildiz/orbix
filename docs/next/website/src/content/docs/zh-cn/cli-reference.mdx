@@ -427,7 +427,7 @@ orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--worksp
 
 - 没有窗格上下文时创建的窗格（来自 TUI，或没有 `ORBIX_PANE_ID` 的 CLI 运行）拥有全部权限，行为不变。
 - 由另一个窗格内的 CLI 运行创建的窗格（`agent spawn`、`pane split`、`tab create`、`workspace create`、`worktree create`、`worktree open`）继承该窗格的权限，但不包含 `manage`。`agent spawn --grants read,write` 和 `pane split --grants read,write` 可以进一步收窄新窗格；要求创建者不具备的权限或 `manage` 是用法错误（`grant_escalation`，退出码 2），不会创建任何东西。
-- 来自窗格的每个请求都会按其方法所需的权限校验。缺少权限时返回 `permission_denied`（`pane <id> lacks grant <grant> for <method>`，退出码 1），该尝试会写入审计日志。
+- 来自窗格的每个请求都会按其方法所需的权限校验。缺少权限时返回 `permission_denied`（`pane <id> lacks grant <grant> for <method>`，退出码 1），该尝试会写入审计日志。由于 CLI 会先发送 `ping`，没有 `read` 的窗格完全无法使用 `orbix` 命令。
 - `grants` 出现在每个窗格（`pane list`、`pane get`、`pane split` 响应）和每个智能体（`agent list`、`agent get`、`agent start` 与 `agent spawn` 响应）上。`orbix agent grants <target>` 打印智能体所在窗格的权限。
 
 权限约束的是智能体，而不是沙箱。调用者就是设置 `ORBIX_PANE_ID` 的那个进程，取消它或直接连接套接字的进程又变回了用户。用权限让诚实的智能体待在自己的车道上，隔离则交给 VM 或容器。
@@ -435,6 +435,18 @@ orbix approvals answer (<target>|--all) (--keys K1,K2,...|--text TEXT) [--worksp
 ```bash
 orbix agent grants <target> [--json]
 ```
+
+## API 令牌
+
+```bash
+orbix token create --grants read[,write,...] [--workspace ID] [--team TEAM] [--ttl DURATION] [--name LABEL] [--json]
+orbix token list [--json]
+orbix token revoke <id> [--json]
+```
+
+令牌是脚本或集成可以持有的凭据，用来代替你的套接字。`token create` 只打印一次，格式为 `orbix_<id>_<secret>`（32 个随机字节的 base64url），并在状态目录下的 `tokens.json`（权限 `0600`）中只保存其 SHA-256 摘要；丢失的令牌应撤销并重新创建。`--grants`（必填）是携带该令牌的每个请求都必须满足的权限集，`--workspace` 和 `--team` 把它固定到一个工作区或团队，`--ttl`（`30s`、`10m`、`24h`、`7d`）设置有效期，`--name` 是 `token list` 中的标签。`token list` 显示 id、名称、权限、范围和有效期；`token revoke <id>` 从此拒绝该令牌。
+
+通过导出 `ORBIX_TOKEN` 来使用令牌：每条 `orbix` 命令都会把它放进请求的 `auth` 字段，服务器在运行方法前检查令牌的权限和范围。未知、过期或已撤销的令牌返回 `invalid_token`；超出令牌权限或范围的请求返回 `permission_denied`；两者都以退出码 1 结束。令牌发出的每个请求都以 `actor: {kind: "token", token_id}` 写入审计日志。创建、列出和撤销令牌需要 `manage` 权限，因此不持有 `manage` 的令牌无法铸造令牌。CLI 在每条命令前都会用 `ping` 探测服务器，因此没有 `read` 的令牌或窗格只能通过原始套接字使用。`--machine` 运行不发送令牌：远端的 Orbix 读取它自己的环境。
 
 ## 直接终端附加
 
@@ -626,6 +638,7 @@ orbix --machine workbox mcp   # 工具作用于已保存的 SSH 机器
 | --- | --- |
 | `ORBIX_CONFIG_PATH` | 覆盖配置文件路径。 |
 | `ORBIX_SESSION` | 为 CLI 命令选择命名会话。 |
+| `ORBIX_TOKEN` | 在每个请求中发送此 API 令牌；见 [API 令牌](#api-令牌)。 |
 | `ORBIX_SOCKET_PATH` | 底层 socket 路径覆盖。 |
 | `ORBIX_ENV` | 在 Orbix 管理的窗格进程内设为 `1`。 |
 | `ORBIX_PANE_ID` | 运行中窗格进程的公开窗格 id。 |

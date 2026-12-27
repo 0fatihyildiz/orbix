@@ -499,6 +499,14 @@ fn finish_cli(outcome: io::Result<cli::CommandOutcome>) -> io::Result<()> {
         Ok(cli::CommandOutcome::Handled(code)) => std::process::exit(code),
         Ok(cli::CommandOutcome::NotCli) => Ok(()),
         Err(err) if cli::protocol_mismatch_was_reported(&err) => std::process::exit(1),
+        Err(err) if cli::error_response_was_reported(&err) => {
+            if let Some(response) = cli::error_response_reported(&err) {
+                if let Ok(json) = serde_json::to_string(response) {
+                    eprintln!("{json}");
+                }
+            }
+            std::process::exit(1);
+        }
         Err(err) if cli::server_not_running_was_reported(&err) => {
             if let Some(response) = cli::server_not_running_reported_response(&err) {
                 if let Ok(json) = serde_json::to_string(response) {

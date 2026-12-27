@@ -283,6 +283,7 @@ fn format_record(record: &Record) -> String {
             Some(agent) => format!("pane {pane_id} ({agent})"),
             None => format!("pane {pane_id}"),
         },
+        audit::Actor::Token { token_id } => format!("token {token_id}"),
     };
     let outcome = match (&body.outcome, body.error.as_deref()) {
         (audit::Outcome::Error, Some(code)) => format!("error {code}"),

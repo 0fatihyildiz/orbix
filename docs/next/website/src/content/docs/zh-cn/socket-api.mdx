@@ -111,6 +111,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | 事件 | `events.subscribe`、`events.wait` |
 | 集成 | `integration.install`、`integration.uninstall` |
 | 插件 | `plugin.link`、`plugin.list`、`plugin.unlink`、`plugin.enable`、`plugin.disable`、`plugin.action.list`、`plugin.action.invoke`、`plugin.log.list`、`plugin.pane.open`、`plugin.pane.focus`、`plugin.pane.close` |
+| 令牌 | `token.create`、`token.list`、`token.revoke` |
 
 `agent.wait` 由服务器拥有并由事件驱动。它会固定到已解析的窗格占用者,因此替换后的智能体不能满足该等待。`agent.prompt` 接受可选的 `wait` 对象,其中包含 `until` 和 `timeout_ms`;这样可在一个请求中提交提示并开始等待,避免两个独立调用之间的竞态。如果解析出的智能体已经是 `blocked`,`agent.prompt` 不会发送输入或开始等待,而是返回 `agent_blocked`。
 
@@ -476,6 +477,12 @@ v1 没有 Orbix 管理的插件存储 API。`ORBIX_PLUGIN_CONFIG_DIR` 和 `ORBIX
 ## 权限
 
 每个方法恰好需要一种权限：`read`、`write`、`spawn`、`orchestrate` 或 `manage`。当请求标明了自己来自哪个窗格（信封中的 `caller_pane_id`，或 `agent.spawn`、`agent.inbox`、`agent.send`、`agent.broadcast`、`orchestrate.run`、`pane.current`、`pane.split`、`tab.create`、`workspace.create`、`worktree.create`、`worktree.open` 所携带的 `caller_pane_id`/`from_pane_id` 参数）而该窗格的权限集中没有所需权限时，请求会被 `permission_denied`（`pane <id> lacks grant <grant> for <method>`）拒绝。没有调用者的请求就是用户，可以做任何事。解析出的调用者会在分发前写入方法的参数，因此请求创建的窗格会继承该调用者的权限但不包含 `manage`；`pane.split` 和 `agent.spawn` 上的 `grants` 可进一步收窄，否则以 `grant_escalation`（CLI 退出码 2）失败。`PaneInfo.grants` 和 `AgentInfo.grants` 报告窗格的权限，CLI 的 `agent grants` 打印它们。权限约束智能体，但不是沙箱：调用者是通过 `ORBIX_PANE_ID` 自我声明的。
+
+## API 令牌
+
+`token.create`（`grants`、`name?`、`workspace_id?`、`team?`、`ttl_ms?`）铸造一个令牌，并以 `token_created` 返回一次 `token` 字符串及其 `info`（`id`、`name`、`grants`、`workspace_id`、`team`、`created_at`、`expires_at`、`revoked_at`）；服务器只保存密钥的 SHA-256 摘要。`token.list` 以 `token_list` 返回每个令牌的 `info`，`token.revoke`（`id`）设置 `revoked_at` 并返回 `token_revoked`。三者都需要 `manage` 权限。
+
+客户端在信封的 `auth` 字段中出示令牌。未知、过期或已撤销的令牌返回 `invalid_token`；否则先像窗格一样检查令牌的权限（`token <id> lacks grant <grant> for <method>`），再检查其范围：带 `workspace_id` 的令牌在请求指名另一个工作区时被拒绝，在未指名其工作区的 `workspace.create`、`tab.create`、`worktree.create`、`worktree.open` 上也被拒绝；带 `team` 的令牌在请求指名另一个团队时被拒绝，未指名团队的请求会被写入它的团队，并且只能 `agent.send` 给自己的团队。令牌发出的请求以 `actor: {kind: "token", token_id}` 写入审计日志。
 
 ## Socket 传输
 

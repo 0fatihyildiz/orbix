@@ -37,6 +37,12 @@ Orbix 的安全边界是你的操作系统用户账户。以该用户身份运�
 
 权限不是沙箱。调用者就是设置 `ORBIX_PANE_ID` 的那个进程，取消它的进程又变回了用户。用权限让诚实的智能体待在自己的车道上，隔离则交给 VM 或容器。权限保存在服务器内存中，重启后不会保留。
 
+## API 令牌
+
+`orbix token create --grants … [--workspace ID] [--team TEAM] [--ttl DURATION]` 只打印一次令牌，并只保留其摘要。以 `ORBIX_TOKEN` 发送时，每个请求都会像窗格一样对照令牌的权限以及它的工作区或团队范围进行检查。未知、过期或已撤销的令牌返回 `invalid_token`；超出权限或范围的请求返回 `permission_denied`。创建和撤销令牌需要 `manage`，因此不持有 `manage` 的令牌无法铸造令牌。
+
+令牌是你账户内的持有者凭据：任何能读取你环境的东西都能使用它。补救办法是 `token revoke <id>`。除非远端环境也设置了 `ORBIX_TOKEN`，令牌不会到达 `--machine` 目标。
+
 ## `orbix mcp` 是 stdio 上的 CLI
 
 `orbix mcp` 把 Orbix CLI 作为工具公开给启动它的 MCP 客户端：stdin 和 stdout 上每行一条 JSON-RPC 消息，没有网络监听。它以你的用户身份对着同一个套接字运行，因此凡能在你的账户下启动它的人都能运行每一条 CLI 命令，包括 `agent send-keys` 和 `approvals answer`。只向信任的客户端注册它：客户端配置等同于按键权限。工具调用一次只运行一个，关闭 stdin 会取消正在运行的调用。
