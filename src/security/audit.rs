@@ -127,7 +127,6 @@ pub(crate) struct AuditJournal {
 
 impl AuditJournal {
     /// A journal that records nothing.
-    #[cfg(test)]
     pub(crate) fn disabled() -> Self {
         Self {
             path: None,
@@ -575,6 +574,8 @@ mod tests {
             .begin(&Method::PaneList(Default::default()))
             .is_none());
         let split = crate::api::schema::PaneSplitParams {
+            caller_pane_id: None,
+            grants: Default::default(),
             workspace_id: None,
             target_pane_id: Some("w1-1".into()),
             direction: crate::api::schema::SplitDirection::Down,

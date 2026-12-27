@@ -7,6 +7,7 @@ use crate::cli::agent::bindings;
 use crate::cli::projection::{
     boolean, choices, cli_params, optional_text, parse_choice, Field, Input,
 };
+use crate::security::grants::Grants;
 
 cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -229,9 +230,14 @@ cli_params! {
             .help("Wait for interactive readiness (default: 30000; max: 300000)")),
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub args: Vec<String> => Field::new(Vec::new()).input(bindings::agent_args()),
-        /// The pane the caller runs in; the server splits beside it by default.
+        /// The pane the caller runs in; the server splits beside it by default and
+        /// the new pane inherits its grants without `manage`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        /// Grants for the new pane, a subset of what the caller may give; the
+        /// caller's grants without `manage` when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub grants: Option<Grants> => Field::new(None).input(crate::cli::projection::grants().order(9)),
         /// Team tag applied to the started agent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub team: Option<String> => Field::new(None).input(optional_text("team", "TEAM")
@@ -434,6 +440,9 @@ pub struct AgentInfo {
     pub interactive_ready: bool,
     #[serde(default)]
     pub state_change_seq: u64,
+    /// Grants of the pane hosting the agent; see `PaneInfo.grants`.
+    #[serde(default = "Grants::all")]
+    pub grants: Grants,
     /// The current idle transition completed work, independently of who has viewed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_seq: Option<u64>,

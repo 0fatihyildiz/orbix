@@ -757,6 +757,42 @@
           ],
           "type": "string"
         },
+        "Grant": {
+          "oneOf": [
+            {
+              "const": "read",
+              "description": "List, read, and observe: `*.list`, `*.get`, `pane.read`, `agent.read`,\n`events.*`, `agent.inbox`, and the agent state reports panes send.",
+              "type": "string"
+            },
+            {
+              "const": "write",
+              "description": "Type into panes the caller did not create: `agent.prompt`, `agent.send_keys`,\n`pane.send_text`, `pane.send_keys`, `pane.send_input`.",
+              "type": "string"
+            },
+            {
+              "const": "spawn",
+              "description": "Create panes: `agent.start`, `agent.spawn`, `pane.split`, `tab.create`,\n`workspace.create`, `worktree.create`, `worktree.open`, `plugin.pane.open`.",
+              "type": "string"
+            },
+            {
+              "const": "orchestrate",
+              "description": "Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`.",
+              "type": "string"
+            },
+            {
+              "const": "manage",
+              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, and `token.*`.",
+              "type": "string"
+            }
+          ]
+        },
+        "Grants": {
+          "description": "A set of grants, always sorted in [`Grant::ALL`] order so two equal sets\nserialize identically.",
+          "items": {
+            "$ref": "#/schemas/event/$defs/Grant"
+          },
+          "type": "array"
+        },
         "PaneInfo": {
           "properties": {
             "agent": {
@@ -798,6 +834,17 @@
                 "string",
                 "null"
               ]
+            },
+            "grants": {
+              "$ref": "#/schemas/event/$defs/Grants",
+              "default": [
+                "read",
+                "write",
+                "spawn",
+                "orchestrate",
+                "manage"
+              ],
+              "description": "What a CLI run inside this pane may do through the api. Every grant for a\npane created without pane context; a subset for a pane an agent created."
             },
             "label": {
               "type": [
@@ -1449,7 +1496,7 @@
               "type": "array"
             },
             "caller_pane_id": {
-              "description": "The pane the caller runs in; the server splits beside it by default.",
+              "description": "The pane the caller runs in; the server splits beside it by default and\nthe new pane inherits its grants without `manage`.",
               "type": [
                 "string",
                 "null"
@@ -1474,6 +1521,17 @@
             "focus": {
               "default": false,
               "type": "boolean"
+            },
+            "grants": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/Grants"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Grants for the new pane, a subset of what the caller may give; the\ncaller's grants without `manage` when omitted."
             },
             "kind": {
               "type": "string"
@@ -2360,6 +2418,42 @@
             "match_event"
           ],
           "type": "object"
+        },
+        "Grant": {
+          "oneOf": [
+            {
+              "const": "read",
+              "description": "List, read, and observe: `*.list`, `*.get`, `pane.read`, `agent.read`,\n`events.*`, `agent.inbox`, and the agent state reports panes send.",
+              "type": "string"
+            },
+            {
+              "const": "write",
+              "description": "Type into panes the caller did not create: `agent.prompt`, `agent.send_keys`,\n`pane.send_text`, `pane.send_keys`, `pane.send_input`.",
+              "type": "string"
+            },
+            {
+              "const": "spawn",
+              "description": "Create panes: `agent.start`, `agent.spawn`, `pane.split`, `tab.create`,\n`workspace.create`, `worktree.create`, `worktree.open`, `plugin.pane.open`.",
+              "type": "string"
+            },
+            {
+              "const": "orchestrate",
+              "description": "Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`.",
+              "type": "string"
+            },
+            {
+              "const": "manage",
+              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, and `token.*`.",
+              "type": "string"
+            }
+          ]
+        },
+        "Grants": {
+          "description": "A set of grants, always sorted in [`Grant::ALL`] order so two equal sets\nserialize identically.",
+          "items": {
+            "$ref": "#/schemas/request/$defs/Grant"
+          },
+          "type": "array"
         },
         "IntegrationInstallParams": {
           "properties": {
@@ -3589,6 +3683,13 @@
         },
         "PaneSplitParams": {
           "properties": {
+            "caller_pane_id": {
+              "description": "The pane the request comes from; a pane it creates inherits that\npane's grants without `manage`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "cwd": {
               "type": [
                 "string",
@@ -3607,6 +3708,17 @@
             "focus": {
               "default": false,
               "type": "boolean"
+            },
+            "grants": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/Grants"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Grants for the new pane, a subset of what the caller may give; the\ncaller's grants without `manage` when omitted."
             },
             "ratio": {
               "format": "float",
@@ -4647,6 +4759,13 @@
         },
         "TabCreateParams": {
           "properties": {
+            "caller_pane_id": {
+              "description": "The pane the request comes from; a pane it creates inherits that\npane's grants without `manage`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "cwd": {
               "type": [
                 "string",
@@ -4757,6 +4876,13 @@
         },
         "WorkspaceCreateParams": {
           "properties": {
+            "caller_pane_id": {
+              "description": "The pane the request comes from; a pane it creates inherits that\npane's grants without `manage`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "cwd": {
               "type": [
                 "string",
@@ -4939,6 +5065,13 @@
                 "null"
               ]
             },
+            "caller_pane_id": {
+              "description": "The pane the request comes from; a pane it creates inherits that\npane's grants without `manage`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "cwd": {
               "type": [
                 "string",
@@ -4996,6 +5129,13 @@
         "WorktreeOpenParams": {
           "properties": {
             "branch": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "caller_pane_id": {
+              "description": "The pane the request comes from; a pane it creates inherits that\npane's grants without `manage`.",
               "type": [
                 "string",
                 "null"
@@ -7130,6 +7270,17 @@
                 "null"
               ]
             },
+            "grants": {
+              "$ref": "#/schemas/success_response/$defs/Grants",
+              "default": [
+                "read",
+                "write",
+                "spawn",
+                "orchestrate",
+                "manage"
+              ],
+              "description": "Grants of the pane hosting the agent; see `PaneInfo.grants`."
+            },
             "interactive_ready": {
               "type": "boolean"
             },
@@ -8183,6 +8334,42 @@
           ],
           "type": "string"
         },
+        "Grant": {
+          "oneOf": [
+            {
+              "const": "read",
+              "description": "List, read, and observe: `*.list`, `*.get`, `pane.read`, `agent.read`,\n`events.*`, `agent.inbox`, and the agent state reports panes send.",
+              "type": "string"
+            },
+            {
+              "const": "write",
+              "description": "Type into panes the caller did not create: `agent.prompt`, `agent.send_keys`,\n`pane.send_text`, `pane.send_keys`, `pane.send_input`.",
+              "type": "string"
+            },
+            {
+              "const": "spawn",
+              "description": "Create panes: `agent.start`, `agent.spawn`, `pane.split`, `tab.create`,\n`workspace.create`, `worktree.create`, `worktree.open`, `plugin.pane.open`.",
+              "type": "string"
+            },
+            {
+              "const": "orchestrate",
+              "description": "Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`.",
+              "type": "string"
+            },
+            {
+              "const": "manage",
+              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, and `token.*`.",
+              "type": "string"
+            }
+          ]
+        },
+        "Grants": {
+          "description": "A set of grants, always sorted in [`Grant::ALL`] order so two equal sets\nserialize identically.",
+          "items": {
+            "$ref": "#/schemas/success_response/$defs/Grant"
+          },
+          "type": "array"
+        },
         "InstalledPluginInfo": {
           "properties": {
             "actions": {
@@ -8820,6 +9007,17 @@
                 "string",
                 "null"
               ]
+            },
+            "grants": {
+              "$ref": "#/schemas/success_response/$defs/Grants",
+              "default": [
+                "read",
+                "write",
+                "spawn",
+                "orchestrate",
+                "manage"
+              ],
+              "description": "What a CLI run inside this pane may do through the api. Every grant for a\npane created without pane context; a subset for a pane an agent created."
             },
             "label": {
               "type": [

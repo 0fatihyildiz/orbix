@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cli::pane::bindings as binding;
 use crate::cli::projection::{Field, Input};
+use crate::security::grants::Grants;
 
 use super::agents::AgentSessionInfo;
 use super::common::{AgentStatus, PaneAgentState, ReadFormat, ReadSource, SplitDirection};
@@ -36,6 +37,14 @@ crate::cli::projection::cli_params! {
         pub right_click: PaneRightClickTarget => Field::new(PaneRightClickTarget::Orbix).input(binding::right_click()),
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
         pub env: HashMap<String, String> => Field::new(HashMap::new()).input(binding::environment()),
+        /// The pane the request comes from; a pane it creates inherits that
+        /// pane's grants without `manage`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        /// Grants for the new pane, a subset of what the caller may give; the
+        /// caller's grants without `manage` when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub grants: Option<Grants> => Field::new(None).input(crate::cli::projection::grants().order(9)),
     }
 }
 
@@ -531,6 +540,10 @@ pub struct PaneInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll: Option<PaneScrollInfo>,
     pub revision: u64,
+    /// What a CLI run inside this pane may do through the api. Every grant for a
+    /// pane created without pane context; a subset for a pane an agent created.
+    #[serde(default = "Grants::all")]
+    pub grants: Grants,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

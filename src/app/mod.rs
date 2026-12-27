@@ -111,6 +111,9 @@ pub struct App {
     pub(crate) event_rx: mpsc::Receiver<AppEvent>,
     pub(crate) api_rx: tokio::sync::mpsc::UnboundedReceiver<crate::api::ApiRequestMessage>,
     pub(crate) event_hub: crate::api::EventHub,
+    /// The journal, grant registry, and token store shared with the api socket
+    /// layer; `detached()` until the headless server installs its own.
+    pub(crate) security: crate::security::Security,
     pub(crate) last_focus: Option<(usize, crate::layout::PaneId)>,
     pub(crate) policy: AppPolicy,
     pub(crate) config_diagnostic_deadline: Option<Instant>,
@@ -696,6 +699,7 @@ impl App {
             last_presentation_at: None,
             api_rx,
             event_hub,
+            security: crate::security::Security::detached(),
             last_focus,
             policy,
             render_notify,
@@ -2770,6 +2774,8 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req_pane_split_focus_background_tab".into(),
             method: crate::api::schema::Method::PaneSplit(crate::api::schema::PaneSplitParams {
+                caller_pane_id: None,
+                grants: Default::default(),
                 workspace_id: None,
                 target_pane_id: Some(target_pane_id),
                 direction: crate::api::schema::SplitDirection::Right,
@@ -2817,6 +2823,8 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req_pane_split_ratio".into(),
             method: crate::api::schema::Method::PaneSplit(crate::api::schema::PaneSplitParams {
+                caller_pane_id: None,
+                grants: Default::default(),
                 workspace_id: None,
                 target_pane_id: Some(target_pane_id),
                 direction: crate::api::schema::SplitDirection::Right,
@@ -2907,6 +2915,8 @@ mod tests {
                 id: "req_hidden_split_size".into(),
                 method: crate::api::schema::Method::PaneSplit(
                     crate::api::schema::PaneSplitParams {
+                        caller_pane_id: None,
+                        grants: Default::default(),
                         workspace_id: None,
                         target_pane_id: Some(app.pane_info(ws_idx, root).unwrap().pane_id),
                         direction: crate::api::schema::SplitDirection::Down,
@@ -2949,6 +2959,8 @@ mod tests {
         let response = app.handle_api_request(crate::api::schema::Request {
             id: "req_pane_split_current".into(),
             method: crate::api::schema::Method::PaneSplit(crate::api::schema::PaneSplitParams {
+                caller_pane_id: None,
+                grants: Default::default(),
                 workspace_id: None,
                 target_pane_id: None,
                 direction: crate::api::schema::SplitDirection::Right,

@@ -486,7 +486,12 @@ fn handle_connection_with_stop(
                 event_hub,
                 running,
             )?;
-            record_audit(audit.take(), caller.as_deref(), response.as_deref());
+            record_audit(
+                security,
+                audit.take(),
+                caller.as_deref(),
+                response.as_deref(),
+            );
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
         Method::AgentWait(params) => {
@@ -509,7 +514,12 @@ fn handle_connection_with_stop(
                 event_hub,
                 running,
             )?;
-            record_audit(audit.take(), caller.as_deref(), response.as_deref());
+            record_audit(
+                security,
+                audit.take(),
+                caller.as_deref(),
+                response.as_deref(),
+            );
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
         Method::AgentInbox(params) if params.wait => {
@@ -545,7 +555,7 @@ fn handle_connection_with_stop(
             );
             // Before the write: `server.stop` can end the process as soon as the
             // client has its answer.
-            record_audit(audit.take(), caller.as_deref(), Some(&response));
+            record_audit(security, audit.take(), caller.as_deref(), Some(&response));
             let result = write_text_line_allow_disconnect(&mut stream, &response);
             let _ = response_write_tx.send(());
             match &result {
@@ -566,13 +576,18 @@ fn handle_connection_with_stop(
 
 /// Writes the journal entry for a request whose `response` is known, or that
 /// ended without one because the client disconnected first.
-fn record_audit(audit: Option<PendingRecord>, caller: Option<&str>, response: Option<&str>) {
+fn record_audit(
+    security: &Security,
+    audit: Option<PendingRecord>,
+    caller: Option<&str>,
+    response: Option<&str>,
+) {
     let Some(audit) = audit else {
         return;
     };
     let actor = caller.map_or(Actor::User, |pane_id| Actor::Pane {
+        agent: security.registry().agent_of(pane_id),
         pane_id: pane_id.to_owned(),
-        agent: None,
     });
     match response {
         Some(response) => {
@@ -1256,6 +1271,7 @@ mod tests {
         agent_status: crate::api::schema::AgentStatus,
     ) -> crate::api::schema::PaneInfo {
         crate::api::schema::PaneInfo {
+            grants: Default::default(),
             pane_id: pane_id.into(),
             terminal_id: "term_1".into(),
             workspace_id: "ws_1".into(),

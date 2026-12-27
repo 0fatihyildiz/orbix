@@ -743,7 +743,12 @@ pub(super) fn parse_attach_target(args: &[String], usage: &str) -> Result<(Strin
 pub(super) fn print_response(response: &serde_json::Value) -> std::io::Result<i32> {
     if response.get("error").is_some() {
         eprintln!("{}", serde_json::to_string(response).unwrap());
-        return Ok(1);
+        // Asking for grants the caller may not give is a usage error, not a failure.
+        return Ok(if response["error"]["code"] == "grant_escalation" {
+            2
+        } else {
+            1
+        });
     }
 
     println!("{}", serde_json::to_string(response).unwrap());

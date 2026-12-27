@@ -53,6 +53,7 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
     match operation {
         Operation::List => agent_list(),
         Operation::Kinds(params) => agent_kinds(params.json),
+        Operation::Grants(params) => agent_grants(params),
         Operation::Get(params) => agent_get(params),
         Operation::Focus(params) => agent_focus(params),
         Operation::Read(params) => agent_read(params),
@@ -471,6 +472,49 @@ fn agent_kinds(json: bool) -> std::io::Result<i32> {
             kind.default_model_env.as_deref().unwrap_or("-"),
         );
     }
+    Ok(0)
+}
+
+fn agent_grants(params: bindings::Grants) -> std::io::Result<i32> {
+    let response = super::send_request(&agent_get_request(&params.target, "cli:agent:grants"))?;
+    if response.get("error").is_some() {
+        return super::print_response(&response);
+    }
+    let grants = response["result"]["agent"]["grants"]
+        .as_array()
+        .map(|grants| {
+            grants
+                .iter()
+                .filter_map(|grant| grant.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_else(|| "none".to_string());
+    if params.json {
+        let report = serde_json::json!({
+            "id": "cli:agent:grants",
+            "result": {
+                "type": "grants",
+                "target": params.target,
+                "agent": response["result"]["agent"]["name"],
+                "pane_id": response["result"]["agent"]["pane_id"],
+                "grants": response["result"]["agent"]["grants"],
+            }
+        });
+        println!("{}", serde_json::to_string(&report)?);
+        return Ok(0);
+    }
+    let agent = response["result"]["agent"]["name"]
+        .as_str()
+        .unwrap_or_else(|| {
+            response["result"]["agent"]["pane_id"]
+                .as_str()
+                .unwrap_or("")
+        });
+    println!(
+        "{}\tpane {}\tgrants: {}",
+        agent, response["result"]["agent"]["pane_id"], grants
+    );
     Ok(0)
 }
 

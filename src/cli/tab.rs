@@ -51,6 +51,7 @@ mod tests {
         assert_eq!(
             create,
             TabCreateParams {
+                caller_pane_id: None,
                 workspace_id: None,
                 cwd: None,
                 focus: false,

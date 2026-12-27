@@ -22,14 +22,16 @@ pub(crate) fn system_unix_ms() -> u64 {
 #[derive(Clone)]
 pub struct Security {
     audit: audit::AuditJournal,
+    registry: grants::GrantRegistry,
 }
 
 impl Security {
-    /// In memory only: the journal is disabled.
-    #[cfg(test)]
+    /// In memory only: the journal is disabled and every pane is unrestricted.
+    /// The TUI's own `App` and unit tests get this.
     pub(crate) fn detached() -> Self {
         Self {
             audit: audit::AuditJournal::disabled(),
+            registry: grants::GrantRegistry::default(),
         }
     }
 
@@ -39,11 +41,16 @@ impl Security {
     pub(crate) fn open(state_dir: PathBuf) -> Self {
         Self {
             audit: audit::AuditJournal::open(state_dir.join(audit::JOURNAL_FILE_NAME)),
+            registry: grants::GrantRegistry::default(),
         }
     }
 
     pub(crate) fn audit(&self) -> &audit::AuditJournal {
         &self.audit
+    }
+
+    pub(crate) fn registry(&self) -> &grants::GrantRegistry {
+        &self.registry
     }
 }
 

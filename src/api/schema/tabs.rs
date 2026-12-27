@@ -26,6 +26,10 @@ cli_params! {
     pub struct TabCreateParams => TabCreateProjection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub workspace_id: Option<String> => Field::new(None).input(workspace_option("WORKSPACE_ID").order(0)),
+        /// The pane the request comes from; a pane it creates inherits that
+        /// pane's grants without `manage`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pane_id: Option<String> => Field::new(None::<String>),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub cwd: Option<String> => Field::new(None).input(bindings::optional_text("cwd", "PATH").path().order(1)),
         #[serde(default)]

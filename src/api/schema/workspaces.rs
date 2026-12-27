@@ -12,6 +12,10 @@ cli_params! {
         /// Workspace whose focused pane supplies the `follow` cwd policy.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub source_workspace_id: Option<String> => Field::new(None::<String>),
+        /// The pane the request comes from; a pane it creates inherits that
+        /// pane's grants without `manage`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pane_id: Option<String> => Field::new(None::<String>),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub cwd: Option<String> => Field::new(None)
             .input(bindings::optional_text("cwd", "PATH").path().order(0)),

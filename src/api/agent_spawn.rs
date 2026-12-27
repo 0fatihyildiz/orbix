@@ -37,6 +37,7 @@ pub(crate) fn spawn_agent(
         timeout_ms,
         args,
         caller_pane_id,
+        grants,
         team,
         ..
     } = params;
@@ -56,7 +57,7 @@ pub(crate) fn spawn_agent(
             Ok(pane_id) => Some(pane_id),
             Err(response) => return response,
         },
-        None => pane_id.or(caller_pane_id),
+        None => pane_id.or_else(|| caller_pane_id.clone()),
     };
 
     let split = dispatch(
@@ -71,6 +72,8 @@ pub(crate) fn spawn_agent(
             focus,
             right_click: Default::default(),
             env: Default::default(),
+            caller_pane_id,
+            grants,
         }),
         api_tx,
     );

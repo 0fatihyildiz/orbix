@@ -66,6 +66,7 @@ impl App {
             Ok(agent) => agent,
             Err(err) => return encode_error_body(id, self.agent_rename_error_body(err)),
         };
+        self.track_agent_name(&agent);
 
         encode_success(id, ResponseResult::AgentInfo { agent })
     }
@@ -94,8 +95,19 @@ impl App {
             Ok(started) => started,
             Err(err) => return encode_error_body(id, self.agent_start_error_body(err)),
         };
+        self.track_agent_name(&agent);
 
         encode_success(id, ResponseResult::AgentStarted { agent, argv })
+    }
+
+    /// Keeps the grant registry's agent name for a pane in step, so the audit
+    /// journal can name the agent behind a request from that pane.
+    fn track_agent_name(&self, agent: &crate::api::schema::AgentInfo) {
+        self.security.registry().set_agent(
+            &agent.pane_id,
+            &agent.terminal_id,
+            agent.name.as_deref(),
+        );
     }
 
     pub(crate) fn handle_deferred_agent_api_request(

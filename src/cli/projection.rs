@@ -430,6 +430,18 @@ impl<T> Input<T> {
     }
 }
 
+/// `--grants read,write[,…]`: a subset of `read`, `write`, `spawn`,
+/// `orchestrate`, `manage`.
+pub(crate) fn grants() -> Input<Option<crate::security::grants::Grants>> {
+    Input::value("grants", "GRANTS", |slot, value| {
+        *slot = Some(crate::security::grants::Grants::parse_list(value)?);
+        Ok(())
+    })
+    .configure(|argument| {
+        argument.help("Grants for the new pane, comma-separated: read, write, spawn, orchestrate, manage. Must be a subset of what the caller may give; defaults to the calling pane's grants without manage")
+    })
+}
+
 pub(crate) fn optional_text(name: &'static str, value_name: &'static str) -> Input<Option<String>> {
     Input::value(name, value_name, |slot, value| {
         *slot = Some(value.to_owned());

@@ -188,6 +188,7 @@ impl App {
             repo_name: source.repo_name,
             label: params.label,
             focus: params.focus,
+            caller_pane_id: params.caller_pane_id,
             respond_to,
         };
         let source_checkout_path = api_request.source_checkout_path.clone();
@@ -473,6 +474,19 @@ impl App {
                 }
             };
 
+        if created_workspace {
+            let child_grants = self
+                .security
+                .registry()
+                .child_grants(api.caller_pane_id.as_deref(), None)
+                .unwrap_or_default();
+            let root_pane = self.state.workspaces[ws_idx].tabs[0].root_pane;
+            let terminal_id = self.state.workspaces[ws_idx].tabs[0]
+                .terminal_id(root_pane)
+                .map(|id| id.to_string())
+                .unwrap_or_default();
+            self.register_pane_grants(ws_idx, root_pane, &terminal_id, &child_grants);
+        }
         self.mark_worktree_membership(
             &source,
             ws_idx,

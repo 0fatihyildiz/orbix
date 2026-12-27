@@ -22,6 +22,8 @@ pub struct ApiWorktreeAddRequest {
     pub repo_name: String,
     pub label: Option<String>,
     pub focus: bool,
+    /// The pane the request came from; a workspace it creates inherits its grants.
+    pub caller_pane_id: Option<String>,
     pub respond_to: std::sync::mpsc::Sender<String>,
 }
 

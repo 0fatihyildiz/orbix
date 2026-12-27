@@ -117,6 +117,19 @@ impl App {
                 Err(err) => return encode_error(id, "worktree_open_failed", err.to_string()),
             }
         };
+        if created_workspace || created_source_workspace {
+            let child_grants = self
+                .security
+                .registry()
+                .child_grants(params.caller_pane_id.as_deref(), None)
+                .unwrap_or_default();
+            let root_pane = self.state.workspaces[ws_idx].tabs[0].root_pane;
+            let terminal_id = self.state.workspaces[ws_idx].tabs[0]
+                .terminal_id(root_pane)
+                .map(|id| id.to_string())
+                .unwrap_or_default();
+            self.register_pane_grants(ws_idx, root_pane, &terminal_id, &child_grants);
+        }
         self.mark_worktree_membership(
             &source,
             ws_idx,
@@ -1149,6 +1162,7 @@ mod tests {
                 repo_name: "orbix".into(),
                 label: None,
                 focus: false,
+                caller_pane_id: None,
                 respond_to,
             }),
             result: Ok(()),
@@ -2440,6 +2454,7 @@ mod tests {
             Request {
                 id: "req".into(),
                 method: crate::api::schema::Method::WorktreeCreate(WorktreeCreateParams {
+                    caller_pane_id: None,
                     workspace_id: None,
                     cwd: Some(repo.display().to_string()),
                     branch: Some("worktree/create-remove-in-flight".into()),

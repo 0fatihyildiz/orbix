@@ -486,6 +486,7 @@ fn spawn_worker(
                 request_id,
                 "worktree",
                 Method::WorktreeCreate(WorktreeCreateParams {
+                    caller_pane_id: None,
                     workspace_id: None,
                     cwd: worker.cwd.clone(),
                     branch,
@@ -528,6 +529,7 @@ fn spawn_worker(
             let spawned = crate::api::agent_spawn::spawn_agent(
                 format!("{request_id}:spawn"),
                 AgentSpawnParams {
+                    grants: Default::default(),
                     name: worker.name.clone(),
                     kind: worker.kind.clone(),
                     model: worker.model.clone(),

@@ -48,6 +48,26 @@ impl App {
         let Some((ws_idx, target_pane_id)) = target else {
             return encode_error(id, "pane_not_found", "pane not found");
         };
+        let child_grants = match self
+            .security
+            .registry()
+            .child_grants(params.caller_pane_id.as_deref(), params.grants.as_ref())
+        {
+            Ok(grants) => grants,
+            Err(requested) => {
+                return encode_error(
+                    id,
+                    "grant_escalation",
+                    format!(
+                        "grants {requested} exceed what {} may give",
+                        params
+                            .caller_pane_id
+                            .as_deref()
+                            .map_or("the caller".into(), |caller| format!("pane {caller}"))
+                    ),
+                )
+            }
+        };
         let extra_env = match super::env::normalize_launch_env(params.env) {
             Ok(env) => env,
             Err((code, message)) => return encode_error(id, &code, message),
@@ -123,6 +143,7 @@ impl App {
                 .record_pane_focus_change(previous_focus, ws_idx, new_pane.pane_id);
             self.state.mode = crate::app::Mode::Terminal;
         }
+        let child_terminal_id = new_pane.terminal.id.to_string();
         self.terminal_runtimes
             .insert(new_pane.terminal.id.clone(), new_pane.runtime);
         self.state
@@ -130,6 +151,7 @@ impl App {
         self.state
             .terminals
             .insert(new_pane.terminal.id.clone(), new_pane.terminal);
+        self.register_pane_grants(ws_idx, new_pane.pane_id, &child_terminal_id, &child_grants);
         self.schedule_session_save();
         let pane = self.pane_info(ws_idx, new_pane.pane_id).unwrap();
         self.emit_event(EventEnvelope {
@@ -1288,6 +1310,13 @@ impl App {
         let Some(pane) = self.pane_info(target_ws_idx, moved_pane_id) else {
             return encode_error(id, "pane_move_failed", "moved pane is unavailable");
         };
+        // A moved pane keeps its grants under its new public id; the process inside
+        // it still names the old one, which keeps its entry.
+        if pane.pane_id != previous_pane_id {
+            self.security
+                .registry()
+                .copy(&previous_pane_id, &pane.pane_id, &pane.terminal_id);
+        }
         let source_layout = if closed_workspace_id.is_none() {
             self.parse_tab_id(&previous_tab_id)
                 .and_then(|(ws_idx, tab_idx)| self.pane_layout_snapshot(ws_idx, tab_idx))

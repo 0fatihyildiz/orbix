@@ -337,8 +337,10 @@ impl App {
                 .focused_pane_id()
                 .is_some_and(|focused| focused == pane_id);
         let presentation = terminal.effective_presentation();
+        let public_pane_id = self.public_pane_id(ws_idx, pane_id)?;
+        let grants = self.security.registry().grants_of(&public_pane_id);
         Some(crate::api::schema::PaneInfo {
-            pane_id: self.public_pane_id(ws_idx, pane_id)?,
+            pane_id: public_pane_id,
             terminal_id: terminal.id.to_string(),
             workspace_id: self.public_workspace_id(ws_idx),
             tab_id: self.public_tab_id(ws_idx, tab_idx)?,
@@ -362,7 +364,30 @@ impl App {
             agent_session: terminal_agent_session_info(terminal),
             scroll: None,
             revision: terminal.revision,
+            grants,
         })
+    }
+
+    /// Records a new pane's grants under its public id, after its terminal is in
+    /// `terminals`, and forgets entries whose terminal is gone.
+    pub(super) fn register_pane_grants(
+        &self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        terminal_id: &str,
+        grants: &crate::security::grants::Grants,
+    ) {
+        let registry = self.security.registry();
+        let live: std::collections::HashSet<String> = self
+            .state
+            .terminals
+            .keys()
+            .map(crate::terminal::TerminalId::to_string)
+            .collect();
+        registry.retain_live(|terminal_id| live.contains(terminal_id));
+        if let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) {
+            registry.register(&public_pane_id, terminal_id, grants);
+        }
     }
 
     pub(super) fn lookup_runtime(

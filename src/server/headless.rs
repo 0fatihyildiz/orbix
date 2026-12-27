@@ -328,6 +328,8 @@ impl HeadlessServer {
         server_stop: ServerStop,
     ) -> io::Result<Self> {
         let should_quit = server_stop.flag().clone();
+        let mut app = app;
+        app.security = security.clone();
         let client_path = client_socket_path();
         prepare_socket_path(&client_path)?;
 

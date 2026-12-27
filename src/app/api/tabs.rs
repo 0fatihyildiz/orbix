@@ -51,7 +51,13 @@ impl App {
             focus,
             label,
             env,
+            caller_pane_id,
         } = params;
+        let child_grants = self
+            .security
+            .registry()
+            .child_grants(caller_pane_id.as_deref(), None)
+            .unwrap_or_default();
         let ws_idx = if let Some(workspace_id) = workspace_id {
             let Some(ws_idx) = self.parse_workspace_id(&workspace_id) else {
                 return workspace_not_found(id, &workspace_id);
@@ -93,8 +99,11 @@ impl App {
             });
         match result {
             Ok((tab_idx, terminal, runtime)) => {
+                let child_terminal_id = terminal.id.to_string();
                 self.terminal_runtimes.insert(terminal.id.clone(), runtime);
                 self.state.terminals.insert(terminal.id.clone(), terminal);
+                let root_pane = self.state.workspaces[ws_idx].tabs[tab_idx].root_pane;
+                self.register_pane_grants(ws_idx, root_pane, &child_terminal_id, &child_grants);
                 self.state.remove_alias_shadowed_by_new_pane(
                     self.state.workspaces[ws_idx].tabs[tab_idx].root_pane,
                 );
@@ -460,6 +469,7 @@ mod tests {
         let response = app.handle_tab_create(
             "req".into(),
             TabCreateParams {
+                caller_pane_id: None,
                 workspace_id: None,
                 cwd: None,
                 focus: false,

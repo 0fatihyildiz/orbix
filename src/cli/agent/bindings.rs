@@ -263,9 +263,23 @@ cli_projection! {
     }
 }
 
+/// `orbix agent grants <target> [--json]`: the grants of the pane hosting an agent.
+pub(crate) struct Grants {
+    pub(crate) target: String,
+    pub(crate) json: bool,
+}
+
+cli_projection! {
+    GrantsProjection for Grants {
+        target => Field::new(String::new()).input(target()),
+        json => Field::new(false).input(Input::flag("json", |slot, _| { *slot = true; Ok(()) })),
+    }
+}
+
 pub(crate) enum Operation {
     List,
     Kinds(Kinds),
+    Grants(Grants),
     Get(AgentTarget),
     Focus(AgentTarget),
     Read(AgentReadParams),
@@ -295,6 +309,9 @@ pub(crate) fn command() -> Command {
         .subcommand(leaf("kinds", KindsProjection::arguments(), "List supported agent kinds with their model flags")
             .after_help("Text columns: kind, executable, model flag, default model environment."))
         .subcommand(leaf("get", TargetProjection::arguments(), "Show an agent"))
+        .subcommand(leaf("grants", GrantsProjection::arguments(), "Show the api grants of an agent's pane")
+            .override_usage("orbix agent grants <TARGET> [--json]")
+            .after_help("Every grant for a pane created without pane context; a subset for a pane an agent created. Grants contain agents, they do not sandbox them: anything running as your user can drop ORBIX_PANE_ID and get every grant."))
         .subcommand(leaf("focus", TargetProjection::arguments(), "Focus an agent"))
         .subcommand(leaf("read", AgentReadProjection::arguments(), "Read agent terminal output")
             .override_usage("orbix agent read <TARGET> [OPTIONS]"))
@@ -340,6 +357,7 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
     Ok(match name {
         "list" => Operation::List,
         "kinds" => Operation::Kinds(KindsProjection::from_matches(matches)?),
+        "grants" => Operation::Grants(GrantsProjection::from_matches(matches)?),
         "get" => Operation::Get(TargetProjection::from_matches(matches)?),
         "focus" => Operation::Focus(TargetProjection::from_matches(matches)?),
         "read" => {
