@@ -282,7 +282,10 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
     let pinned_terminal_id = pane_terminal_id(&pane_id)?;
     let mut retry_deadline = None;
     let mut previous_busy_response = None;
-    let mut response = loop {
+    // The wait deadline is measured from the request, like the server's own startup
+    // deadline: the server forgets a name whose launch timed out, so this side has to
+    // reach its deadline first and answer `timeout`, never a lost name.
+    let (mut response, startup_deadline) = loop {
         if let Some(previous_busy_response) = previous_busy_response.as_ref() {
             let retry_expired = retry_deadline.is_some_and(|deadline| Instant::now() >= deadline);
             if retry_expired
@@ -293,6 +296,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
             }
         }
 
+        let startup_deadline = Instant::now().checked_add(timeout);
         let response = super::send_request(&Request {
             id: "cli:agent:start".into(),
             method: Method::AgentStart(AgentStartParams {
@@ -307,7 +311,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
             }),
         })?;
         if response.get("error").is_none() {
-            break response;
+            break (response, startup_deadline);
         }
         if response["error"]["code"].as_str() != Some("agent_pane_busy")
             || !retryable_timeout
@@ -346,7 +350,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
     let waited = wait_for_named_agent(
         &name,
         &pane_id,
-        timeout,
+        startup_deadline,
         &expected_kind,
         expected_terminal_id,
     );
@@ -374,6 +378,8 @@ fn agent_spawn(params: AgentSpawnParams) -> std::io::Result<i32> {
     let prompt = params.prompt.clone().filter(|prompt| !prompt.is_empty());
     let wait_for_prompt = params.wait && prompt.is_some();
     let name = params.name.clone();
+    // Measured from the request, as for `agent start`: before the server's own deadline.
+    let deadline = Instant::now().checked_add(timeout);
     let mut response = super::send_request(&Request {
         id: "cli:agent:spawn".into(),
         method: Method::AgentSpawn(params),
@@ -395,7 +401,8 @@ fn agent_spawn(params: AgentSpawnParams) -> std::io::Result<i32> {
             "agent spawn response did not include terminal_id",
         ));
     };
-    let agent = match wait_for_named_agent(&name, &pane_id, timeout, &expected_kind, &terminal_id) {
+    let agent = match wait_for_named_agent(&name, &pane_id, deadline, &expected_kind, &terminal_id)
+    {
         Ok(Ok(agent)) => agent,
         Ok(Err(error)) => {
             // Only a blocked-at-startup agent keeps its pane (and its name); any other
@@ -614,14 +621,16 @@ fn agent_wait(params: AgentWaitParams) -> std::io::Result<i32> {
     })?)
 }
 
+/// Polls the started agent until it is ready, its launch fails, or `deadline` passes.
+/// `deadline` is measured from the request that started the launch, so it passes
+/// before the server's matching startup deadline does.
 fn wait_for_named_agent(
     name: &str,
     fallback_pane_id: &str,
-    timeout: Duration,
+    deadline: Option<Instant>,
     expected_kind: &str,
     expected_terminal_id: &str,
 ) -> std::io::Result<Result<serde_json::Value, serde_json::Value>> {
-    let deadline = Instant::now().checked_add(timeout);
     let mut first_poll = true;
     loop {
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -685,6 +694,15 @@ fn wait_for_named_agent(
                 _ => None,
             }
         };
+        if let Some(Err(error)) = &outcome {
+            // The server drops the name once its startup deadline passes. A name lost
+            // after our own deadline is that timeout reaching us late, not a replaced
+            // occupant: report the timeout the caller asked for.
+            let name_lost = error["error"]["code"].as_str() == Some("agent_name_not_found");
+            if name_lost && deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                return Ok(Err(agent_wait_timeout()));
+            }
+        }
         if let Some(outcome) = outcome {
             return Ok(outcome);
         }
