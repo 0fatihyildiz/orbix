@@ -437,6 +437,12 @@ fn handle_connection_with_stop(
         },
         None => caller::resolve(security, &context, &request.method),
     };
+    // A message may not state its sender; refused before anything is stored or sent.
+    if let Err(message) = caller::validate_message_origin(&request.method) {
+        let response = error_response_json(request.id.clone(), "message_origin_invalid", message);
+        record_audit(security, audit.take(), caller.as_ref(), Some(&response));
+        return write_text_line_allow_disconnect(&mut stream, &response);
+    }
     if let Some(caller) = &caller {
         if let Err(message) = caller::check(caller, &request.method) {
             let response = error_response_json(request.id.clone(), "permission_denied", message);
@@ -456,6 +462,7 @@ fn handle_connection_with_stop(
         // The app inherits grants from the pane that was checked here, and a
         // team-scoped token's request is narrowed to its team.
         caller::stamp(&mut request.method, Some(caller));
+        caller::stamp_sender_kind(&mut request.method, Some(caller));
         caller::stamp_scope(&mut request.method, caller);
     }
 

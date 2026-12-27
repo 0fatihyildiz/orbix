@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::api::schema::AgentMessage;
+use crate::api::schema::{AgentMessage, AgentSenderKind};
 
 /// Oldest messages are dropped first once an inbox holds this many.
 pub(crate) const AGENT_INBOX_CAPACITY: usize = 200;
@@ -77,10 +77,12 @@ pub(crate) struct AgentInboxes {
 
 impl AgentInboxes {
     /// Stores a message for `key` and returns the stored copy with its server-assigned id.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn push(
         &mut self,
         key: &str,
         from: String,
+        sender_kind: AgentSenderKind,
         to: String,
         body: String,
         ts: u64,
@@ -91,6 +93,7 @@ impl AgentInboxes {
         let message = AgentMessage {
             id: format!("m{}", self.next_message_id),
             from,
+            sender_kind,
             to,
             body,
             ts,
@@ -131,6 +134,7 @@ mod tests {
         inboxes.push(
             key,
             "lead".into(),
+            AgentSenderKind::Agent,
             "worker".into(),
             body.into(),
             1,
@@ -145,6 +149,7 @@ mod tests {
         inboxes.push(
             "term",
             "lead".into(),
+            AgentSenderKind::Agent,
             "worker".into(),
             "note".into(),
             1,

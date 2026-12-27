@@ -9,11 +9,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::api::agent_spawn::{dispatch, encode_error, encode_success, start_agent_in_pane};
 use crate::api::schema::{
-    AgentDelivery, AgentInboxParams, AgentReadParams, AgentSendParams, AgentSpawnParams,
-    AgentStartParams, AgentStatus, ErrorBody, Method, OrchestrateLayout, OrchestrateReportWorkers,
-    OrchestrateRun, OrchestrateRunParams, OrchestrateStatus, OrchestrateTarget, OrchestrateWorker,
-    OrchestrateWorkerReport, OrchestrateWorkerSpec, OrchestrateWorktree, PaneTarget, ReadFormat,
-    ReadSource, ResponseResult, SplitDirection, WorktreeCreateParams,
+    AgentDelivery, AgentInboxParams, AgentMessageMode, AgentReadParams, AgentSendParams,
+    AgentSpawnParams, AgentStartParams, AgentStatus, ErrorBody, Method, OrchestrateLayout,
+    OrchestrateReportWorkers, OrchestrateRun, OrchestrateRunParams, OrchestrateStatus,
+    OrchestrateTarget, OrchestrateWorker, OrchestrateWorkerReport, OrchestrateWorkerSpec,
+    OrchestrateWorktree, PaneTarget, ReadFormat, ReadSource, ResponseResult, SplitDirection,
+    WorktreeCreateParams,
 };
 use crate::api::ApiRequestSender;
 use crate::app::agents::valid_agent_team;
@@ -297,6 +298,9 @@ fn execute(
                         interrupt: false,
                         wait: false,
                         timeout_ms: None,
+                        mode: AgentMessageMode::Queue,
+                        from_user: None,
+                        sender_kind: None,
                     }),
                     api_tx,
                 );

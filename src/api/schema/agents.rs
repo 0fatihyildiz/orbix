@@ -291,6 +291,9 @@ pub struct AgentMessage {
     pub id: String,
     /// Sender identity: the sender's agent name, its pane id, or `user`.
     pub from: String,
+    /// Who the sender is, as the server derived it from the authenticated caller.
+    #[serde(default)]
+    pub sender_kind: AgentSenderKind,
     /// Recipient identity: agent name, pane id, or `user`.
     pub to: String,
     pub body: String,
@@ -300,6 +303,38 @@ pub struct AgentMessage {
     pub injected: bool,
     /// The recipient listed it with `agent inbox`.
     pub read: bool,
+}
+
+/// How a message reaches its recipient.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentMessageMode {
+    /// Store the message and submit it when the recipient settles.
+    #[default]
+    Queue,
+    /// Deliver through the recipient's own hook surface. A kind without one
+    /// refuses with `agent_hook_unsupported` and nothing is stored.
+    Hook,
+    /// Hook a `working` recipient now; otherwise queue.
+    Steer,
+}
+
+/// Who a message came from, derived by the server from the authenticated caller
+/// and never taken from the request.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentSenderKind {
+    /// A CLI run by the human, the TUI, or a plain shell pane.
+    #[default]
+    User,
+    /// A pane that hosts an agent.
+    Agent,
+    /// A scoped api token.
+    Token,
 }
 
 /// What happened to a message right after `agent.send` stored it.
@@ -329,6 +364,17 @@ cli_params! {
             .configure(|arg| arg.help("Only agents tagged with this team"))),
         #[serde(default)]
         pub inject: bool => Field::new(true).input(boolean("no-inject", false)),
+        /// How the message reaches every recipient; `queue` by default.
+        #[serde(default)]
+        pub mode: AgentMessageMode => Field::new(AgentMessageMode::Queue).input(bindings::mode()),
+        /// Always refused with `message_origin_invalid`: the sender is derived from
+        /// the caller, never stated by the request.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub from_user: Option<bool> => Field::new(None::<bool>),
+        /// Set by the api layer from the authenticated caller (`pane` or `token`);
+        /// a request that states it is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sender_kind: Option<String> => Field::new(None::<String>),
         #[serde(default, skip_serializing_if = "super::is_false")]
         pub interrupt: bool => Field::new(false).input(boolean("interrupt", true)),
     }
@@ -392,6 +438,17 @@ cli_params! {
         pub timeout_ms: Option<u64> => Field::new(None).input(
             bindings::timeout().configure(|arg| arg.requires("wait")),
         ),
+        /// How the message reaches the recipient; `queue` by default.
+        #[serde(default)]
+        pub mode: AgentMessageMode => Field::new(AgentMessageMode::Queue).input(bindings::mode()),
+        /// Always refused with `message_origin_invalid`: the sender is derived from
+        /// the caller, never stated by the request.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub from_user: Option<bool> => Field::new(None::<bool>),
+        /// Set by the api layer from the authenticated caller (`pane` or `token`);
+        /// a request that states it is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sender_kind: Option<String> => Field::new(None::<String>),
     }
 }
 

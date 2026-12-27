@@ -128,6 +128,41 @@ pub(crate) fn param_caller_pane_id(method: &Method) -> Option<&str> {
     }
 }
 
+/// A message may not state who sent it: `from_user` or a `sender_kind` in the
+/// request is refused, because the sender is derived from the authenticated
+/// caller. Nothing is stored or sent for a refused request.
+pub(crate) fn validate_message_origin(method: &Method) -> Result<(), String> {
+    let states_origin = match method {
+        Method::AgentSend(params) => params.from_user.is_some() || params.sender_kind.is_some(),
+        Method::AgentBroadcast(params) => {
+            params.from_user.is_some() || params.sender_kind.is_some()
+        }
+        _ => false,
+    };
+    if states_origin {
+        return Err(format!(
+            "{} must not state its sender; it is derived from the caller",
+            crate::api::api_method_name(method)
+        ));
+    }
+    Ok(())
+}
+
+/// Records in a message request that the api layer authenticated a token, as
+/// `token:<id>`: only the api layer knows that, so only it can say so. A pane
+/// caller needs no stamp; the app reads the agent from the caller pane itself.
+pub(crate) fn stamp_sender_kind(method: &mut Method, caller: Option<&Caller>) {
+    let kind = match caller {
+        Some(Caller::Token(token)) => format!("token:{}", token.id),
+        _ => return,
+    };
+    match method {
+        Method::AgentSend(params) => params.sender_kind = Some(kind),
+        Method::AgentBroadcast(params) => params.sender_kind = Some(kind),
+        _ => {}
+    }
+}
+
 /// Writes the resolved pane into every caller parameter the method has, so the
 /// app inherits grants from the pane the api layer checked, whichever way the
 /// client spelled it. A token names no pane and writes nothing.
@@ -482,5 +517,69 @@ mod tests {
             None
         );
         assert_eq!(workspace_of_id("reviewer"), None);
+    }
+
+    #[test]
+    fn a_message_may_not_state_its_sender() {
+        let mut send = sample_request("agent.send");
+        assert!(validate_message_origin(&send.method).is_ok());
+        if let Method::AgentSend(params) = &mut send.method {
+            params.from_user = Some(true);
+        }
+        assert!(validate_message_origin(&send.method)
+            .unwrap_err()
+            .contains("agent.send"));
+        if let Method::AgentSend(params) = &mut send.method {
+            params.from_user = None;
+            params.sender_kind = Some("user".into());
+        }
+        assert!(validate_message_origin(&send.method).is_err());
+        let mut broadcast = sample_request("agent.broadcast");
+        if let Method::AgentBroadcast(params) = &mut broadcast.method {
+            params.sender_kind = Some("token:t1".into());
+        }
+        assert!(validate_message_origin(&broadcast.method).is_err());
+        assert!(validate_message_origin(&sample_request("agent.inbox").method).is_ok());
+    }
+
+    #[test]
+    fn the_sender_kind_is_stamped_from_the_authenticated_caller() {
+        let pane = Caller::Pane {
+            pane_id: "w7-1".into(),
+            grants: Grants::all(),
+        };
+        let mut send = sample_request("agent.send");
+        stamp_sender_kind(&mut send.method, Some(&pane));
+        let Method::AgentSend(params) = &send.method else {
+            panic!()
+        };
+        assert_eq!(
+            params.sender_kind, None,
+            "a pane is read from the caller pane, not stamped"
+        );
+        let mut send = sample_request("agent.send");
+        stamp_sender_kind(&mut send.method, Some(&token(&[Grant::Write], None, None)));
+        assert_eq!(
+            params_of(&send.method)["sender_kind"],
+            serde_json::json!("token:tabc")
+        );
+        let mut broadcast = sample_request("agent.broadcast");
+        stamp_sender_kind(
+            &mut broadcast.method,
+            Some(&token(&[Grant::Orchestrate], None, None)),
+        );
+        let Method::AgentBroadcast(params) = &broadcast.method else {
+            panic!()
+        };
+        assert_eq!(params.sender_kind.as_deref(), Some("token:tabc"));
+        let mut send = sample_request("agent.send");
+        stamp_sender_kind(&mut send.method, None);
+        let Method::AgentSend(params) = &send.method else {
+            panic!()
+        };
+        assert_eq!(
+            params.sender_kind, None,
+            "the human is derived, not stamped"
+        );
     }
 }

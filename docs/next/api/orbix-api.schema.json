@@ -1418,12 +1418,31 @@
                 "null"
               ]
             },
+            "from_user": {
+              "description": "Always refused with `message_origin_invalid`: the sender is derived from\nthe caller, never stated by the request.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "inject": {
               "default": false,
               "type": "boolean"
             },
             "interrupt": {
               "type": "boolean"
+            },
+            "mode": {
+              "$ref": "#/schemas/request/$defs/AgentMessageMode",
+              "default": "queue",
+              "description": "How the message reaches every recipient; `queue` by default."
+            },
+            "sender_kind": {
+              "description": "Set by the api layer from the authenticated caller (`pane` or `token`);\na request that states it is refused.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "team": {
               "description": "Restrict recipients to this team.",
@@ -1466,6 +1485,26 @@
             }
           },
           "type": "object"
+        },
+        "AgentMessageMode": {
+          "description": "How a message reaches its recipient.",
+          "oneOf": [
+            {
+              "const": "queue",
+              "description": "Store the message and submit it when the recipient settles.",
+              "type": "string"
+            },
+            {
+              "const": "hook",
+              "description": "Deliver through the recipient's own hook surface. A kind without one\nrefuses with `agent_hook_unsupported` and nothing is stored.",
+              "type": "string"
+            },
+            {
+              "const": "steer",
+              "description": "Hook a `working` recipient now; otherwise queue.",
+              "type": "string"
+            }
+          ]
         },
         "AgentPromptParams": {
           "properties": {
@@ -1586,12 +1625,31 @@
                 "null"
               ]
             },
+            "from_user": {
+              "description": "Always refused with `message_origin_invalid`: the sender is derived from\nthe caller, never stated by the request.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "inject": {
               "default": false,
               "type": "boolean"
             },
             "interrupt": {
               "type": "boolean"
+            },
+            "mode": {
+              "$ref": "#/schemas/request/$defs/AgentMessageMode",
+              "default": "queue",
+              "description": "How the message reaches the recipient; `queue` by default."
+            },
+            "sender_kind": {
+              "description": "Set by the api layer from the authenticated caller (`pane` or `token`);\na request that states it is refused.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "team": {
               "type": "boolean"
@@ -8017,6 +8075,11 @@
               "description": "The recipient listed it with `agent inbox`.",
               "type": "boolean"
             },
+            "sender_kind": {
+              "$ref": "#/schemas/success_response/$defs/AgentSenderKind",
+              "default": "user",
+              "description": "Who the sender is, as the server derived it from the authenticated caller."
+            },
             "to": {
               "description": "Recipient identity: agent name, pane id, or `user`.",
               "type": "string"
@@ -8094,6 +8157,26 @@
             "ok"
           ],
           "type": "object"
+        },
+        "AgentSenderKind": {
+          "description": "Who a message came from, derived by the server from the authenticated caller\nand never taken from the request.",
+          "oneOf": [
+            {
+              "const": "user",
+              "description": "A CLI run by the human, the TUI, or a plain shell pane.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A pane that hosts an agent.",
+              "type": "string"
+            },
+            {
+              "const": "token",
+              "description": "A scoped api token.",
+              "type": "string"
+            }
+          ]
         },
         "AgentSessionInfo": {
           "properties": {

@@ -493,12 +493,25 @@ pub(crate) fn assert_choices_cover_api_enum<T: serde::Serialize + schemars::Json
 ) {
     use std::collections::BTreeSet;
     let schema = serde_json::to_value(schemars::schema_for!(T)).expect("enum schema");
-    let api: BTreeSet<String> = schema["enum"]
-        .as_array()
-        .expect("unit enum schema")
-        .iter()
-        .map(|value| value.as_str().expect("string enum value").to_owned())
-        .collect();
+    // Variants without documentation render as `enum`; documented ones as `oneOf`
+    // branches with a `const`.
+    let api: BTreeSet<String> = match schema["enum"].as_array() {
+        Some(values) => values
+            .iter()
+            .map(|value| value.as_str().expect("string enum value").to_owned())
+            .collect(),
+        None => schema["oneOf"]
+            .as_array()
+            .expect("unit enum schema")
+            .iter()
+            .map(|branch| {
+                branch["const"]
+                    .as_str()
+                    .expect("string enum value")
+                    .to_owned()
+            })
+            .collect(),
+    };
     let cli: BTreeSet<String> = table
         .iter()
         .map(|choice| {

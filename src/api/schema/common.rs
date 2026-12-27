@@ -128,6 +128,12 @@ pub enum ReadFormat {
     Ansi,
 }
 
+pub(crate) const MESSAGE_MODES: &[crate::cli::projection::Choice<super::AgentMessageMode>] = &[
+    crate::cli::projection::Choice::new("queue", super::AgentMessageMode::Queue),
+    crate::cli::projection::Choice::new("hook", super::AgentMessageMode::Hook),
+    crate::cli::projection::Choice::new("steer", super::AgentMessageMode::Steer),
+];
+
 pub(crate) const READ_FORMATS: &[crate::cli::projection::Choice<ReadFormat>] = &[
     crate::cli::projection::Choice::new("text", ReadFormat::Text),
     crate::cli::projection::Choice::new("ansi", ReadFormat::Ansi),
