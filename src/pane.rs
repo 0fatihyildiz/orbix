@@ -1577,9 +1577,53 @@ pub struct PaneRuntime {
     preserve_processes_on_drop: bool,
     /// Every byte the PTY emitted, bounded by `[scrollback] max_bytes`.
     scrollback: Arc<crate::scrollback::ScrollbackRing>,
+    /// The opt-in asciinema recorder, while one records this pane.
+    recorder: Arc<Mutex<Option<crate::recording::Recorder>>>,
+    /// What the pane runs, for the cast header.
+    launch: PaneLaunch,
     // Task handles for deterministic shutdown
     compression: TerminalCompressionTask,
     detect_handle: Option<tokio::task::AbortHandle>,
+}
+
+/// The program a pane was spawned with and the environment a cast header names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PaneLaunch {
+    pub command: String,
+    pub shell: Option<String>,
+    pub term: Option<String>,
+}
+
+impl PaneLaunch {
+    fn from_command(cmd: &CommandBuilder) -> Self {
+        Self {
+            command: cmd
+                .get_argv()
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" "),
+            shell: cmd
+                .get_env("SHELL")
+                .map(|value| value.to_string_lossy().into_owned()),
+            term: cmd
+                .get_env("TERM")
+                .map(|value| value.to_string_lossy().into_owned()),
+        }
+    }
+
+    /// A pane imported from a previous server, whose command is unknown.
+    fn imported() -> Self {
+        Self {
+            command: String::new(),
+            shell: std::env::var("SHELL").ok(),
+            term: Some(PANE_TERM.to_owned()),
+        }
+    }
+
+    pub(crate) fn cast_command(&self) -> Option<&str> {
+        (!self.command.is_empty()).then_some(self.command.as_str())
+    }
 }
 
 enum PaneRuntimeIo {
@@ -2253,6 +2297,14 @@ fn usable_reported_cwd(cwd: std::path::PathBuf) -> Option<std::path::PathBuf> {
     (cwd.is_absolute() && cwd.is_dir()).then_some(cwd)
 }
 
+fn record_output(recorder: &Arc<Mutex<Option<crate::recording::Recorder>>>, bytes: &[u8]) {
+    if let Ok(recorder) = recorder.lock() {
+        if let Some(recorder) = recorder.as_ref() {
+            recorder.output(bytes);
+        }
+    }
+}
+
 fn publish_terminal_bells(pane_id: PaneId, count: u16, events: &mpsc::Sender<AppEvent>) {
     if count == 0 {
         return;
@@ -2642,6 +2694,7 @@ impl PaneRuntime {
         let detection_content_seq = Arc::new(AtomicU64::new(0));
 
         let scrollback = Arc::new(crate::scrollback::ScrollbackRing::for_current_config());
+        let recorder = Arc::new(Mutex::new(None));
         let io = {
             let terminal = terminal.clone();
             let response_writer = response_tx.clone();
@@ -2657,8 +2710,10 @@ impl PaneRuntime {
             let rt = tokio::runtime::Handle::current();
             let delay_rt = rt.clone();
             let scrollback = scrollback.clone();
+            let read_recorder = recorder.clone();
             let on_read = Box::new(move |bytes: &[u8]| {
                 scrollback.append(bytes);
+                record_output(&read_recorder, bytes);
                 let _content_write_guard = match content_write_lock.lock() {
                     Ok(guard) => guard,
                     Err(poisoned) => poisoned.into_inner(),
@@ -2764,6 +2819,8 @@ impl PaneRuntime {
             pending_release,
             preserve_processes_on_drop: true,
             scrollback,
+            recorder,
+            launch: PaneLaunch::imported(),
             compression,
             detect_handle: Some(detect_handle),
         })
@@ -2789,6 +2846,7 @@ impl PaneRuntime {
         crate::logging::pane_spawn_started(pane_id.raw(), rows, cols, scrollback_limit_bytes);
         // Every pane gets its own OSC 7577 token, replacing any token Orbix itself inherited.
         let mut cmd = cmd;
+        let launch = PaneLaunch::from_command(&cmd);
         let resume_token = crate::resume_hint::generate_token();
         if let Some(token) = &resume_token {
             cmd.env(crate::resume_hint::TOKEN_ENV_VAR, token);
@@ -2865,6 +2923,7 @@ impl PaneRuntime {
         }
 
         let scrollback = Arc::new(crate::scrollback::ScrollbackRing::for_current_config());
+        let recorder = Arc::new(Mutex::new(None));
         let io = {
             let terminal = terminal.clone();
             let response_writer = response_tx.clone();
@@ -2879,8 +2938,10 @@ impl PaneRuntime {
             let compression_wake = compression.notifier();
             let rt = tokio::runtime::Handle::current();
             let scrollback = scrollback.clone();
+            let read_recorder = recorder.clone();
             let on_read = Box::new(move |bytes: &[u8]| {
                 scrollback.append(bytes);
+                record_output(&read_recorder, bytes);
                 let _content_write_guard = match content_write_lock.lock() {
                     Ok(guard) => guard,
                     Err(poisoned) => poisoned.into_inner(),
@@ -3403,6 +3464,8 @@ impl PaneRuntime {
             pending_release,
             preserve_processes_on_drop: false,
             scrollback,
+            recorder,
+            launch,
             compression,
             detect_handle,
         })
@@ -3411,6 +3474,50 @@ impl PaneRuntime {
     /// The raw-output ring of this pane, addressed by byte offset.
     pub(crate) fn scrollback(&self) -> &crate::scrollback::ScrollbackRing {
         &self.scrollback
+    }
+
+    /// What this pane runs, for a cast header.
+    pub(crate) fn launch(&self) -> &PaneLaunch {
+        &self.launch
+    }
+
+    /// The recording attached to this pane, if any.
+    pub(crate) fn recording(&self) -> Option<crate::recording::RecordingStatus> {
+        let recorder = self.recorder.lock().ok()?;
+        recorder.as_ref().map(crate::recording::Recorder::status)
+    }
+
+    /// Starts recording this pane, replacing any recording already attached.
+    pub(crate) fn start_recording(
+        &self,
+        options: crate::recording::RecorderOptions,
+    ) -> std::io::Result<crate::recording::RecordingStatus> {
+        let recorder = crate::recording::Recorder::start(options)?;
+        let status = recorder.status();
+        let previous = self
+            .recorder
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(recorder);
+        drop(previous);
+        Ok(status)
+    }
+
+    pub(crate) fn stop_recording(&self) -> Option<crate::recording::RecordingStatus> {
+        // Take under one lock: `Recorder::stop` waits for the writer, and the
+        // pane's reader takes the same lock for every read.
+        let taken = self.recorder.lock().ok().and_then(|mut slot| slot.take());
+        taken.map(crate::recording::Recorder::stop)
+    }
+
+    fn record_input(&self, bytes: &[u8]) {
+        let Ok(recorder) = self.recorder.lock() else {
+            return;
+        };
+        match recorder.as_ref() {
+            Some(recorder) if recorder.records_input() => recorder.input(bytes),
+            _ => {}
+        }
     }
 
     pub fn begin_graceful_release(&self, agent: Agent) {
@@ -3490,6 +3597,11 @@ impl PaneRuntime {
             cell_height_px,
             terminal_responses,
         );
+        if let Ok(recorder) = self.recorder.lock() {
+            if let Some(recorder) = recorder.as_ref() {
+                recorder.resize(cols, rows);
+            }
+        }
     }
 
     #[cfg(unix)]
@@ -3796,6 +3908,7 @@ impl PaneRuntime {
     }
 
     pub fn try_send_bytes(&self, bytes: Bytes) -> Result<(), mpsc::error::TrySendError<Bytes>> {
+        self.record_input(&bytes);
         self.io.try_send_bytes(bytes)
     }
 
@@ -3821,6 +3934,8 @@ impl PaneRuntime {
         delay: std::time::Duration,
         deadline: Option<std::time::Instant>,
     ) -> std::io::Result<std::sync::mpsc::Receiver<std::io::Result<()>>> {
+        self.record_input(&text);
+        self.record_input(&enter);
         self.io
             .queue_user_input_submission(text, enter, delay, deadline)
     }
@@ -3848,7 +3963,8 @@ impl PaneRuntime {
         let Ok(bytes) = crate::ghostty::encode_focus(event) else {
             return false;
         };
-        if let Err(err) = self.try_send_bytes(Bytes::from(bytes)) {
+        // Focus reports are Orbix's, not the user's typing; keep them out of casts.
+        if let Err(err) = self.io.try_send_bytes(Bytes::from(bytes)) {
             warn!(err = %err, ?event, "failed to forward pane focus event");
         }
         true
@@ -4225,6 +4341,8 @@ impl PaneRuntime {
                 pending_release: Arc::new(Mutex::new(None)),
                 preserve_processes_on_drop: true,
                 scrollback: Arc::new(crate::scrollback::ScrollbackRing::new(0)),
+                recorder: Arc::new(Mutex::new(None)),
+                launch: PaneLaunch::default(),
                 compression,
                 detect_handle: Some(tokio::spawn(async {}).abort_handle()),
             },
@@ -5578,6 +5696,8 @@ mod tests {
             pending_release: Arc::new(Mutex::new(None)),
             preserve_processes_on_drop: true,
             scrollback: Arc::new(crate::scrollback::ScrollbackRing::new(0)),
+            recorder: Arc::new(Mutex::new(None)),
+            launch: PaneLaunch::default(),
             compression,
             detect_handle: Some(tokio::spawn(async {}).abort_handle()),
         };
@@ -5619,6 +5739,8 @@ mod tests {
             pending_release: Arc::new(Mutex::new(None)),
             preserve_processes_on_drop: true,
             scrollback: Arc::new(crate::scrollback::ScrollbackRing::new(0)),
+            recorder: Arc::new(Mutex::new(None)),
+            launch: PaneLaunch::default(),
             compression,
             detect_handle: Some(tokio::spawn(async {}).abort_handle()),
         };

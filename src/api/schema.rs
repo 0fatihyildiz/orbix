@@ -10,6 +10,7 @@ pub(crate) mod operations;
 pub mod orchestrate;
 pub mod panes;
 pub mod plugins;
+pub mod recording;
 pub mod response;
 pub mod server;
 pub mod session;
@@ -27,6 +28,7 @@ pub use integrations::*;
 pub use orchestrate::*;
 pub use panes::*;
 pub use plugins::*;
+pub use recording::*;
 pub use response::*;
 pub use server::*;
 pub use session::*;
@@ -174,6 +176,9 @@ operations::define_operations! {
     PaneResume(PaneResumeParams) => "pane.resume", false, false;
     ApprovalsList(ApprovalsListParams) => "approvals.list", false, true;
     ApprovalsAnswer(ApprovalsAnswerParams) => "approvals.answer", true, true;
+    RecordStart(RecordStartParams) => "record.start", false, false;
+    RecordStop(RecordStopParams) => "record.stop", false, false;
+    RecordStatus(EmptyParams) => "record.status", false, false;
 }
 
 #[cfg(test)]

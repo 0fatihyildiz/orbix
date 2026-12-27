@@ -48,6 +48,7 @@ mod product_announcements;
 mod protocol;
 mod pty;
 mod raw_input;
+mod recording;
 mod redact;
 mod release_notes;
 mod remote;

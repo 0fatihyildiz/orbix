@@ -832,7 +832,7 @@
             },
             {
               "const": "manage",
-              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, and `token.*`.",
+              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, `record.start|stop`, and `token.*`.",
               "type": "string"
             }
           ]
@@ -2776,7 +2776,7 @@
             },
             {
               "const": "manage",
-              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, and `token.*`.",
+              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, `record.start|stop`, and `token.*`.",
               "type": "string"
             }
           ]
@@ -4722,6 +4722,45 @@
             "detection"
           ],
           "type": "string"
+        },
+        "RecordStartParams": {
+          "properties": {
+            "input": {
+              "description": "Record typed input as `i` events as well. Off by default.",
+              "type": "boolean"
+            },
+            "pane_id": {
+              "description": "The pane to record; the focused pane when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "Cast file to write. `[recording] dir/<timestamp>-<pane>.cast` when omitted.\nMust not already exist.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "RecordStopParams": {
+          "properties": {
+            "all": {
+              "description": "Stop every active recording.",
+              "type": "boolean"
+            },
+            "pane_id": {
+              "description": "The pane whose recording to stop.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
         },
         "ReleaseNotesDismissParams": {
           "properties": {
@@ -7618,6 +7657,54 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "record.start",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/RecordStartParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "record.stop",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/RecordStopParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "record.status",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -9247,7 +9334,7 @@
             },
             {
               "const": "manage",
-              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, and `token.*`.",
+              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, `record.start|stop`, and `token.*`.",
               "type": "string"
             }
           ]
@@ -11229,6 +11316,69 @@
           ],
           "type": "string"
         },
+        "RecordingInfo": {
+          "description": "One pane's recording.",
+          "properties": {
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "input": {
+              "description": "Whether typed input is in the cast.",
+              "type": "boolean"
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "size_bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "started_at_ms": {
+              "description": "Unix milliseconds when the recording started.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "$ref": "#/schemas/success_response/$defs/RecordingState"
+            }
+          },
+          "required": [
+            "pane_id",
+            "path",
+            "input",
+            "started_at_ms",
+            "size_bytes",
+            "state"
+          ],
+          "type": "object"
+        },
+        "RecordingState": {
+          "oneOf": [
+            {
+              "const": "recording",
+              "description": "Bytes are being written.",
+              "type": "string"
+            },
+            {
+              "const": "stopped",
+              "description": "The file is complete.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "The writer could not keep up or could not write; `error` says why.",
+              "type": "string"
+            }
+          ]
+        },
         "ResponseResult": {
           "oneOf": [
             {
@@ -11950,6 +12100,60 @@
               "required": [
                 "type",
                 "token"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "recording": {
+                  "$ref": "#/schemas/success_response/$defs/RecordingInfo"
+                },
+                "type": {
+                  "const": "record_started",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "recording"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "recordings": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/RecordingInfo"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "record_stopped",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "recordings"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "recordings": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/RecordingInfo"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "record_status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "recordings"
               ],
               "type": "object"
             },

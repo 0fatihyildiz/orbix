@@ -523,6 +523,18 @@ orbix token revoke <id> [--json]
 
 通过导出 `ORBIX_TOKEN` 来使用令牌：每条 `orbix` 命令都会把它放进请求的 `auth` 字段，服务器在运行方法前检查令牌的权限和范围。未知、过期或已撤销的令牌返回 `invalid_token`；超出令牌权限或范围的请求返回 `permission_denied`；两者都以退出码 1 结束。令牌发出的每个请求都以 `actor: {kind: "token", token_id}` 写入审计日志。创建、列出和撤销令牌需要 `manage` 权限，因此不持有 `manage` 的令牌无法铸造令牌。CLI 在每条命令前都会用 `ping` 探测服务器，因此没有 `read` 的令牌或窗格只能通过原始套接字使用。`--machine` 运行不发送令牌：远端的 Orbix 读取它自己的环境。
 
+## 录制
+
+把窗格录制为 [asciinema v2 cast](https://docs.asciinema.org/manual/asciicast/v2/)，可用 `asciinema play` 或任何 asciicast 播放器回放:
+
+```bash
+orbix record start [--pane <pane_id>] [--path FILE] [--input] [--json]
+orbix record stop [--pane <pane_id>|--all] [--json]
+orbix record status [--json]
+```
+
+`record start` 把录制器挂到窗格上（省略 `--pane` 时为焦点窗格）并打印 cast 路径。不带 `--path` 时写入 `[recording] dir/<UTC 时间戳>-<窗格 ID>.cast`（默认位于 `<state_dir>/recordings` 下）;相对 `--path` 相对于 CLI 的工作目录解析，`~` 会被展开。文件以 `0600` 模式创建且绝不覆盖（路径已存在时返回 `recording_path_exists`）。头部记录窗格尺寸、开始时间、`SHELL` 与 `TERM` 以及窗格运行的命令;此后每次写入都成为带单调时间戳的 `o` 事件，键入的输入仅在使用 `--input` 时记录为 `i` 事件。录制器属于服务器，因此没有客户端连接也会继续录制，并在窗格关闭或服务器停止时干净地结束;跟不上的录制器会失败（`state: failed`）而不影响窗格。`record status` 列出仍持有录制器的每个窗格及其状态和字节数，`record stop` 结束一个窗格或全部窗格的录制（没有录制时返回 `recording_not_active`）。开始和停止需要 `manage` 授权并写入审计日志;`record status` 需要 `read`。
+
 ## 直接终端附加
 
 ```bash

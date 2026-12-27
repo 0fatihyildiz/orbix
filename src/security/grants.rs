@@ -32,7 +32,7 @@ pub enum Grant {
     Orchestrate,
     /// Change or end what others made: close, move, and resize panes, rename and
     /// release agents, remove worktrees, manage plugins and integrations,
-    /// `server.stop`, and `token.*`.
+    /// `server.stop`, `record.start|stop`, and `token.*`.
     Manage,
 }
 

@@ -523,6 +523,18 @@ orbix token revoke <id> [--json]
 
 トークンを使うには `ORBIX_TOKEN` をエクスポートします。すべての `orbix` コマンドがリクエストの `auth` フィールドにそれを載せ、サーバーはメソッドを実行する前にトークンのグラントとスコープを確認します。不明・期限切れ・失効したトークンは `invalid_token`、トークンのグラントやスコープの外にあるリクエストは `permission_denied` を返し、どちらも終了コード 1 です。トークンが行うリクエストはすべて `actor: {kind: "token", token_id}` としてジャーナルに記録されます。トークンの作成・一覧・失効には `manage` グラントが必要なので、`manage` を持たないトークンはトークンを作れません。CLI はコマンドの前に必ず `ping` でサーバーを確認するため、`read` のないトークンやペインは生のソケットでのみ使えます。`--machine` 実行はトークンを送りません。リモートの Orbix は自分の環境を読みます。
 
+## 録画
+
+ペインを [asciinema v2 cast](https://docs.asciinema.org/manual/asciicast/v2/) として録画し、`asciinema play` や任意の asciicast プレーヤーで再生できます:
+
+```bash
+orbix record start [--pane <pane_id>] [--path FILE] [--input] [--json]
+orbix record stop [--pane <pane_id>|--all] [--json]
+orbix record status [--json]
+```
+
+`record start` はペイン（`--pane` 省略時はフォーカス中のペイン）にレコーダーを付け、cast のパスを出力します。`--path` を省略すると `[recording] dir/<UTC タイムスタンプ>-<ペイン ID>.cast` に書き込みます（デフォルトは `<state_dir>/recordings` 配下）。相対 `--path` は CLI の作業ディレクトリ基準で解決し、`~` は展開されます。ファイルはモード `0600` で作成され、既存のファイルは上書きしません（既存のパスには `recording_path_exists` を返します）。ヘッダーにはペインのサイズ、開始時刻、`SHELL` と `TERM`、ペインが実行しているコマンドが入り、それ以降の書き込みは単調増加のタイムスタンプ付き `o` イベントになります。入力は `--input` を付けたときだけ `i` イベントとして記録されます。レコーダーはサーバーに属するため、クライアントが接続していなくても録画は続き、ペインの終了やサーバーの停止できれいに終わります。書き込みが追いつかないレコーダーは失敗 (`state: failed`) しますが、ペインには影響しません。`record status` はレコーダーを持つすべてのペインを状態とバイト数とともに一覧表示し、`record stop` は 1 つのペインまたはすべての録画を終了します（録画がなければ `recording_not_active`）。開始と終了には `manage` グラントが必要でジャーナルに記録され、`record status` には `read` が必要です。
+
 ## ダイレクトターミナルアタッチ
 
 ```bash

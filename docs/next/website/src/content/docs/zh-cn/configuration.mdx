@@ -572,6 +572,15 @@ max_bytes = 8388608
 
 `max_bytes` 限定每个窗格的环形缓冲区大小。达到上限后会丢弃最旧的字节，但字节偏移会继续增长，因此读取方的游标始终有效，并通过 `truncated_before` 得知更早的输出已丢失。`0` 禁用环形缓冲区;偏移仍会前进。这与 `advanced.scrollback_limit_bytes` 是不同的设置，后者限定可在窗格内回滚的已渲染行数。偏移在服务器重启或实时交接后重新开始。
 
+`orbix record start` 写入 asciinema v2 cast;录制按窗格选择加入，在你要求之前不会写入任何内容。
+
+```toml
+[recording]
+dir = "~/casts"
+```
+
+`dir` 是 `record start` 不带 `--path` 运行时的输出目录;未设置时为 `<state_dir>/recordings`。文件名为 `<UTC 时间戳>-<窗格 ID>.cast`，以 `0600` 创建且绝不覆盖。
+
 ## Kitty graphics
 
 应用和插件通过窗格终端输出中发出的标准 Kitty graphics 协议进行集成。Orbix 默认在兼容的外层终端中渲染这些图像。外部 socket 窗格覆盖层 API 已被移除，也没有替代的 socket 图像 API。

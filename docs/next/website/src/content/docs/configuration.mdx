@@ -576,6 +576,15 @@ max_bytes = 8388608
 
 `max_bytes` bounds the ring per pane. Once the bound is reached the oldest bytes are dropped while the byte offsets keep growing, so a reader's cursor stays valid and learns from `truncated_before` that older output is gone. `0` disables the ring; offsets still advance. This is separate from `advanced.scrollback_limit_bytes`, which bounds the rendered rows you can scroll back through in the pane. Offsets restart after a server restart or live handoff.
 
+`orbix record start` writes asciinema v2 casts; recording is opt-in per pane and nothing is written until you ask.
+
+```toml
+[recording]
+dir = "~/casts"
+```
+
+`dir` is where casts go when `record start` runs without `--path`; unset means `<state_dir>/recordings`. Files are named `<utc timestamp>-<pane id>.cast`, created `0600`, and never overwritten.
+
 ## Kitty graphics
 
 Applications and plugins integrate through the standard Kitty graphics protocol emitted in pane terminal output. Orbix renders these images by default in compatible outer terminals. The external socket pane-overlay API has been removed; there is no replacement socket image API.

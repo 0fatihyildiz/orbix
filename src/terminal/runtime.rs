@@ -75,6 +75,28 @@ impl TerminalRuntime {
         self.0.scrollback()
     }
 
+    /// What this pane runs, for a cast header.
+    pub(crate) fn launch(&self) -> &crate::pane::PaneLaunch {
+        self.0.launch()
+    }
+
+    /// The recording attached to this pane, if any.
+    pub(crate) fn recording(&self) -> Option<crate::recording::RecordingStatus> {
+        self.0.recording()
+    }
+
+    /// Starts recording this pane, replacing any recording already attached.
+    pub(crate) fn start_recording(
+        &self,
+        options: crate::recording::RecorderOptions,
+    ) -> std::io::Result<crate::recording::RecordingStatus> {
+        self.0.start_recording(options)
+    }
+
+    pub(crate) fn stop_recording(&self) -> Option<crate::recording::RecordingStatus> {
+        self.0.stop_recording()
+    }
+
     #[cfg(unix)]
     pub fn handoff_history_ansi(&self) -> Option<String> {
         self.0.handoff_history_ansi()

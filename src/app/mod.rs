@@ -399,6 +399,14 @@ pub(crate) fn client_palette_for_appearance(
     resolve_effective_theme(runtime, appearance, Some(host)).0
 }
 
+/// `[recording] dir` (tilde expanded) or `<state_dir>/recordings`.
+fn recording_dir(dir: Option<&str>) -> std::path::PathBuf {
+    match dir {
+        Some(dir) if !dir.trim().is_empty() => crate::worktree::expand_tilde_absolute_path(dir),
+        _ => crate::config::state_dir().join("recordings"),
+    }
+}
+
 impl App {
     #[cfg(test)]
     pub fn new(
@@ -496,6 +504,7 @@ impl App {
         );
         let worktree_registry_path = crate::persist::worktree_registry::default_path();
         let resume_trust_path = crate::resume_hint::trust_store_path();
+        let recording_dir = recording_dir(config.recording.dir.as_deref());
 
         info!(
             pane_scrollback_limit_bytes = config.advanced.scrollback_limit_bytes,
@@ -543,6 +552,7 @@ impl App {
             worktree_max_per_repo: config.worktrees.max_per_repo,
             worktree_registry_path,
             resume_trust_path,
+            recording_dir,
             slots_directory,
             agent_env_policy,
             approvals_policy: config.approvals.clone(),
@@ -1019,6 +1029,10 @@ impl App {
 
         if !invalid_section("advanced") {
             self.state.pane_scrollback_limit_bytes = config.advanced.scrollback_limit_bytes;
+        }
+
+        if !invalid_section("recording") {
+            self.state.recording_dir = recording_dir(config.recording.dir.as_deref());
         }
 
         if !invalid_section("scrollback") {

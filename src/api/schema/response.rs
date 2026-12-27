@@ -20,6 +20,7 @@ use super::plugins::{
     InstalledPluginInfo, PluginActionInfo, PluginCommandLogInfo, PluginInvocationContext,
     PluginPaneInfo,
 };
+use super::recording::RecordingInfo;
 use super::server::ServerCapabilities;
 use super::session::SessionSnapshot;
 use super::tabs::TabInfo;
@@ -205,6 +206,15 @@ pub enum ResponseResult {
     },
     TokenRevoked {
         token: TokenInfo,
+    },
+    RecordStarted {
+        recording: RecordingInfo,
+    },
+    RecordStopped {
+        recordings: Vec<RecordingInfo>,
+    },
+    RecordStatus {
+        recordings: Vec<RecordingInfo>,
     },
     AgentSlots {
         slots: Vec<AgentSlotInfo>,

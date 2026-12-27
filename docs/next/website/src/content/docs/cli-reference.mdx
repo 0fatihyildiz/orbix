@@ -556,6 +556,18 @@ A token is a credential a script or integration can hold instead of your socket.
 
 Use a token by exporting `ORBIX_TOKEN`: every `orbix` command then sends it in the request's `auth` field, and the server checks the token's grants and scope before the method runs. An unknown, expired, or revoked token answers `invalid_token`; a request outside the token's grants or scope answers `permission_denied`; both exit 1. Every request a token makes is journaled as `actor: {kind: "token", token_id}`. Creating, listing, and revoking tokens needs the `manage` grant, so a token cannot mint tokens unless it holds `manage`. The CLI itself probes the server with `ping` before every command, so a token or pane without `read` works only over the raw socket. A `--machine` run sends no token: the remote Orbix reads its own environment.
 
+## Recording
+
+Record a pane as an [asciinema v2 cast](https://docs.asciinema.org/manual/asciicast/v2/) that `asciinema play` and any asciicast player can replay:
+
+```bash
+orbix record start [--pane <pane_id>] [--path FILE] [--input] [--json]
+orbix record stop [--pane <pane_id>|--all] [--json]
+orbix record status [--json]
+```
+
+`record start` attaches a recorder to the pane (the focused pane when `--pane` is omitted) and prints the cast path. Without `--path` the file is `[recording] dir/<utc timestamp>-<pane id>.cast`, by default under `<state_dir>/recordings`; a relative `--path` resolves against the CLI's working directory and `~` is expanded. The file is created with mode `0600` and never overwritten: an existing path answers `recording_path_exists`. The header records the pane's size, the start time, `SHELL` and `TERM`, and the command the pane runs; every later write becomes an `o` event with a monotonic timestamp, and typed input becomes `i` events only with `--input`. The recorder belongs to the server, so it keeps recording with no client attached and ends cleanly when the pane closes or the server stops; a recorder that cannot keep up fails (`state: failed`) without touching the pane. `record status` lists every pane still holding a recorder with its state and size in bytes, and `record stop` ends one pane's recording or all of them (`recording_not_active` when there is none). Starting and stopping need the `manage` grant and are journaled; `record status` needs `read`.
+
 ## Direct terminal attach
 
 ```bash

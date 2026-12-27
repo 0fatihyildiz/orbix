@@ -19,6 +19,7 @@ mod panes;
 mod plugins;
 mod protocol;
 mod protocol_guard;
+mod record;
 mod sessions;
 mod surface;
 mod targets;

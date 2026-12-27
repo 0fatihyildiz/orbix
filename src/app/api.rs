@@ -9,6 +9,7 @@ mod layouts;
 mod messaging;
 mod panes;
 pub(crate) mod plugins;
+mod recording;
 pub(super) mod responses;
 mod session;
 mod tabs;
@@ -1303,6 +1304,9 @@ impl App {
                 return self.handle_pane_report_metadata(request.id, params);
             }
             Method::PaneResume(params) => return self.handle_pane_resume(request.id, params),
+            Method::RecordStart(params) => return self.handle_record_start(request.id, params),
+            Method::RecordStop(params) => return self.handle_record_stop(request.id, params),
+            Method::RecordStatus(_) => return self.handle_record_status(request.id),
             Method::PaneClearAgentAuthority(params) => {
                 return self.handle_pane_clear_agent_authority(request.id, params);
             }
