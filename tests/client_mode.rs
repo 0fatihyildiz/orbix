@@ -791,6 +791,25 @@ fn output_len(output: &SharedOutput) -> usize {
     output.lock().unwrap_or_else(|p| p.into_inner()).text.len()
 }
 
+/// Typed shell input that prints `prefix`, then `argument` expanded by the shell, then `suffix`
+/// on its own line. The thin client drops input chunks while the selected surface is gated, and
+/// one PTY write can reach it as several chunks, so a retried probe must stay harmless when only
+/// a suffix is delivered. Every part is limited to word characters, so a stray suffix is only an
+/// unknown command, never an unterminated quote that leaves the shell at a continuation prompt
+/// swallowing every later retry. The printed text is not a literal substring of the command
+/// either, so the terminal's echo of a half-delivered line cannot satisfy a wait for it.
+fn typed_shell_probe(prefix: &str, argument: &str, suffix: &str) -> Vec<u8> {
+    let word_only = |part: &str| {
+        part.chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '$'))
+    };
+    assert!(
+        word_only(prefix) && word_only(argument) && word_only(suffix),
+        "typed probe parts must not carry shell syntax"
+    );
+    format!("printf {prefix}%s{suffix}\\\\n {argument}\r").into_bytes()
+}
+
 fn sidebar_row_click(screen: &str, label: &str) -> Vec<u8> {
     let sidebar_width = screen
         .lines()
@@ -966,7 +985,7 @@ fn federated_launch_opens_local_directly_while_saved_ssh_is_unavailable() {
                     return true;
                 }
                 input
-                    .write_all(b"printf 'LOCAL_%s\\n' DIRECT_READY\r")
+                    .write_all(&typed_shell_probe("LOCAL_", "DIRECT_READY", ""))
                     .unwrap();
                 false
             }), "Local must accept input without waiting for SSH (remote selected: {select_remote}): {}", read_output(&output));
@@ -1109,14 +1128,17 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
                 if screen_text().contains(&format!("REMOTE_ALIVE_INPUT_{cycle}")) {
                     return true;
                 }
-                write!(
-                    input,
-                    "printf 'REMOTE_%s_INPUT_{cycle}\\n' \"$reconnect_survivor\"\r"
-                )
-                .unwrap();
+                input
+                    .write_all(&typed_shell_probe(
+                        "REMOTE_",
+                        "$reconnect_survivor",
+                        &format!("_INPUT_{cycle}"),
+                    ))
+                    .unwrap();
                 false
             }),
-            "remote reconnect {cycle} must restore visible input and preserve the shell"
+            "remote reconnect {cycle} must restore visible input and preserve the shell: {}",
+            screen_text()
         );
     }
 
@@ -1139,6 +1161,13 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
 
     support::stop_spawned_orbix(&mut *local.child);
     local.close_master();
+    // The replacement binds the same socket paths, and a live owner makes it exit at once.
+    assert!(
+        wait_until(REMOTE_INPUT_TIMEOUT, Duration::from_millis(20), || {
+            local.child.try_wait().unwrap().is_some()
+        }),
+        "the stopped Local server must exit before its socket paths are reused"
+    );
     drop(local);
     assert!(
         wait_until(REMOTE_INPUT_TIMEOUT, Duration::from_millis(20), || {
@@ -1146,7 +1175,7 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
                 return true;
             }
             input
-                .write_all(b"printf 'REMOTE_%s\\n' SURVIVED\r")
+                .write_all(&typed_shell_probe("REMOTE_", "SURVIVED", ""))
                 .unwrap();
             false
         }),
@@ -1172,12 +1201,15 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
         }),
         "Local must reconnect with fresh metadata"
     );
-    input
-        .write_all(b"printf 'REMOTE_%s\\n' STILL_SELECTED\r")
-        .unwrap();
     assert!(
-        wait_until(Duration::from_secs(8), Duration::from_millis(20), || {
-            screen_text().contains("REMOTE_STILL_SELECTED")
+        wait_until(Duration::from_secs(8), Duration::from_millis(100), || {
+            if screen_text().contains("REMOTE_STILL_SELECTED") {
+                return true;
+            }
+            input
+                .write_all(&typed_shell_probe("REMOTE_", "STILL_SELECTED", ""))
+                .unwrap();
+            false
         }),
         "Local recovery must not steal selection: {}",
         screen_text()
@@ -1218,11 +1250,16 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
                     return true;
                 }
                 input
-                    .write_all(b"printf 'LOCAL_%s\\n' INPUT_WHILE_REMOTE_STALLED\r")
+                    .write_all(&typed_shell_probe(
+                        "LOCAL_",
+                        "INPUT_WHILE_REMOTE_STALLED",
+                        "",
+                    ))
                     .unwrap();
                 false
             }),
-            "Local input must become usable while the remote bridge remains stopped"
+            "Local input must become usable while the remote bridge remains stopped: {}",
+            screen_text()
         );
     }
     input
@@ -1272,7 +1309,7 @@ fn federated_client_starts_without_local_and_survives_its_restart() {
                 return true;
             }
             input
-                .write_all(b"printf 'LOCAL_%s\\n' INPUT_RECOVERED\r")
+                .write_all(&typed_shell_probe("LOCAL_", "INPUT_RECOVERED", ""))
                 .unwrap();
             false
         }),
