@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, Notify};
 use tracing::debug;
 use tracing::{error, info, warn};
 
+use crate::api::schema::PaneMouseMode;
 use crate::detect::{Agent, AgentState};
 use crate::events::AppEvent;
 use crate::layout::PaneId;
@@ -1581,6 +1582,11 @@ pub struct PaneRuntime {
     recorder: Arc<Mutex<Option<crate::recording::Recorder>>>,
     /// What the pane runs, for the cast header.
     launch: PaneLaunch,
+    /// `PaneMouseMode` as bits: whether the program gets mouse events at all.
+    mouse_mode: AtomicU8,
+    /// Watches for a full-screen program that dies without restoring the
+    /// terminal; the flag it shares with the reader lives in the closures.
+    reset_monitor: Option<tokio::task::AbortHandle>,
     // Task handles for deterministic shutdown
     compression: TerminalCompressionTask,
     detect_handle: Option<tokio::task::AbortHandle>,
@@ -1636,6 +1642,16 @@ enum PaneRuntimeIo {
 }
 
 impl PaneRuntimeIo {
+    /// A handle for asking the PTY actor which process group is in front.
+    #[cfg(unix)]
+    fn actor_handle(&self) -> Option<PtyIoActorHandle> {
+        match self {
+            PaneRuntimeIo::Actor(actor) => Some(actor.clone()),
+            #[cfg(test)]
+            PaneRuntimeIo::TestChannel { .. } => None,
+        }
+    }
+
     fn shutdown(&self) {
         match self {
             PaneRuntimeIo::Actor(actor) => actor.shutdown(),
@@ -1809,6 +1825,9 @@ impl Drop for PaneRuntime {
         // Abort detection task immediately and terminate the owned session.
         // The PTY actor shuts down before the process/session policy runs.
         if let Some(handle) = &self.detect_handle {
+            handle.abort();
+        }
+        if let Some(handle) = &self.reset_monitor {
             handle.abort();
         }
         self.compression.abort();
@@ -2297,6 +2316,103 @@ fn usable_reported_cwd(cwd: std::path::PathBuf) -> Option<std::path::PathBuf> {
     (cwd.is_absolute() && cwd.is_dir()).then_some(cwd)
 }
 
+/// Mirrors the terminal's full-screen state into the flag the reset monitor
+/// watches, waking it when a full-screen program appears.
+fn track_fullscreen_modes(fullscreen: &AtomicBool, wake: &Notify, active: bool) {
+    let was = fullscreen.swap(active, Ordering::AcqRel);
+    if active && !was {
+        wake.notify_one();
+    }
+}
+
+/// While a full-screen program is in front, how often the monitor asks the
+/// PTY which process group holds the foreground; and how often it stirs when
+/// nothing full-screen is showing, in case a wake was missed.
+#[cfg(unix)]
+const FULLSCREEN_ACTIVE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+#[cfg(unix)]
+const FULLSCREEN_IDLE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Watches a pane for a full-screen program that dies without restoring the
+/// terminal. Once a job other than the shell has been in front and the shell
+/// is the foreground process group again while the alternate screen or mouse
+/// tracking is still on, the program-exit reset is applied. Nothing happens
+/// while a program exits cleanly, because it restores its own modes.
+#[cfg(unix)]
+fn spawn_fullscreen_reset_monitor(reset: FullscreenReset) -> Option<tokio::task::AbortHandle> {
+    let probe = reset.probe.clone()?;
+    Some(
+        tokio::spawn(async move {
+            let mut saw_job = false;
+            loop {
+                if !reset.fullscreen.load(Ordering::Acquire) {
+                    tokio::select! {
+                        _ = reset.wake.notified() => {}
+                        _ = tokio::time::sleep(FULLSCREEN_IDLE_POLL) => {}
+                    }
+                    continue;
+                }
+                let probe = probe.clone();
+                let foreground =
+                    tokio::task::spawn_blocking(move || probe.foreground_process_group_id())
+                        .await
+                        .ok()
+                        .flatten();
+                let shell = reset.shell_pid.load(Ordering::Acquire);
+                if foreground.is_some_and(|pgid| pgid != shell) {
+                    saw_job = true;
+                } else if std::mem::take(&mut saw_job) && reset.fullscreen.load(Ordering::Acquire) {
+                    reset.apply();
+                }
+                tokio::time::sleep(FULLSCREEN_ACTIVE_POLL).await;
+            }
+        })
+        .abort_handle(),
+    )
+}
+
+/// What the reset monitor and the exit path need to restore a pane after a
+/// full-screen program dies without restoring its modes.
+struct FullscreenReset {
+    pane_id: PaneId,
+    terminal: Arc<PaneTerminal>,
+    content_seq: Arc<AtomicU64>,
+    content_write_lock: Arc<Mutex<()>>,
+    compression_wake: TerminalCompressionWake,
+    render_notify: Arc<Notify>,
+    render_dirty: Arc<RenderSignal>,
+    shell_pid: Arc<AtomicU32>,
+    fullscreen: Arc<AtomicBool>,
+    wake: Arc<Notify>,
+    /// The actor handle that reports the PTY's foreground process group;
+    /// `None` for a reset that is applied unconditionally.
+    #[cfg(unix)]
+    probe: Option<PtyIoActorHandle>,
+}
+
+impl FullscreenReset {
+    /// Feeds the program-exit reset sequence into the pane's terminal as a
+    /// regular content write, so clients and detection see the restored screen.
+    fn apply(&self) {
+        let _content_write_guard = match self.content_write_lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        self.content_seq.fetch_add(1, Ordering::AcqRel);
+        self.terminal.reset_program_modes();
+        self.content_seq.fetch_add(1, Ordering::Release);
+        drop(_content_write_guard);
+        self.compression_wake.wake();
+        info!(
+            pane = self.pane_id.raw(),
+            "reset terminal modes after a full-screen program exited without restoring them"
+        );
+        if self.render_dirty.request_pty(self.pane_id) {
+            self.render_notify.notify_one();
+        }
+    }
+}
+
 fn record_output(recorder: &Arc<Mutex<Option<crate::recording::Recorder>>>, bytes: &[u8]) {
     if let Ok(recorder) = recorder.lock() {
         if let Some(recorder) = recorder.as_ref() {
@@ -2346,6 +2462,9 @@ fn publish_reported_cwd(
 impl PaneRuntime {
     pub fn shutdown(mut self) {
         if let Some(handle) = self.detect_handle.take() {
+            handle.abort();
+        }
+        if let Some(handle) = self.reset_monitor.take() {
             handle.abort();
         }
         self.compression.abort();
@@ -2695,6 +2814,8 @@ impl PaneRuntime {
 
         let scrollback = Arc::new(crate::scrollback::ScrollbackRing::for_current_config());
         let recorder = Arc::new(Mutex::new(None));
+        let fullscreen = Arc::new(AtomicBool::new(false));
+        let fullscreen_wake = Arc::new(Notify::new());
         let io = {
             let terminal = terminal.clone();
             let response_writer = response_tx.clone();
@@ -2711,6 +2832,8 @@ impl PaneRuntime {
             let delay_rt = rt.clone();
             let scrollback = scrollback.clone();
             let read_recorder = recorder.clone();
+            let read_fullscreen = fullscreen.clone();
+            let fullscreen_wake = fullscreen_wake.clone();
             let on_read = Box::new(move |bytes: &[u8]| {
                 scrollback.append(bytes);
                 record_output(&read_recorder, bytes);
@@ -2722,6 +2845,7 @@ impl PaneRuntime {
                 let shell_pid = child_pid.load(Ordering::Acquire);
                 let result =
                     terminal.process_pty_bytes(pane_id, shell_pid, bytes, &response_writer);
+                track_fullscreen_modes(&read_fullscreen, &fullscreen_wake, result.fullscreen_modes);
                 content_seq.fetch_add(1, Ordering::Release);
                 drop(_content_write_guard);
                 compression_wake.wake();
@@ -2799,6 +2923,19 @@ impl PaneRuntime {
             events,
         );
 
+        let reset_monitor = spawn_fullscreen_reset_monitor(FullscreenReset {
+            pane_id,
+            terminal: terminal.clone(),
+            content_seq: content_seq.clone(),
+            content_write_lock: content_write_lock.clone(),
+            compression_wake: compression.notifier(),
+            render_notify: render_notify.clone(),
+            render_dirty: render_dirty.clone(),
+            shell_pid: child_pid.clone(),
+            fullscreen: fullscreen.clone(),
+            wake: fullscreen_wake.clone(),
+            probe: io.actor_handle(),
+        });
         Ok(Self {
             pane_id,
             terminal,
@@ -2821,6 +2958,8 @@ impl PaneRuntime {
             scrollback,
             recorder,
             launch: PaneLaunch::imported(),
+            mouse_mode: AtomicU8::new(0),
+            reset_monitor,
             compression,
             detect_handle: Some(detect_handle),
         })
@@ -2880,6 +3019,8 @@ impl PaneRuntime {
             .inspect_err(|err| error!(pane = pane_id.raw(), err = %err, "{spawn_error_message}"))?;
 
         // --- Child watcher task ---
+        let fullscreen = Arc::new(AtomicBool::new(false));
+        let fullscreen_wake = Arc::new(Notify::new());
         let child_pid = Arc::new(AtomicU32::new(0));
         let reported_cwd = Arc::new(Mutex::new(None));
         let child_wait_completed = Arc::new(AtomicBool::new(false));
@@ -2892,6 +3033,19 @@ impl PaneRuntime {
             let child_wait_completed = child_wait_completed.clone();
             let events = events.clone();
             let child = spawned.child;
+            let exit_reset = FullscreenReset {
+                pane_id,
+                terminal: terminal.clone(),
+                content_seq: content_seq.clone(),
+                content_write_lock: content_write_lock.clone(),
+                compression_wake: compression.notifier(),
+                render_notify: render_notify.clone(),
+                render_dirty: render_dirty.clone(),
+                shell_pid: child_pid.clone(),
+                fullscreen: fullscreen.clone(),
+                wake: fullscreen_wake.clone(),
+                probe: None,
+            };
             if let Some(pid) = child.process_id() {
                 child_pid.store(pid, Ordering::Release);
                 crate::logging::pane_spawned(pane_id.raw(), pid);
@@ -2910,6 +3064,11 @@ impl PaneRuntime {
                     }
                 };
                 child_wait_completed.store(true, Ordering::Release);
+                // The pane's process is gone: leave no full-screen mode behind
+                // for the saved history or a later view of this terminal.
+                if exit_reset.fullscreen.load(Ordering::Acquire) {
+                    exit_reset.apply();
+                }
                 if let Err(e) = events
                     .send(AppEvent::PaneDied {
                         pane_id,
@@ -2939,6 +3098,8 @@ impl PaneRuntime {
             let rt = tokio::runtime::Handle::current();
             let scrollback = scrollback.clone();
             let read_recorder = recorder.clone();
+            let read_fullscreen = fullscreen.clone();
+            let fullscreen_wake = fullscreen_wake.clone();
             let on_read = Box::new(move |bytes: &[u8]| {
                 scrollback.append(bytes);
                 record_output(&read_recorder, bytes);
@@ -2950,6 +3111,7 @@ impl PaneRuntime {
                 let shell_pid = child_pid.load(Ordering::Acquire);
                 let result =
                     terminal.process_pty_bytes(pane_id, shell_pid, bytes, &response_writer);
+                track_fullscreen_modes(&read_fullscreen, &fullscreen_wake, result.fullscreen_modes);
                 content_seq.fetch_add(1, Ordering::Release);
                 drop(_content_write_guard);
                 compression_wake.wake();
@@ -3444,6 +3606,19 @@ impl PaneRuntime {
             (None, Arc::new(Notify::new()), Arc::new(Mutex::new(None)))
         };
 
+        let reset_monitor = spawn_fullscreen_reset_monitor(FullscreenReset {
+            pane_id,
+            terminal: terminal.clone(),
+            content_seq: content_seq.clone(),
+            content_write_lock: content_write_lock.clone(),
+            compression_wake: compression.notifier(),
+            render_notify: render_notify.clone(),
+            render_dirty: render_dirty.clone(),
+            shell_pid: child_pid.clone(),
+            fullscreen: fullscreen.clone(),
+            wake: fullscreen_wake.clone(),
+            probe: io.actor_handle(),
+        });
         Ok(Self {
             pane_id,
             terminal,
@@ -3466,6 +3641,8 @@ impl PaneRuntime {
             scrollback,
             recorder,
             launch,
+            mouse_mode: AtomicU8::new(0),
+            reset_monitor,
             compression,
             detect_handle,
         })
@@ -3715,8 +3892,22 @@ impl PaneRuntime {
         self.terminal.focus_reporting_enabled()
     }
 
+    /// Whether mouse events are forwarded to the program: always for `on`,
+    /// never for `off`, and only on the program's request for `auto`.
     pub fn mouse_reporting_enabled(&self) -> bool {
-        self.terminal.mouse_reporting_enabled()
+        match self.mouse_mode() {
+            PaneMouseMode::On => true,
+            PaneMouseMode::Off => false,
+            PaneMouseMode::Auto => self.terminal.mouse_reporting_enabled(),
+        }
+    }
+
+    pub(crate) fn mouse_mode(&self) -> PaneMouseMode {
+        PaneMouseMode::from_bits(self.mouse_mode.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn set_mouse_mode(&self, mode: PaneMouseMode) {
+        self.mouse_mode.store(mode.bits(), Ordering::Release);
     }
 
     pub fn sgr_pixel_mouse_enabled(&self) -> bool {
@@ -3971,7 +4162,17 @@ impl PaneRuntime {
     }
 
     pub fn wheel_routing(&self) -> Option<WheelRouting> {
-        self.terminal.wheel_routing()
+        let routing = self.terminal.wheel_routing();
+        match self.mouse_mode() {
+            // With `off` the wheel always scrolls Orbix's scrollback; with `on`
+            // an untracked program gets the wheel as a mouse report.
+            PaneMouseMode::Off => Some(WheelRouting::HostScroll),
+            PaneMouseMode::On => Some(match routing {
+                Some(WheelRouting::AlternateScroll) => WheelRouting::AlternateScroll,
+                _ => WheelRouting::MouseReport,
+            }),
+            PaneMouseMode::Auto => routing,
+        }
     }
 
     pub(crate) fn screen_text_snapshot(
@@ -3995,7 +4196,9 @@ impl PaneRuntime {
         if !self.mouse_reporting_enabled() {
             return None;
         }
-        self.terminal.encode_mouse_button(kind, position, modifiers)
+        let forced = self.mouse_mode() == PaneMouseMode::On;
+        self.terminal
+            .encode_mouse_button(kind, position, modifiers, forced)
     }
 
     pub(crate) fn encode_mouse_motion(
@@ -4004,7 +4207,12 @@ impl PaneRuntime {
         position: crate::input::mouse::Position,
         modifiers: crossterm::event::KeyModifiers,
     ) -> Option<Vec<u8>> {
-        self.terminal.encode_mouse_motion(kind, position, modifiers)
+        if !self.mouse_reporting_enabled() {
+            return None;
+        }
+        let forced = self.mouse_mode() == PaneMouseMode::On;
+        self.terminal
+            .encode_mouse_motion(kind, position, modifiers, forced)
     }
 
     pub(crate) fn encode_mouse_wheel(
@@ -4016,7 +4224,9 @@ impl PaneRuntime {
         if self.wheel_routing()? != WheelRouting::MouseReport {
             return None;
         }
-        self.terminal.encode_mouse_wheel(kind, position, modifiers)
+        let forced = self.mouse_mode() == PaneMouseMode::On;
+        self.terminal
+            .encode_mouse_wheel(kind, position, modifiers, forced)
     }
 
     pub(crate) fn pixel_size(&self) -> Option<(u32, u32)> {
@@ -4343,6 +4553,8 @@ impl PaneRuntime {
                 scrollback: Arc::new(crate::scrollback::ScrollbackRing::new(0)),
                 recorder: Arc::new(Mutex::new(None)),
                 launch: PaneLaunch::default(),
+                mouse_mode: AtomicU8::new(0),
+                reset_monitor: None,
                 compression,
                 detect_handle: Some(tokio::spawn(async {}).abort_handle()),
             },
@@ -4417,6 +4629,211 @@ mod tests {
         assert!(!cache.text.contains("alt"));
         assert!(!refresh(&mut cache));
         assert_eq!(reads.get(), 7);
+    }
+
+    #[tokio::test]
+    async fn program_exit_reset_restores_the_normal_screen_and_keeps_text() {
+        let runtime = PaneRuntime::test_with_screen_bytes(
+            20,
+            4,
+            b"before\r\n\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?25l\x1b[?2004h\x1b[?2026h\x1b[?7linside",
+        );
+        assert!(runtime.alternate_screen_active());
+        assert!(runtime.mouse_reporting_enabled());
+        assert!(runtime.bracketed_paste_enabled());
+        assert!(runtime.synchronized_output_active());
+        assert!(
+            runtime
+                .cursor_state(ratatui::layout::Rect::new(0, 0, 20, 4), true)
+                .is_some_and(|cursor| !cursor.visible),
+            "the program hid the cursor"
+        );
+
+        runtime.terminal.reset_program_modes();
+
+        assert!(!runtime.alternate_screen_active());
+        assert!(!runtime.mouse_reporting_enabled());
+        assert!(!runtime.bracketed_paste_enabled());
+        assert!(!runtime.synchronized_output_active());
+        assert!(
+            runtime
+                .cursor_state(ratatui::layout::Rect::new(0, 0, 20, 4), true)
+                .is_some_and(|cursor| cursor.visible),
+            "the cursor is visible again"
+        );
+        assert!(!runtime.visible_text().contains("inside"));
+    }
+
+    /// A real shell runs a program that enters the alternate screen and dies
+    /// without leaving it; once the shell is in front again Orbix restores the
+    /// normal screen and mouse routing.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fullscreen_program_that_dies_leaves_no_modes_behind() {
+        use ratatui::layout::Rect;
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let dir = std::env::temp_dir().join(format!(
+            "orbix-fs-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|since| since.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let orphan = dir.join("fullscreen-orphan");
+        fs::write(
+            &orphan,
+            "#!/bin/sh\nprintf '\\033[?1049h\\033[?1000h\\033[?1006h\\033[?25l'\nsleep 1\nkill -9 $$\n",
+        )
+        .unwrap();
+        fs::set_permissions(&orphan, fs::Permissions::from_mode(0o755)).unwrap();
+        // bash and an interactive /bin/sh both give the program its own
+        // foreground process group, which is what the reset watch keys on.
+        let shell = if Path::new("/bin/bash").exists() {
+            "/bin/bash"
+        } else {
+            "/bin/sh"
+        };
+        let (events, _event_rx) = mpsc::channel::<AppEvent>(64);
+        let runtime = PaneRuntime::spawn_argv_command(
+            PaneId::from_raw(7),
+            24,
+            80,
+            dir.clone(),
+            &[shell.to_owned(), "-i".to_owned()],
+            &PaneLaunchEnv::from_extra(Vec::new()),
+            AgentDetection::Disabled,
+            1024 * 1024,
+            crate::terminal_theme::TerminalTheme::default(),
+            None,
+            events,
+            Arc::new(Notify::new()),
+            Arc::new(RenderSignal::new()),
+        )
+        .unwrap();
+        async fn wait_for(runtime: &PaneRuntime, what: &str, predicate: impl Fn() -> bool) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while !predicate() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for {what}; alt={} mouse={}",
+                    runtime.alternate_screen_active(),
+                    runtime.mouse_reporting_enabled()
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+        // The prompt proves the shell is up and reading.
+        wait_for(&runtime, "the shell prompt", || {
+            runtime.visible_text().contains('$') || runtime.visible_text().contains('#')
+        })
+        .await;
+
+        runtime
+            .queue_user_input_submission(
+                Bytes::from(orphan.display().to_string()),
+                Bytes::from_static(b"\r"),
+                std::time::Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+        wait_for(&runtime, "the alternate screen", || {
+            runtime.alternate_screen_active()
+        })
+        .await;
+        assert!(runtime.mouse_reporting_enabled());
+        assert_eq!(runtime.wheel_routing(), Some(WheelRouting::MouseReport));
+        assert!(
+            runtime
+                .cursor_state(Rect::new(0, 0, 80, 24), true)
+                .is_some_and(|cursor| !cursor.visible),
+            "the program hid the cursor"
+        );
+
+        // The program is killed inside the alternate screen; the shell comes
+        // back and the watch restores the terminal within one poll.
+        wait_for(&runtime, "the reset", || !runtime.alternate_screen_active()).await;
+        assert!(!runtime.mouse_reporting_enabled());
+        assert_eq!(runtime.wheel_routing(), Some(WheelRouting::HostScroll));
+        assert!(
+            runtime
+                .cursor_state(Rect::new(0, 0, 80, 24), true)
+                .is_some_and(|cursor| cursor.visible),
+            "the cursor is visible again"
+        );
+        assert!(
+            runtime.child_pid().is_some(),
+            "the shell itself is still running"
+        );
+
+        runtime.shutdown();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mouse_mode_overrides_what_the_program_asked_for() {
+        use crate::api::schema::PaneMouseMode;
+        use crate::input::mouse::Position;
+        use crossterm::event::{KeyModifiers, MouseEventKind};
+
+        let press = MouseEventKind::Down(crossterm::event::MouseButton::Left);
+        let cell = Position::Cell { column: 1, row: 1 };
+        let tracked = PaneRuntime::test_with_screen_bytes(20, 5, b"\x1b[?1000h\x1b[?1006h");
+        assert_eq!(tracked.mouse_mode(), PaneMouseMode::Auto);
+        assert!(tracked.mouse_reporting_enabled());
+        assert_eq!(
+            tracked.wheel_routing(),
+            Some(crate::pane::WheelRouting::MouseReport)
+        );
+        assert!(tracked
+            .encode_mouse_button(press, cell, KeyModifiers::empty())
+            .is_some());
+
+        // `off` takes the mouse back for Orbix even though the program asked.
+        tracked.set_mouse_mode(PaneMouseMode::Off);
+        assert!(!tracked.mouse_reporting_enabled());
+        assert_eq!(tracked.wheel_routing(), Some(WheelRouting::HostScroll));
+        assert_eq!(
+            tracked.encode_mouse_button(press, cell, KeyModifiers::empty()),
+            None
+        );
+        assert_eq!(
+            tracked.encode_mouse_wheel(MouseEventKind::ScrollUp, cell, KeyModifiers::empty()),
+            None
+        );
+        assert_eq!(
+            tracked.encode_mouse_motion(MouseEventKind::Moved, cell, KeyModifiers::empty()),
+            None
+        );
+
+        // `on` delivers SGR button-event reports to a program that never asked.
+        let plain = PaneRuntime::test_with_screen_bytes(20, 5, b"$ ");
+        assert!(!plain.mouse_reporting_enabled());
+        plain.set_mouse_mode(PaneMouseMode::On);
+        assert!(plain.mouse_reporting_enabled());
+        assert_eq!(plain.wheel_routing(), Some(WheelRouting::MouseReport));
+        assert_eq!(
+            plain.encode_mouse_button(press, cell, KeyModifiers::empty()),
+            Some(b"\x1b[<0;2;2M".to_vec())
+        );
+        assert_eq!(
+            plain.encode_mouse_wheel(MouseEventKind::ScrollDown, cell, KeyModifiers::empty()),
+            Some(b"\x1b[<65;2;2M".to_vec())
+        );
+        // Hover without a button is not a button event.
+        assert_eq!(
+            plain.encode_mouse_motion(MouseEventKind::Moved, cell, KeyModifiers::empty()),
+            None
+        );
+        plain.set_mouse_mode(PaneMouseMode::Auto);
+        assert!(!plain.mouse_reporting_enabled());
     }
 
     #[cfg(unix)]
@@ -5698,6 +6115,8 @@ mod tests {
             scrollback: Arc::new(crate::scrollback::ScrollbackRing::new(0)),
             recorder: Arc::new(Mutex::new(None)),
             launch: PaneLaunch::default(),
+            mouse_mode: AtomicU8::new(0),
+            reset_monitor: None,
             compression,
             detect_handle: Some(tokio::spawn(async {}).abort_handle()),
         };
@@ -5741,6 +6160,8 @@ mod tests {
             scrollback: Arc::new(crate::scrollback::ScrollbackRing::new(0)),
             recorder: Arc::new(Mutex::new(None)),
             launch: PaneLaunch::default(),
+            mouse_mode: AtomicU8::new(0),
+            reset_monitor: None,
             compression,
             detect_handle: Some(tokio::spawn(async {}).abort_handle()),
         };

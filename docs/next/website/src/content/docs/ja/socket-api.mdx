@@ -114,7 +114,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | ワークスペース | `workspace.create`、`workspace.list`、`workspace.get`、`workspace.focus`、`workspace.rename`、`workspace.move`、`workspace.move_block`、`workspace.report_metadata`、`workspace.close` |
 | Worktree | `worktree.list`、`worktree.create`、`worktree.open`、`worktree.remove` |
 | タブ | `tab.create`、`tab.list`、`tab.get`、`tab.focus`、`tab.rename`、`tab.move`、`tab.close` |
-| ペイン | `pane.split`、`pane.swap`、`pane.move`、`pane.zoom`、`pane.layout`、`pane.process_info`、`pane.neighbor`、`pane.edges`、`pane.focus_direction`、`pane.resize`、`pane.list`、`pane.current`、`pane.get`、`pane.rename`、`pane.send_text`、`pane.send_keys`、`pane.send_input`、`pane.read`、`pane.report_agent`、`pane.report_agent_session`、`pane.report_metadata`、`pane.clear_agent_authority`、`pane.release_agent`、`pane.close`、`pane.wait_for_output`, `pane.resume`, `pane.scrollback` |
+| ペイン | `pane.split`、`pane.swap`、`pane.move`、`pane.zoom`、`pane.layout`、`pane.process_info`、`pane.neighbor`、`pane.edges`、`pane.focus_direction`、`pane.resize`、`pane.list`、`pane.current`、`pane.get`、`pane.rename`、`pane.send_text`、`pane.send_keys`、`pane.send_input`、`pane.read`、`pane.report_agent`、`pane.report_agent_session`、`pane.report_metadata`、`pane.clear_agent_authority`、`pane.release_agent`、`pane.close`、`pane.wait_for_output`, `pane.resume`, `pane.scrollback`, `pane.mouse.set` |
 | ポップアップ | `popup.close` |
 | 録画 | `record.start`、`record.stop`、`record.status` |
 | レイアウト | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
@@ -158,6 +158,8 @@ macOS では、`pane.send_input`（`pane run` が使用）と `agent.start` は�
 ```
 
 `pane.current` は単一の `PaneInfo` を返します。`caller_pane_id` があるときはそのペインを返します。省略時はアクティブなフォーカス中ペインを返します。
+
+`pane.mouse.set` は `pane_id` と `mouse`（`auto`、`on`、`off`）を取り、更新後の `PaneInfo` を返します。`mouse` フィールドは `pane get` と `pane list` でも報告されます。`auto` はプログラムがマウスレポートを要求している間だけマウスイベントを転送し、`off` は決して転送しません（Orbix 自身のマウスがペインを扱います）。`on` は常に転送し、プログラムが何もネゴシエートしていなければ SGR ボタンイベントレポートとしてエンコードします。`write` グラントが必要で、ジャーナルには記録されません。
 
 ターミナルのスクロール情報を取得できる場合、`PaneInfo` には `scroll` が含まれます:
 

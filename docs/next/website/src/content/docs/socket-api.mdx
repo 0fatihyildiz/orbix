@@ -122,7 +122,7 @@ Raw socket method names use dot notation:
 | Workspace | `workspace.create`, `workspace.list`, `workspace.get`, `workspace.focus`, `workspace.rename`, `workspace.move`, `workspace.move_block`, `workspace.report_metadata`, `workspace.close` |
 | Worktree | `worktree.list`, `worktree.create`, `worktree.open`, `worktree.remove` |
 | Tab | `tab.create`, `tab.list`, `tab.get`, `tab.focus`, `tab.rename`, `tab.move`, `tab.close` |
-| Pane | `pane.split`, `pane.swap`, `pane.move`, `pane.zoom`, `pane.layout`, `pane.process_info`, `pane.neighbor`, `pane.edges`, `pane.focus_direction`, `pane.resize`, `pane.list`, `pane.current`, `pane.get`, `pane.rename`, `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.read`, `pane.report_agent`, `pane.report_agent_session`, `pane.report_metadata`, `pane.clear_agent_authority`, `pane.release_agent`, `pane.close`, `pane.wait_for_output`, `pane.resume`, `pane.scrollback` |
+| Pane | `pane.split`, `pane.swap`, `pane.move`, `pane.zoom`, `pane.layout`, `pane.process_info`, `pane.neighbor`, `pane.edges`, `pane.focus_direction`, `pane.resize`, `pane.list`, `pane.current`, `pane.get`, `pane.rename`, `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.read`, `pane.report_agent`, `pane.report_agent_session`, `pane.report_metadata`, `pane.clear_agent_authority`, `pane.release_agent`, `pane.close`, `pane.wait_for_output`, `pane.resume`, `pane.scrollback`, `pane.mouse.set` |
 | Popup | `popup.close` |
 | Recording | `record.start`, `record.stop`, `record.status` |
 | Layout | `layout.export`, `layout.apply`, `layout.set_split_ratio` |
@@ -202,6 +202,8 @@ when the application requests terminal mouse reporting; otherwise Orbix falls
 back to its pane menu. Right-clicking the pane frame always opens Orbix's menu.
 `pane.split` accepts the same optional `right_click` value for the newly created
 pane.
+
+`pane.mouse.set` takes `pane_id` and `mouse` (`auto`, `on`, or `off`) and returns the updated `PaneInfo`, whose `mouse` field `pane get` and `pane list` also report. `auto` forwards mouse events to the program only while it requested mouse reporting; `off` never does, so Orbix's own mouse handles the pane; `on` always does, encoding SGR button-event reports when the program negotiated none. It needs the `write` grant and is not journaled.
 
 `PaneInfo` includes `scroll` when terminal scroll metrics are available:
 

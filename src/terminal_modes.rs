@@ -1,5 +1,13 @@
 use std::io::{self, Write};
 
+/// What a well-behaved full-screen program restores when it exits: the
+/// alternate screen, mouse tracking and encoding, focus and bracketed-paste
+/// reporting, synchronized output, modifyOtherKeys, colors, the cursor,
+/// margins, origin and insert modes, and application cursor and keypad keys.
+/// Orbix feeds it to a pane whose foreground program died with any of these
+/// still set, so the shell that follows renders normally. Scrollback is kept.
+pub(crate) const PROGRAM_EXIT_RESET: &[u8] = b"\x1b[?1049l\x1b[?1004l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?1007l\x1b[?2004l\x1b[?2026l\x1b[>4m\x1b[0m\x1b[?25h\x1b[?12l\x1b[r\x1b[?6l\x1b[4l\x1b[?7h\x1b[?1l\x1b>";
+
 const DISABLE_HOST_MOUSE_REPORTING_SEQUENCE: &[u8] =
     b"\x1b[?1006l\x1b[?1016l\x1b[?1015l\x1b[?1005l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l";
 

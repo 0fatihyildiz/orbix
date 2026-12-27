@@ -929,3 +929,61 @@ fn pane_read_since_returns_new_output_by_byte_offset() {
 
     cleanup_spawned_orbix(orbix, base);
 }
+
+#[test]
+fn pane_mouse_sets_a_per_pane_mouse_mode() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+
+    let orbix = spawn_orbix(&config_home, &runtime_dir, &socket_path);
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let pane_id = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(created["result"]["root_pane"]["mouse"], "auto");
+
+    let off = run_cli_json(&socket_path, &["pane", "mouse", &pane_id, "off"]);
+    assert_eq!(off["result"]["type"], "pane_info");
+    assert_eq!(off["result"]["pane"]["pane_id"], pane_id);
+    assert_eq!(off["result"]["pane"]["mouse"], "off");
+    let listed = run_cli_json(&socket_path, &["pane", "list"]);
+    assert_eq!(listed["result"]["panes"][0]["mouse"], "off");
+
+    let on = run_cli(&socket_path, &["pane", "mouse", &pane_id, "on"]);
+    assert!(on.status.success());
+    let get = run_cli_json(&socket_path, &["pane", "get", &pane_id]);
+    assert_eq!(get["result"]["pane"]["mouse"], "on");
+
+    let raw = send_request(
+        &socket_path,
+        &format!(
+            r#"{{"id":"m","method":"pane.mouse.set","params":{{"pane_id":"{pane_id}","mouse":"auto"}}}}"#
+        ),
+    );
+    assert_eq!(raw["result"]["pane"]["mouse"], "auto");
+
+    let invalid = run_cli(&socket_path, &["pane", "mouse", &pane_id, "maybe"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    let missing = run_cli(&socket_path, &["pane", "mouse", "w9:p9", "off"]);
+    assert_eq!(missing.status.code(), Some(1));
+    let missing: serde_json::Value = serde_json::from_slice(&missing.stderr).unwrap();
+    assert_eq!(missing["error"]["code"], "pane_not_found");
+    // The setting is a write, not a mutation of what runs, so it is not journaled.
+    let audit = fs::read_to_string(
+        runtime_dir
+            .join("state")
+            .join(app_dir_name())
+            .join("audit.jsonl"),
+    )
+    .unwrap();
+    assert!(!audit.contains("pane.mouse.set"), "{audit}");
+
+    cleanup_spawned_orbix(orbix, base);
+}

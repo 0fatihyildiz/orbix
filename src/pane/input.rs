@@ -211,12 +211,19 @@ pub(super) fn ghostty_mods_from_key_modifiers(modifiers: crossterm::event::KeyMo
     ghostty_mods
 }
 
+/// `force` delivers SGR button-event reports to a program that negotiated no
+/// mouse tracking of its own (`orbix pane mouse <pane> on`).
 pub(super) fn ghostty_mouse_encoder_for_terminal(
     terminal: &crate::ghostty::Terminal,
     position: crate::input::mouse::Position,
+    force: bool,
 ) -> Option<(crate::ghostty::MouseEncoder, (f32, f32))> {
     let mut encoder = crate::ghostty::MouseEncoder::new().ok()?;
     encoder.set_from_terminal(terminal);
+    if force && !terminal.mouse_tracking_enabled().ok()? {
+        encoder.set_tracking(crate::ghostty::MOUSE_TRACKING_BUTTON);
+        encoder.set_format(crate::ghostty::MOUSE_FORMAT_SGR);
+    }
     let cols = terminal.cols().ok()? as u32;
     let rows = terminal.rows().ok()? as u32;
     let sgr_pixels = terminal

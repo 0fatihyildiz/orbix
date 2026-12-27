@@ -133,6 +133,7 @@ operations::define_operations! {
     PaneGet(PaneTarget) => "pane.get", false, false;
     PaneFocus(PaneTarget) => "pane.focus", true, true;
     PaneInputSet(PaneInputSetParams) => "pane.input.set", true, true;
+    PaneMouseSet(PaneMouseSetParams) => "pane.mouse.set", true, false;
     PaneLinkActivate(PaneLinkActivateParams) => "pane.link.activate", false, true;
     PaneLinkResolve(PaneLinkActivateParams) => "pane.link.resolve", false, true;
     PaneRename(PaneRenameParams) => "pane.rename", true, true;

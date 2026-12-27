@@ -206,6 +206,7 @@ fn pane_scroll_result(
                 viewport_rows,
             }),
             scrollback_end: 0,
+            mouse: crate::api::schema::PaneMouseMode::Auto,
             revision: 0,
             resume_hint: None,
         },

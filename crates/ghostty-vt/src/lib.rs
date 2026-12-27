@@ -186,6 +186,16 @@ pub const MOUSE_FORMAT_SGR: ffi::GhosttyMouseFormat =
     ffi::GhosttyMouseFormat_GHOSTTY_MOUSE_FORMAT_SGR;
 pub const MOUSE_FORMAT_SGR_PIXELS: ffi::GhosttyMouseFormat =
     ffi::GhosttyMouseFormat_GHOSTTY_MOUSE_FORMAT_SGR_PIXELS;
+pub const MOUSE_TRACKING_NONE: ffi::GhosttyMouseTrackingMode =
+    ffi::GhosttyMouseTrackingMode_GHOSTTY_MOUSE_TRACKING_NONE;
+pub const MOUSE_TRACKING_X10: ffi::GhosttyMouseTrackingMode =
+    ffi::GhosttyMouseTrackingMode_GHOSTTY_MOUSE_TRACKING_X10;
+pub const MOUSE_TRACKING_NORMAL: ffi::GhosttyMouseTrackingMode =
+    ffi::GhosttyMouseTrackingMode_GHOSTTY_MOUSE_TRACKING_NORMAL;
+pub const MOUSE_TRACKING_BUTTON: ffi::GhosttyMouseTrackingMode =
+    ffi::GhosttyMouseTrackingMode_GHOSTTY_MOUSE_TRACKING_BUTTON;
+pub const MOUSE_TRACKING_ANY: ffi::GhosttyMouseTrackingMode =
+    ffi::GhosttyMouseTrackingMode_GHOSTTY_MOUSE_TRACKING_ANY;
 
 pub const MODE_APPLICATION_CURSOR_KEYS: u16 = 1;
 pub const MODE_FOCUS_EVENT: u16 = 1004;
@@ -3216,6 +3226,18 @@ impl MouseEncoder {
                 self.raw,
                 ffi::GhosttyMouseEncoderOption_GHOSTTY_MOUSE_ENCODER_OPT_SIZE,
                 (&size as *const ffi::GhosttyMouseEncoderSize).cast(),
+            )
+        }
+    }
+
+    /// The tracking mode a terminal negotiated, which decides which mouse
+    /// events encode; `set_from_terminal` derives it from the terminal.
+    pub fn set_tracking(&mut self, tracking: ffi::GhosttyMouseTrackingMode) {
+        unsafe {
+            ffi::ghostty_mouse_encoder_setopt(
+                self.raw,
+                ffi::GhosttyMouseEncoderOption_GHOSTTY_MOUSE_ENCODER_OPT_EVENT,
+                (&tracking as *const ffi::GhosttyMouseTrackingMode).cast(),
             )
         }
     }

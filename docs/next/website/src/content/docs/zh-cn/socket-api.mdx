@@ -114,7 +114,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | 工作区 | `workspace.create`、`workspace.list`、`workspace.get`、`workspace.focus`、`workspace.rename`、`workspace.move`、`workspace.move_block`、`workspace.report_metadata`、`workspace.close` |
 | Worktree | `worktree.list`、`worktree.create`、`worktree.open`、`worktree.remove` |
 | 标签页 | `tab.create`、`tab.list`、`tab.get`、`tab.focus`、`tab.rename`、`tab.move`、`tab.close` |
-| 窗格 | `pane.split`、`pane.swap`、`pane.move`、`pane.zoom`、`pane.layout`、`pane.process_info`、`pane.neighbor`、`pane.edges`、`pane.focus_direction`、`pane.resize`、`pane.list`、`pane.current`、`pane.get`、`pane.rename`、`pane.send_text`、`pane.send_keys`、`pane.send_input`、`pane.read`、`pane.report_agent`、`pane.report_agent_session`、`pane.report_metadata`、`pane.clear_agent_authority`、`pane.release_agent`、`pane.close`、`pane.wait_for_output`, `pane.resume`, `pane.scrollback` |
+| 窗格 | `pane.split`、`pane.swap`、`pane.move`、`pane.zoom`、`pane.layout`、`pane.process_info`、`pane.neighbor`、`pane.edges`、`pane.focus_direction`、`pane.resize`、`pane.list`、`pane.current`、`pane.get`、`pane.rename`、`pane.send_text`、`pane.send_keys`、`pane.send_input`、`pane.read`、`pane.report_agent`、`pane.report_agent_session`、`pane.report_metadata`、`pane.clear_agent_authority`、`pane.release_agent`、`pane.close`、`pane.wait_for_output`, `pane.resume`, `pane.scrollback`, `pane.mouse.set` |
 | 弹窗 | `popup.close` |
 | 录制 | `record.start`、`record.stop`、`record.status` |
 | 布局 | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
@@ -158,6 +158,8 @@ CLI 的 `orbix api snapshot` 会把当前 `session.snapshot` 响应输出为 JSO
 ```
 
 `pane.current` 返回单个 `PaneInfo`。带有 `caller_pane_id` 时,Orbix 返回那个窗格。省略时,Orbix 返回当前聚焦的活动窗格。
+
+`pane.mouse.set` 接受 `pane_id` 和 `mouse`（`auto`、`on` 或 `off`）并返回更新后的 `PaneInfo`，其 `mouse` 字段也会由 `pane get` 和 `pane list` 报告。`auto` 只在程序请求了鼠标上报时转发鼠标事件;`off` 从不转发，由 Orbix 自身的鼠标处理窗格;`on` 总是转发，当程序未协商任何模式时编码为 SGR 按钮事件上报。它需要 `write` 授权且不写入审计日志。
 
 终端滚动指标可用时,`PaneInfo` 包含 `scroll`:
 

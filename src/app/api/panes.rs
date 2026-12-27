@@ -1,13 +1,15 @@
 use bytes::Bytes;
 
+#[cfg(test)]
+use crate::api::schema::PaneMouseMode;
 use crate::api::schema::{
     EventData, EventEnvelope, EventKind, PaneClearAgentAuthorityParams, PaneCopyMotion,
     PaneCopyMotionParams, PaneCopySearchDirection, PaneCopySearchParams, PaneCurrentParams,
     PaneDirection, PaneEdgesParams, PaneEdgesResult, PaneFocusDirectionParams,
     PaneFocusDirectionReason, PaneFocusDirectionResult, PaneInfo, PaneInputSetParams,
     PaneLayoutPane, PaneLayoutParams, PaneLayoutRect, PaneLayoutSnapshot, PaneLayoutSplit,
-    PaneListParams, PaneMoveDestination, PaneMoveParams, PaneMoveReason, PaneMoveResult,
-    PaneNeighborParams, PaneNeighborResult, PaneProcessInfo, PaneProcessInfoParams,
+    PaneListParams, PaneMouseSetParams, PaneMoveDestination, PaneMoveParams, PaneMoveReason,
+    PaneMoveResult, PaneNeighborParams, PaneNeighborResult, PaneProcessInfo, PaneProcessInfoParams,
     PaneProcessInfoProcess, PaneReadParams, PaneReadResult, PaneReleaseAgentParams,
     PaneRenameParams, PaneReportAgentParams, PaneReportAgentSessionParams,
     PaneReportMetadataParams, PaneResizeParams, PaneResizeReason, PaneResizeResult,
@@ -1608,6 +1610,28 @@ impl App {
         encode_success(id, ResponseResult::Ok {})
     }
 
+    /// `pane.mouse.set`: whether a pane's program gets mouse events at all.
+    pub(super) fn handle_pane_mouse_set(
+        &mut self,
+        id: String,
+        params: PaneMouseSetParams,
+    ) -> String {
+        let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        let Some(runtime) =
+            self.state
+                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+        else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        runtime.set_mouse_mode(params.mouse);
+        let Some(pane) = self.pane_info(ws_idx, pane_id) else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        encode_success(id, ResponseResult::PaneInfo { pane })
+    }
+
     pub(super) fn handle_pane_rename(&mut self, id: String, params: PaneRenameParams) -> String {
         let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
             return pane_not_found(id, &params.pane_id);
@@ -2975,6 +2999,49 @@ mod tests {
         };
         assert!(read.text.contains("line 19"));
         assert!(read.truncated);
+    }
+
+    #[tokio::test]
+    async fn api_pane_mouse_set_updates_the_pane_and_its_info() {
+        let (mut app, public_pane_id) = app_with_test_workspace();
+        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+        app.state.insert_test_runtime(
+            pane_id,
+            crate::terminal::TerminalRuntime::test_with_screen_bytes(80, 24, b""),
+        );
+        let response = app.handle_pane_mouse_set(
+            "req".into(),
+            PaneMouseSetParams {
+                pane_id: public_pane_id.clone(),
+                mouse: PaneMouseMode::Off,
+            },
+        );
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::PaneInfo { pane } = success.result else {
+            panic!("expected pane info response");
+        };
+        assert_eq!(pane.mouse, PaneMouseMode::Off);
+        let fetched = app.handle_pane_get(
+            "req".into(),
+            crate::api::schema::PaneTarget {
+                pane_id: public_pane_id.clone(),
+            },
+        );
+        let success: SuccessResponse = serde_json::from_str(&fetched).unwrap();
+        let ResponseResult::PaneInfo { pane } = success.result else {
+            panic!("expected pane info response");
+        };
+        assert_eq!(pane.mouse, PaneMouseMode::Off);
+        assert_eq!(pane.scrollback_end, 0);
+
+        let response = app.handle_pane_mouse_set(
+            "req".into(),
+            PaneMouseSetParams {
+                pane_id: "w9:p9".into(),
+                mouse: PaneMouseMode::On,
+            },
+        );
+        assert!(response.contains("pane_not_found"), "{response}");
     }
 
     fn scrollback(

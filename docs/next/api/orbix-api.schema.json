@@ -912,6 +912,11 @@
                 "null"
               ]
             },
+            "mouse": {
+              "$ref": "#/schemas/event/$defs/PaneMouseMode",
+              "default": "auto",
+              "description": "How mouse events reach this pane's program; see `pane.mouse.set`."
+            },
             "pane_id": {
               "type": "string"
             },
@@ -1127,6 +1132,15 @@
             "rect"
           ],
           "type": "object"
+        },
+        "PaneMouseMode": {
+          "description": "How mouse events reach a pane's program. `auto`: only while the program\nasked for mouse reporting, otherwise Orbix's own mouse (focus, selection,\nscrollback) handles the pane. `on`: always, as SGR button-event reports when\nthe program asked for none. `off`: never, even when the program asked.",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "type": "string"
         },
         "PaneScrollInfo": {
           "properties": {
@@ -3485,6 +3499,31 @@
               ]
             }
           },
+          "type": "object"
+        },
+        "PaneMouseMode": {
+          "description": "How mouse events reach a pane's program. `auto`: only while the program\nasked for mouse reporting, otherwise Orbix's own mouse (focus, selection,\nscrollback) handles the pane. `on`: always, as SGR button-event reports when\nthe program asked for none. `off`: never, even when the program asked.",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "type": "string"
+        },
+        "PaneMouseSetParams": {
+          "description": "`pane.mouse.set`: per-pane mouse routing.",
+          "properties": {
+            "mouse": {
+              "$ref": "#/schemas/request/$defs/PaneMouseMode"
+            },
+            "pane_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pane_id",
+            "mouse"
+          ],
           "type": "object"
         },
         "PaneMoveDestination": {
@@ -6973,6 +7012,22 @@
         {
           "properties": {
             "method": {
+              "const": "pane.mouse.set",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PaneMouseSetParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "pane.link.activate",
               "type": "string"
             },
@@ -10010,6 +10065,11 @@
                 "null"
               ]
             },
+            "mouse": {
+              "$ref": "#/schemas/success_response/$defs/PaneMouseMode",
+              "default": "auto",
+              "description": "How mouse events reach this pane's program; see `pane.mouse.set`."
+            },
             "pane_id": {
               "type": "string"
             },
@@ -10254,6 +10314,15 @@
             "end_col"
           ],
           "type": "object"
+        },
+        "PaneMouseMode": {
+          "description": "How mouse events reach a pane's program. `auto`: only while the program\nasked for mouse reporting, otherwise Orbix's own mouse (focus, selection,\nscrollback) handles the pane. `on`: always, as SGR button-event reports when\nthe program asked for none. `off`: never, even when the program asked.",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "type": "string"
         },
         "PaneMoveReason": {
           "enum": [

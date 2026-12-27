@@ -24,6 +24,11 @@ const RIGHT_CLICK: &[Choice<PaneRightClickTarget>] = &[
     Choice::new("orbix", PaneRightClickTarget::Orbix),
     Choice::new("pane", PaneRightClickTarget::Pane),
 ];
+const MOUSE_MODES: &[Choice<PaneMouseMode>] = &[
+    Choice::new("auto", PaneMouseMode::Auto),
+    Choice::new("on", PaneMouseMode::On),
+    Choice::new("off", PaneMouseMode::Off),
+];
 const STATES: &[Choice<PaneAgentState>] = &[
     Choice::new("idle", PaneAgentState::Idle),
     Choice::new("working", PaneAgentState::Working),
@@ -82,6 +87,15 @@ pub(crate) fn target(positional: bool) -> Field<Option<String>> {
         );
     }
     field
+}
+
+pub(crate) fn mouse_mode() -> Input<PaneMouseMode> {
+    Input::positional("mouse", 1, |slot, value| {
+        *slot = parse_choice(MOUSE_MODES, "mouse mode", value)?;
+        Ok(())
+    })
+    .value_name("on|off|auto")
+    .configure(|arg| choices(arg, MOUSE_MODES))
 }
 
 pub(crate) fn input_target() -> Field<String> {
@@ -630,6 +644,14 @@ pub(super) const LEAVES: &[Leaf] = &[
         PaneRenameProjection,
         PaneRename
     ),
+    leaf!(
+        "mouse",
+        "Set how mouse events reach a pane: on, off, or auto",
+        "cli:pane:mouse:set",
+        Json,
+        PaneMouseSetProjection,
+        PaneMouseSet
+    ),
     Leaf {
         name: "input",
         about: "Set pane input routing",
@@ -782,5 +804,6 @@ mod choice_tests {
         assert_choices_cover_api_enum(super::SPLITS);
         assert_choices_cover_api_enum(super::RIGHT_CLICK);
         assert_choices_cover_api_enum(super::STATES);
+        assert_choices_cover_api_enum(super::MOUSE_MODES);
     }
 }

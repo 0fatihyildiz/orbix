@@ -480,6 +480,17 @@ impl BindingRegistry {
         }
     }
 
+    /// Every direct and prefix-mode trigger with its config field, for tests.
+    #[cfg(test)]
+    fn triggers(&self) -> TriggerSet {
+        let entries = |map: &std::collections::HashMap<KeyCombo, RegisteredBinding>| {
+            map.iter()
+                .map(|(combo, binding)| (*combo, binding.field.clone()))
+                .collect()
+        };
+        (entries(&self.direct), entries(&self.prefix))
+    }
+
     fn register(&mut self, binding: &ResolvedBinding, field: &str, source: BindingSource) {
         let registered = || RegisteredBinding {
             field: field.to_string(),
@@ -775,8 +786,27 @@ impl Config {
             }
         }
 
+        #[cfg(test)]
+        LAST_TRIGGERS.with(|slot| {
+            *slot.borrow_mut() = Some((registry.triggers(), navigate_registry.triggers()));
+        });
+
         (prefix_diag, prefix, diagnostics, keybinds)
     }
+}
+
+// The triggers of the most recent `validated_keybinds` call, so tests can
+// inspect the whole keymap without enumerating every field.
+#[cfg(test)]
+type TriggerMap = Vec<(KeyCombo, String)>;
+/// `(direct, prefix-mode)` triggers of one registry.
+#[cfg(test)]
+type TriggerSet = (TriggerMap, TriggerMap);
+
+#[cfg(test)]
+thread_local! {
+    static LAST_TRIGGERS: std::cell::RefCell<Option<(TriggerSet, TriggerSet)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn reserve_navigate_runtime_keys(registry: &mut BindingRegistry) {
@@ -1582,6 +1612,71 @@ fn is_unmodified_printable(combo: KeyCombo) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    fn is_ctrl_letter(combo: KeyCombo) -> bool {
+        let (code, modifiers) = normalize_key_combo(combo);
+        matches!(code, KeyCode::Char(c) if c.is_ascii_alphabetic())
+            && modifiers == KeyModifiers::CONTROL
+    }
+
+    fn is_shift_enter(combo: KeyCombo) -> bool {
+        normalize_key_combo(combo) == (KeyCode::Enter, KeyModifiers::SHIFT)
+    }
+
+    fn is_ctrl_j(combo: KeyCombo) -> bool {
+        let (code, modifiers) = normalize_key_combo(combo);
+        matches!(code, KeyCode::Char('j' | 'J')) && modifiers == KeyModifiers::CONTROL
+    }
+
+    /// Conformance: agent TUIs (Claude Code, Codex, pi, …) own the Ctrl-letter
+    /// keys, Shift+Enter and Ctrl+J. Orbix's defaults take none of them without
+    /// the prefix, and no two defaults collide.
+    #[test]
+    fn default_keymap_leaves_ctrl_letters_shift_enter_and_ctrl_j_to_agent_tuis() {
+        let config = Config::default();
+        let (prefix_diag, _prefix, diagnostics, _keybinds) = config.validated_keybinds();
+        assert!(prefix_diag.is_none(), "{prefix_diag:?}");
+        assert!(
+            diagnostics.is_empty(),
+            "default bindings must resolve without a conflict: {diagnostics:?}"
+        );
+        let ((direct, prefix_mode), (navigate, _)) =
+            LAST_TRIGGERS.with(|slot| slot.borrow().clone().expect("keymap snapshot"));
+
+        // The only direct Ctrl-letter is the prefix itself.
+        let mut direct_ctrl: Vec<(String, String)> = direct
+            .iter()
+            .filter(|(combo, _)| is_ctrl_letter(*combo))
+            .map(|(combo, field)| (format_key_combo(*combo), field.clone()))
+            .collect();
+        direct_ctrl.sort();
+        assert_eq!(
+            direct_ctrl,
+            vec![(
+                crate::config::model::default_prefix_label().to_string(),
+                "keys.prefix".to_string()
+            )]
+        );
+        // The other Ctrl-letter, `remote_image_paste`, is consumed only by a
+        // remote client process (`should_bridge_clipboard_image_paste`).
+        assert_eq!(config.keys.remote_image_paste, "ctrl+v");
+
+        for (combo, field) in direct
+            .iter()
+            .chain(prefix_mode.iter())
+            .chain(navigate.iter())
+        {
+            assert!(
+                !is_shift_enter(*combo),
+                "{field} binds shift+enter, which agent TUIs use to insert a newline"
+            );
+            assert!(
+                !is_ctrl_j(*combo),
+                "{field} binds ctrl+j, which a terminal delivers as enter"
+            );
+        }
+    }
+
     use super::*;
     use crate::{config::Config, input::TerminalKey};
 

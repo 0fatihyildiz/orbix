@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::cli::pane::bindings as binding;
-use crate::cli::projection::{Field, Input};
+use crate::cli::projection::{Field, Input, ParseError};
 use crate::security::grants::Grants;
 
 use super::agents::AgentSessionInfo;
@@ -45,6 +45,46 @@ crate::cli::projection::cli_params! {
         /// caller's grants without `manage` when omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub grants: Option<Grants> => Field::new(None).input(crate::cli::projection::grants().order(9)),
+    }
+}
+
+/// How mouse events reach a pane's program. `auto`: only while the program
+/// asked for mouse reporting, otherwise Orbix's own mouse (focus, selection,
+/// scrollback) handles the pane. `on`: always, as SGR button-event reports when
+/// the program asked for none. `off`: never, even when the program asked.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneMouseMode {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl PaneMouseMode {
+    pub(crate) fn bits(self) -> u8 {
+        self as u8
+    }
+
+    pub(crate) fn from_bits(bits: u8) -> Self {
+        match bits {
+            1 => Self::On,
+            2 => Self::Off,
+            _ => Self::Auto,
+        }
+    }
+}
+
+crate::cli::projection::cli_params! {
+    /// `pane.mouse.set`: per-pane mouse routing.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct PaneMouseSetParams => PaneMouseSetProjection {
+        pub pane_id: String => Field::new(String::new()).input(binding::pane_id()),
+        pub mouse: PaneMouseMode => Field::new(PaneMouseMode::Auto)
+            .input(binding::mouse_mode())
+            .validate(|mouse| matches!(mouse, PaneMouseMode::Auto | PaneMouseMode::On | PaneMouseMode::Off).then_some(()).ok_or_else(|| ParseError::Usage("mouse mode must be on, off, or auto".into()))),
     }
 }
 
@@ -613,6 +653,9 @@ pub struct PaneInfo {
     /// Byte offset the pane's raw output ends at: the cursor for `pane.scrollback`.
     #[serde(default)]
     pub scrollback_end: u64,
+    /// How mouse events reach this pane's program; see `pane.mouse.set`.
+    #[serde(default)]
+    pub mouse: PaneMouseMode,
     pub revision: u64,
     /// What a CLI run inside this pane may do through the api. Every grant for a
     /// pane created without pane context; a subset for a pane an agent created.

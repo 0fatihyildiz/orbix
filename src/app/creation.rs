@@ -4,7 +4,7 @@ use super::{
     api_helpers::{pane_agent_status, tab_attention_priority},
     App, Mode,
 };
-use crate::api::schema::{EventData, EventEnvelope, EventKind};
+use crate::api::schema::{EventData, EventEnvelope, EventKind, PaneMouseMode};
 use crate::{config::NewTerminalCwdConfig, workspace::Workspace};
 
 pub(crate) fn resolve_new_terminal_cwd(
@@ -367,6 +367,10 @@ impl App {
                 .state
                 .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
                 .map_or(0, |runtime| runtime.scrollback().end_offset()),
+            mouse: self
+                .state
+                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+                .map_or(PaneMouseMode::Auto, |runtime| runtime.mouse_mode()),
             revision: terminal.revision,
             grants,
             resume_hint: self

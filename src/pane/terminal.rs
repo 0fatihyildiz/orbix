@@ -175,6 +175,9 @@ pub(crate) struct ProcessBytesResult {
     pub reported_cwd: Option<std::path::PathBuf>,
     pub terminal_responses: Vec<Bytes>,
     pub program_status_reports: Vec<Option<ProgramStatus>>,
+    /// The alternate screen or mouse tracking is on: a full-screen program is
+    /// in front and may leave these modes behind if it dies.
+    pub fullscreen_modes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -328,6 +331,12 @@ impl PaneTerminal {
     ) -> ProcessBytesResult {
         self.ghostty
             .process_pty_bytes(pane_id, shell_pid, bytes, response_writer)
+    }
+
+    /// Restores the terminal a full-screen program leaves behind when it dies
+    /// without exiting its modes; the scrollback and the screen text remain.
+    pub fn reset_program_modes(&self) {
+        self.ghostty.reset_program_modes();
     }
 
     pub fn resize(
@@ -742,8 +751,10 @@ impl PaneTerminal {
         kind: crossterm::event::MouseEventKind,
         position: crate::input::mouse::Position,
         modifiers: crossterm::event::KeyModifiers,
+        force: bool,
     ) -> Option<Vec<u8>> {
-        self.ghostty.encode_mouse_button(kind, position, modifiers)
+        self.ghostty
+            .encode_mouse_button(kind, position, modifiers, force)
     }
 
     pub(crate) fn encode_mouse_motion(
@@ -751,8 +762,10 @@ impl PaneTerminal {
         kind: crossterm::event::MouseEventKind,
         position: crate::input::mouse::Position,
         modifiers: crossterm::event::KeyModifiers,
+        force: bool,
     ) -> Option<Vec<u8>> {
-        self.ghostty.encode_mouse_motion(kind, position, modifiers)
+        self.ghostty
+            .encode_mouse_motion(kind, position, modifiers, force)
     }
 
     pub(crate) fn encode_mouse_wheel(
@@ -760,8 +773,10 @@ impl PaneTerminal {
         kind: crossterm::event::MouseEventKind,
         position: crate::input::mouse::Position,
         modifiers: crossterm::event::KeyModifiers,
+        force: bool,
     ) -> Option<Vec<u8>> {
-        self.ghostty.encode_mouse_wheel(kind, position, modifiers)
+        self.ghostty
+            .encode_mouse_wheel(kind, position, modifiers, force)
     }
 }
 
@@ -1472,6 +1487,7 @@ impl GhosttyPaneTerminal {
                 reported_cwd: None,
                 terminal_responses: Vec::new(),
                 program_status_reports: Vec::new(),
+                fullscreen_modes: false,
             };
         };
 
@@ -1618,6 +1634,11 @@ impl GhosttyPaneTerminal {
         if synchronized_output {
             crate::render_prof::event("pty.synchronized_output_suppressed");
         }
+        let fullscreen_modes = core
+            .terminal
+            .active_screen()
+            .is_ok_and(|screen| screen == crate::ghostty::ActiveScreen::Alternate)
+            || core.terminal.mouse_tracking_enabled().unwrap_or(false);
         ProcessBytesResult {
             request_render,
             render_delay,
@@ -1627,6 +1648,7 @@ impl GhosttyPaneTerminal {
             reported_cwd,
             terminal_responses,
             program_status_reports,
+            fullscreen_modes,
         }
     }
 
@@ -2016,6 +2038,22 @@ impl GhosttyPaneTerminal {
         self.mode_enabled(crate::ghostty::MODE_MOUSE_SGR_PIXELS)
     }
 
+    /// Restores the terminal a full-screen program leaves behind when it dies
+    /// without exiting its modes; the scrollback and the screen text remain.
+    pub fn reset_program_modes(&self) {
+        let Ok(mut core) = self.core.lock() else {
+            return;
+        };
+        core.terminal
+            .write(crate::terminal_modes::PROGRAM_EXIT_RESET);
+        core.kitty_keyboard.observe(b"\x1b[>1u");
+        #[cfg(windows)]
+        windows_recent_fallback::update(&mut core);
+        if let Ok(mut key_encoder) = self.key_encoder.lock() {
+            configure_key_encoder(&mut key_encoder, &core.terminal);
+        }
+    }
+
     fn mode_enabled(&self, mode: u16) -> bool {
         self.core
             .lock()
@@ -2232,11 +2270,13 @@ impl GhosttyPaneTerminal {
         kind: crossterm::event::MouseEventKind,
         position: crate::input::mouse::Position,
         modifiers: crossterm::event::KeyModifiers,
+        force: bool,
     ) -> Option<Vec<u8>> {
         self.encode_mouse_event(
             ghostty_mouse_event_from_button_kind(kind, 0, 0, modifiers)?,
             position,
             false,
+            force,
         )
     }
 
@@ -2245,11 +2285,13 @@ impl GhosttyPaneTerminal {
         kind: crossterm::event::MouseEventKind,
         position: crate::input::mouse::Position,
         modifiers: crossterm::event::KeyModifiers,
+        force: bool,
     ) -> Option<Vec<u8>> {
         self.encode_mouse_event(
             ghostty_mouse_event_from_motion_kind(kind, 0, 0, modifiers)?,
             position,
             true,
+            force,
         )
     }
 
@@ -2258,11 +2300,13 @@ impl GhosttyPaneTerminal {
         kind: crossterm::event::MouseEventKind,
         position: crate::input::mouse::Position,
         modifiers: crossterm::event::KeyModifiers,
+        force: bool,
     ) -> Option<Vec<u8>> {
         self.encode_mouse_event(
             ghostty_mouse_event_from_wheel_kind(kind, 0, 0, modifiers)?,
             position,
             false,
+            force,
         )
     }
 
@@ -2271,12 +2315,14 @@ impl GhosttyPaneTerminal {
         mut event: crate::ghostty::MouseEvent,
         position: crate::input::mouse::Position,
         require_any_motion: bool,
+        force: bool,
     ) -> Option<Vec<u8>> {
         let core = self.core.lock().ok()?;
         if require_any_motion && !core.terminal.mode_get(MODE_MOUSE_ANY_MOTION).ok()? {
             return None;
         }
-        let (mut encoder, (x, y)) = ghostty_mouse_encoder_for_terminal(&core.terminal, position)?;
+        let (mut encoder, (x, y)) =
+            ghostty_mouse_encoder_for_terminal(&core.terminal, position, force)?;
         event.set_position(x, y);
         encoder
             .encode(&event)
@@ -5374,6 +5420,7 @@ mod tests {
             crossterm::event::MouseEventKind::ScrollUp,
             crate::input::mouse::Position::Cell { column: 11, row: 9 },
             crossterm::event::KeyModifiers::empty(),
+            false,
         );
         assert_eq!(encoded.as_deref(), Some(&b"\x1b[<64;12;10M"[..]));
     }
@@ -5699,6 +5746,7 @@ mod tests {
             crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
             crate::input::mouse::Position::Cell { column: 11, row: 9 },
             crossterm::event::KeyModifiers::empty(),
+            false,
         );
 
         assert_eq!(encoded.as_deref(), Some(&b"\x1b[<0;12;10m"[..]));
@@ -5715,6 +5763,7 @@ mod tests {
             crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
             crate::input::mouse::Position::Cell { column: 4, row: 6 },
             crossterm::event::KeyModifiers::SHIFT,
+            false,
         );
 
         assert_eq!(encoded.as_deref(), Some(&b"\x1b[<36;5;7M"[..]));
@@ -5731,6 +5780,7 @@ mod tests {
             crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
             crate::input::mouse::Position::Cell { column: 4, row: 6 },
             crossterm::event::KeyModifiers::empty(),
+            false,
         );
 
         assert_eq!(encoded, None);
@@ -5747,6 +5797,7 @@ mod tests {
             crossterm::event::MouseEventKind::Moved,
             crate::input::mouse::Position::Cell { column: 4, row: 6 },
             crossterm::event::KeyModifiers::empty(),
+            false,
         );
 
         assert_eq!(encoded.as_deref(), Some(&b"\x1b[<35;5;7M"[..]));
@@ -5764,11 +5815,13 @@ mod tests {
             crossterm::event::MouseEventKind::Moved,
             crate::input::mouse::Position::Pixels { x: 48, y: 139 },
             crossterm::event::KeyModifiers::empty(),
+            false,
         );
         let fallback = pane.encode_mouse_motion(
             crossterm::event::MouseEventKind::Moved,
             crate::input::mouse::Position::Cell { column: 4, row: 6 },
             crossterm::event::KeyModifiers::empty(),
+            false,
         );
 
         assert_eq!(exact.as_deref(), Some(&b"\x1b[<35;48;139M"[..]));

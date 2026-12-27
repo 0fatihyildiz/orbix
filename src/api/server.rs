@@ -1441,6 +1441,7 @@ mod tests {
             agent_session: None,
             scroll: None,
             scrollback_end: 0,
+            mouse: crate::api::schema::PaneMouseMode::Auto,
             revision: 0,
             resume_hint: None,
         }

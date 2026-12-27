@@ -213,7 +213,8 @@ fn metadata(matches: &ArgMatches) -> Result<Method, ParseError> {
 mod tests {
     use super::*;
     use crate::api::schema::{
-        OutputMatch, PaneRightClickTarget, PaneZoomMode, ReadFormat, ReadSource, SplitDirection,
+        OutputMatch, PaneMouseMode, PaneMouseSetParams, PaneRightClickTarget, PaneZoomMode,
+        ReadFormat, ReadSource, SplitDirection,
     };
 
     fn args(values: &[&str]) -> Vec<String> {
@@ -646,6 +647,29 @@ mod tests {
         assert_eq!(params.pane_id, "issue-1:p1");
         assert_eq!(params.right_click, PaneRightClickTarget::Pane);
         assert!(caller_target(&matches, None, None, false, true).is_err());
+    }
+
+    #[test]
+    fn pane_mouse_sets_a_mode() {
+        let set = request("mouse", &["pane", "off"]).unwrap();
+        assert_eq!(set.id, "cli:pane:mouse:set");
+        let Method::PaneMouseSet(params) = set.method else {
+            panic!("pane mouse sends pane.mouse.set");
+        };
+        assert_eq!(params.pane_id, "pane");
+        assert_eq!(params.mouse, PaneMouseMode::Off);
+        assert_eq!(
+            request("mouse", &["pane", "auto"]).unwrap().method,
+            Method::PaneMouseSet(PaneMouseSetParams {
+                pane_id: "pane".into(),
+                mouse: PaneMouseMode::Auto,
+            })
+        );
+        let invalid = request("mouse", &["pane", "maybe"]).unwrap_err();
+        assert!(
+            matches!(invalid, ParseError::Clap(ref error) if error.kind() == clap::error::ErrorKind::InvalidValue)
+        );
+        assert!(request("mouse", &["pane"]).is_err(), "the mode is required");
     }
 
     #[test]

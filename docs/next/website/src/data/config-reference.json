@@ -485,7 +485,7 @@
           "key": "keys.prefix",
           "type": "keybinding",
           "default": "\"ctrl+b\"",
-          "description": "Prefix key(s) to enter prefix mode (e.g. \"ctrl+b\", \"f12\", \"esc\", or an array to accept several)."
+          "description": "Prefix key(s) to enter prefix mode (e.g. \"ctrl+b\", \"f12\", \"esc\", or an array to accept several). Default \"ctrl+b\", or \"ctrl+a\" when Orbix runs inside tmux ($TMUX set), whose own default prefix is ctrl+b."
         },
         {
           "key": "keys.help",

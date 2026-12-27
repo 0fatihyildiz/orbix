@@ -315,6 +315,7 @@ orbix pane focus --direction left|right|up|down [--pane ID|--current]
 orbix pane resize --direction left|right|up|down [--amount FLOAT] [--pane ID|--current]
 orbix pane zoom [<pane_id>|--pane ID|--current] [--toggle|--on|--off]
 orbix pane rename <pane_id> <label>|--clear
+orbix pane mouse <pane_id> on|off|auto
 orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--grants read,write,...] [--focus] [--no-focus]
 orbix pane swap --direction left|right|up|down [--pane ID|--current]
 orbix pane swap --source-pane ID --target-pane ID
@@ -327,6 +328,10 @@ orbix pane close <pane_id>
 `--current` を受け付けるペインコマンドは、Orbix ペイン内から実行した場合、呼び出し元の `ORBIX_PANE_ID` を使います。`pane split` では、明示したペイン ID または `--pane ID` がそのペインを分割します。対象を省略すると `ORBIX_PANE_ID` があれば呼び出し元ペインを、なければフォーカス中のペインを使います。`--current` は呼び出し元ペインを必須とし、`ORBIX_PANE_ID` がない場合はエラーになります。分割レスポンスでは、新しいペイン ID は `.result.pane.pane_id` にあります。
 
 `pane move` の後続コマンドには `.result.move_result.pane.pane_id` を使います。別ワークスペースへの移動ではワークスペース修飾付きのペイン ID が変わり、以前の値は `.result.move_result.previous_pane_id` に残ります。実行中プロセスの `ORBIX_PANE_ID`、`ORBIX_TAB_ID`、`ORBIX_WORKSPACE_ID` は起動時の値のままですが、Orbix は以前のペイン ID をそのターミナルの別名として保持するため、`--current` を使うペインコマンドは引き続き解決できます。ライブエージェント名もターミナルに追従します。
+
+`pane mouse <pane_id> on|off|auto` は、マウスイベントをペインのプログラムに届けるかどうかを決めます。デフォルトの `auto` はプログラムがマウスレポートを要求している間だけ転送し、それ以外では Orbix 自身のマウス操作（フォーカス・選択・スクロール）に任せます。`off` は要求したプログラムに対してもマウスを Orbix 側に留めます。ホイールは Orbix のスクロールバックをスクロールし、ドラッグはテキストを選択します。`on` は無条件に転送し、プログラムが何も要求していなければ SGR ボタンイベントレポートとしてエンコードします。設定はペイン単位で、`pane get` と `pane list` が `mouse` として報告します。`write` グラントが必要で、ジャーナルには記録されません。
+
+フルスクリーンのプログラムがターミナルを復元せずに終了した（kill された、クラッシュした）場合、シェルが再びフォアグラウンドプロセスになった時点で Orbix はペインの代替スクリーン、マウストラッキング、カーソル、ブラケット付きペーストのモードをリセットし、次のプロンプトが普通に描画されるようにします。正常に終了したプログラムは自分でモードを復元するため、何もされません。
 
 出力を読む:
 

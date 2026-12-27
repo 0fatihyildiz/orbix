@@ -166,7 +166,7 @@ manage_ssh_config = true
 
 有关前缀键的引导式介绍和经过验证的免前缀配置，请参阅[键盘](/docs/keyboard/)。
 
-Orbix 提供类似 tmux 的前缀模式。默认前缀是 `ctrl+b`。按键绑定字符串是显式的：`prefix+n` 表示先按配置的前缀，再按 `n`；`ctrl+alt+n` 则是终端模式下的直接快捷键。
+Orbix 提供类似 tmux 的前缀模式。默认前缀是 `ctrl+b`，但在 tmux 内部（设置了 `$TMUX`）时，tmux 已经占用了 `ctrl+b`，Orbix 改为默认使用 `ctrl+a`;在 Zellij 内部默认仍是 `ctrl+b`，因为 Zellij 的前缀是 `ctrl+p`。显式的 `keys.prefix` 始终优先，因此同一个配置文件可以同时用于嵌套和普通会话。按键绑定字符串是显式的：`prefix+n` 表示先按配置的前缀，再按 `n`；`ctrl+alt+n` 则是终端模式下的直接快捷键。
 
 一个简短的按键绑定覆盖如下：
 

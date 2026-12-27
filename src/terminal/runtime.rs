@@ -80,6 +80,14 @@ impl TerminalRuntime {
         self.0.launch()
     }
 
+    pub(crate) fn mouse_mode(&self) -> crate::api::schema::PaneMouseMode {
+        self.0.mouse_mode()
+    }
+
+    pub(crate) fn set_mouse_mode(&self, mode: crate::api::schema::PaneMouseMode) {
+        self.0.set_mouse_mode(mode);
+    }
+
     /// The recording attached to this pane, if any.
     pub(crate) fn recording(&self) -> Option<crate::recording::RecordingStatus> {
         self.0.recording()

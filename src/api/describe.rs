@@ -116,6 +116,7 @@ impl Method {
             Self::PaneGet(_) => ("Describe one pane.", "pane_info", &["pane_not_found"]),
             Self::PaneFocus(_) => ("Focus a pane.", "pane_info", &["pane_not_found"]),
             Self::PaneInputSet(_) => ("Set whether a pane's right clicks reach the pane.", "ok", &["pane_not_found"]),
+            Self::PaneMouseSet(_) => ("Set whether a pane's program receives mouse events at all: on, off, or auto.", "pane_info", &["pane_not_found"]),
             Self::PaneLinkActivate(_) => ("Activate a link in a pane through the plugin that owns it.", "pane_link_activated", &["pane_not_found", "plugin_link_failed"]),
             Self::PaneLinkResolve(_) => ("Find the link regions a pane is showing.", "pane_link_resolved", &["pane_not_found"]),
             Self::PaneRename(_) => ("Set or clear a pane's label.", "pane_info", &["pane_not_found"]),

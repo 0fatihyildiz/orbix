@@ -1156,10 +1156,25 @@ pub struct ExperimentalConfig {
     pub switch_ascii_input_source_in_prefix: bool,
 }
 
+/// The default prefix: `ctrl+a` when Orbix runs inside tmux, whose own default
+/// prefix is `ctrl+b`; `ctrl+b` everywhere else (Zellij's prefix is `ctrl+p`, so
+/// it does not collide). An explicit `keys.prefix` always wins.
+pub(crate) fn default_prefix_label() -> &'static str {
+    default_prefix_for_env(std::env::var_os("TMUX").is_some())
+}
+
+fn default_prefix_for_env(inside_tmux: bool) -> &'static str {
+    if inside_tmux {
+        "ctrl+a"
+    } else {
+        "ctrl+b"
+    }
+}
+
 impl Default for KeysConfig {
     fn default() -> Self {
         Self {
-            prefix: BindingConfig::one("ctrl+b"),
+            prefix: BindingConfig::one(default_prefix_label()),
             help: BindingConfig::one("prefix+?"),
             settings: BindingConfig::one("prefix+s"),
             new_workspace: BindingConfig::one("prefix+shift+n"),
@@ -2089,6 +2104,20 @@ headless_rows = 50
             config.advanced.scrollback_limit_bytes,
             DEFAULT_SCROLLBACK_LIMIT_BYTES
         );
+    }
+
+    #[test]
+    fn prefix_default_clears_tmux_but_not_zellij() {
+        assert_eq!(default_prefix_for_env(false), "ctrl+b");
+        assert_eq!(default_prefix_for_env(true), "ctrl+a");
+        // An explicit keys.prefix always wins over the environment default.
+        let mut config: Config = toml::from_str("onboarding = false").unwrap();
+        assert_eq!(
+            std::mem::take(&mut config.keys.prefix).into_values(),
+            vec![default_prefix_label().to_string()]
+        );
+        config.keys.prefix = BindingConfig::one("ctrl+g");
+        assert_eq!(config.keys.prefix.into_values(), vec!["ctrl+g"]);
     }
 
     #[test]

@@ -315,6 +315,7 @@ orbix pane focus --direction left|right|up|down [--pane ID|--current]
 orbix pane resize --direction left|right|up|down [--amount FLOAT] [--pane ID|--current]
 orbix pane zoom [<pane_id>|--pane ID|--current] [--toggle|--on|--off]
 orbix pane rename <pane_id> <label>|--clear
+orbix pane mouse <pane_id> on|off|auto
 orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--grants read,write,...] [--focus] [--no-focus]
 orbix pane swap --direction left|right|up|down [--pane ID|--current]
 orbix pane swap --source-pane ID --target-pane ID
@@ -327,6 +328,10 @@ orbix pane close <pane_id>
 接受 `--current` 的窗格命令在 Orbix 窗格内运行时使用调用方的 `ORBIX_PANE_ID`。对 `pane split` 而言，显式窗格 ID 或 `--pane ID` 拆分指定窗格。省略目标时，若存在 `ORBIX_PANE_ID` 则拆分调用方窗格，否则使用当前聚焦的窗格。`--current` 必须有调用方窗格；缺少 `ORBIX_PANE_ID` 时会报错。拆分响应中的新窗格 ID 位于 `.result.pane.pane_id`。
 
 执行 `pane move` 后,后续命令应使用 `.result.move_result.pane.pane_id`。跨工作区移动会改变带工作区前缀的窗格 ID;旧值保留在 `.result.move_result.previous_pane_id`。运行中进程的 `ORBIX_PANE_ID`、`ORBIX_TAB_ID` 和 `ORBIX_WORKSPACE_ID` 保持启动时的值,但 Orbix 会把旧窗格 ID 保留为该终端的别名,所以使用 `--current` 的窗格命令仍能解析它。实时智能体名称也会跟随终端。
+
+`pane mouse <pane_id> on|off|auto` 决定鼠标事件是否到达窗格的程序。默认的 `auto` 只在程序请求了鼠标上报时转发，其余时候由 Orbix 自身的鼠标处理聚焦、选择和滚动。`off` 即使程序提出了请求也把鼠标留在 Orbix 一侧:滚轮滚动 Orbix 的回滚缓冲区，拖拽选择文本。`on` 无条件转发鼠标事件，当程序没有请求任何模式时编码为 SGR 按钮事件上报。该设置按窗格生效，由 `pane get` 和 `pane list` 以 `mouse` 报告，需要 `write` 授权，且不写入审计日志。
+
+当全屏程序在未恢复终端的情况下退出（被杀死、崩溃）时，一旦 shell 重新成为前台进程，Orbix 就会重置窗格的备用屏幕、鼠标追踪、光标和括号粘贴模式，使下一个提示符正常渲染，而不是留在已死程序的屏幕里。正常退出的程序会自行恢复模式，不受影响。
 
 读取输出:
 
