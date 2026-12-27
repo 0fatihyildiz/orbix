@@ -315,8 +315,9 @@ orbix pane focus --direction left|right|up|down [--pane ID|--current]
 orbix pane resize --direction left|right|up|down [--amount FLOAT] [--pane ID|--current]
 orbix pane zoom [<pane_id>|--pane ID|--current] [--toggle|--on|--off]
 orbix pane rename <pane_id> <label>|--clear
+orbix pane input [<pane_id>|--pane ID|--current] --right-click orbix|pane
 orbix pane mouse <pane_id> on|off|auto
-orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--grants read,write,...] [--focus] [--no-focus]
+orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--right-click orbix|pane] [--grants read,write,...] [--focus] [--no-focus]
 orbix pane swap --direction left|right|up|down [--pane ID|--current]
 orbix pane swap --source-pane ID --target-pane ID
 orbix pane move <pane_id> --tab <tab_id> --split right|down [--target-pane ID] [--ratio FLOAT] [--focus|--no-focus]
@@ -326,6 +327,7 @@ orbix pane close <pane_id>
 ```
 
 接受 `--current` 的窗格命令在 Orbix 窗格内运行时使用调用方的 `ORBIX_PANE_ID`。对 `pane split` 而言，显式窗格 ID 或 `--pane ID` 拆分指定窗格。省略目标时，若存在 `ORBIX_PANE_ID` 则拆分调用方窗格，否则使用当前聚焦的窗格。`--current` 必须有调用方窗格；缺少 `ORBIX_PANE_ID` 时会报错。拆分响应中的新窗格 ID 位于 `.result.pane.pane_id`。
+`pane input --right-click pane` 将右键手势原样转发给报告鼠标事件的窗格应用；`orbix` 恢复默认的窗格菜单。右键点击窗格边框仍会打开 Orbix 的菜单。`pane split --right-click pane` 在创建时对新窗格应用同样的策略。
 
 执行 `pane move` 后,后续命令应使用 `.result.move_result.pane.pane_id`。跨工作区移动会改变带工作区前缀的窗格 ID;旧值保留在 `.result.move_result.previous_pane_id`。运行中进程的 `ORBIX_PANE_ID`、`ORBIX_TAB_ID` 和 `ORBIX_WORKSPACE_ID` 保持启动时的值,但 Orbix 会把旧窗格 ID 保留为该终端的别名,所以使用 `--current` 的窗格命令仍能解析它。实时智能体名称也会跟随终端。
 
@@ -591,6 +593,7 @@ orbix integration install opencode
 orbix integration install kilo
 orbix integration install hermes
 orbix integration install mastracode
+orbix integration install grok
 orbix integration install qodercli
 orbix integration install qwen
 orbix integration install letta
@@ -607,6 +610,7 @@ orbix integration uninstall opencode
 orbix integration uninstall kilo
 orbix integration uninstall hermes
 orbix integration uninstall mastracode
+orbix integration uninstall grok
 orbix integration uninstall qodercli
 orbix integration uninstall qwen
 orbix integration uninstall letta

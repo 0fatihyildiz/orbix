@@ -27,7 +27,7 @@ Orbix はマウスネイティブなので、まずはクリックから始め�
 
 Windows Terminal は表示テキストから検出した URL を先に開く場合があります。それらを確実にプラグインへ渡すには、Windows Terminal の `settings.json` で `"experimental.detectURLs": false` を設定してください。全プロファイルに適用されます。Orbix はこの設定を変更しません。
 
-`ui.right_click_passthrough_modifier` を設定すると、その修飾キー + 右クリックで、右クリック・ホールド・ドラッグのジェスチャーがマウスレポーティング対応のペインアプリに送られます。
+`ui.right_click_passthrough_modifier` を設定すると、その修飾キー + 右クリックで、右クリック・ホールド・ドラッグのジェスチャーがマウスレポーティング対応のペインアプリに送られます。通常の右クリックを特定のペインアプリに渡すには、そのペインのメニューから **右クリックをペインに送信** を選ぶか、ペイン内で `orbix pane input --current --right-click pane` を実行します。ペイン枠を右クリックすると Orbix のメニューが再び開きます。
 
 ## エージェントを動かす
 

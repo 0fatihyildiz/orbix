@@ -315,8 +315,9 @@ orbix pane focus --direction left|right|up|down [--pane ID|--current]
 orbix pane resize --direction left|right|up|down [--amount FLOAT] [--pane ID|--current]
 orbix pane zoom [<pane_id>|--pane ID|--current] [--toggle|--on|--off]
 orbix pane rename <pane_id> <label>|--clear
+orbix pane input [<pane_id>|--pane ID|--current] --right-click orbix|pane
 orbix pane mouse <pane_id> on|off|auto
-orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--grants read,write,...] [--focus] [--no-focus]
+orbix pane split [<pane_id>|--pane ID|--current] --direction right|down [--ratio FLOAT] [--cwd PATH] [--env KEY=VALUE] [--right-click orbix|pane] [--grants read,write,...] [--focus] [--no-focus]
 orbix pane swap --direction left|right|up|down [--pane ID|--current]
 orbix pane swap --source-pane ID --target-pane ID
 orbix pane move <pane_id> --tab <tab_id> --split right|down [--target-pane ID] [--ratio FLOAT] [--focus|--no-focus]
@@ -326,6 +327,7 @@ orbix pane close <pane_id>
 ```
 
 `--current` を受け付けるペインコマンドは、Orbix ペイン内から実行した場合、呼び出し元の `ORBIX_PANE_ID` を使います。`pane split` では、明示したペイン ID または `--pane ID` がそのペインを分割します。対象を省略すると `ORBIX_PANE_ID` があれば呼び出し元ペインを、なければフォーカス中のペインを使います。`--current` は呼び出し元ペインを必須とし、`ORBIX_PANE_ID` がない場合はエラーになります。分割レスポンスでは、新しいペイン ID は `.result.pane.pane_id` にあります。
+`pane input --right-click pane` は、右クリックのジェスチャをそのままマウス報告対応のペインアプリケーションへ渡します。`orbix` は既定のペインメニューに戻します。ペイン枠の右クリックでは引き続き Orbix のメニューが開きます。`pane split --right-click pane` は、作成時の新しいペインに同じポリシーを適用します。
 
 `pane move` の後続コマンドには `.result.move_result.pane.pane_id` を使います。別ワークスペースへの移動ではワークスペース修飾付きのペイン ID が変わり、以前の値は `.result.move_result.previous_pane_id` に残ります。実行中プロセスの `ORBIX_PANE_ID`、`ORBIX_TAB_ID`、`ORBIX_WORKSPACE_ID` は起動時の値のままですが、Orbix は以前のペイン ID をそのターミナルの別名として保持するため、`--current` を使うペインコマンドは引き続き解決できます。ライブエージェント名もターミナルに追従します。
 
@@ -473,7 +475,7 @@ orbix approvals classes [--kind K] [--json]
 
 成功した start は、期待したエージェントが同じターミナルを所有し、対話入力の準備ができてから返ります。起動中の検出状態が `blocked` の場合、コマンドは直ちに `agent_not_ready` を返します。名前は `agent read` と `agent send-keys` で引き続き使用でき、検出状態が `idle` になるとプロンプトを送信できるようになります。デフォルトの起動タイムアウトは 30000 ミリ秒で、明示する値は 3000 より大きく 300000 以下でなければなりません。
 
-`agent prompt` は現在の bracketed paste モードを尊重し、working 中でもテキストと遅延した Enter を順序付きの 1 回の送信として書き込みます。`--wait` なしの成功は書き込みの完了を示し、ターンの開始を保証しません。Windows の Codex では Enter の前にペースト境界が送られるため、送信はプロンプトのサイズに依存しません。呼び出し側のタイムアウトには送信時間も含まれます。エージェントがすでに `blocked` の場合は、入力を送信せずに `agent_blocked` を返します。`--wait` を使う場合、別の non-working 状態から受け付けたプロンプトでは、送信後の最大 5 秒間に `working` または `blocked` が観測される必要があります。観測できなければ Orbix は `agent_prompt_stalled` を返し、呼び出し側のタイムアウトが先に切れた場合は通常の `timeout` エラーを返します。これにより、無関係な `idle`、`done`、またはセッションの変化によって待機が誤って完了することを防ぎます。活動を観測した後、要求された最初の安定状態を待ちます。個々のターンは追跡しません。すでに working の場合、進行中ターンの完了が待機を満たすことがあります。`--until` は一致状態を絞り込み、`--wait` なしでは拒否されます。単独の `agent wait` は現在の状態が一致すれば即座に返ります。どちらもデフォルトは `idle`、`done`、`blocked` です。
+`agent prompt` は現在の bracketed paste モードを尊重し、working 中でもテキストと遅延した Enter を順序付きの 1 回の送信として書き込みます。`--wait` なしの成功は書き込みの完了を示し、ターンの開始を保証しません。Windows の Codex では Enter の前にペースト境界が送られるため、送信はプロンプトのサイズに依存しません。呼び出し側のタイムアウトには送信時間も含まれます。エージェントがすでに `blocked` の場合は、入力を送信せずに `agent_blocked` を返します。`--wait` を使う場合、別の non-working 状態から受け付けたプロンプトでは、送信後の最大 5 秒間に `working` または `blocked` が観測される必要があります。観測できなければ Orbix は `agent_prompt_stalled` を返し、呼び出し側のタイムアウトが先に切れた場合は通常の `timeout` エラーを返します。これにより、無関係な `idle`、`done`、またはセッションの変化によって待機が誤って完了することを防ぎます。活動を観測した後、要求された最初の安定状態を待ちます。個々のターンは追跡しません。すでに working の場合、進行中ターンの完了が待機を満たすことがあります。`--until` は一致状態を絞り込み、`--wait` なしでは拒否されます。単独の `agent wait` は現在の状態が一致すれば即座に返ります。どちらもデフォルトは `idle`、`done`、`blocked` です。`unknown` が必要な場合は `--until unknown` を明示してください。
 
 `idle` と `done` はどちらも入力可能な状態です。CLI/API はサーバーの既読状態を使い、未確認の idle を `done` とします。明示的な `pane focus` / `agent focus` は対象を既読にしますが、読み取りでは変わりません。各 TUI クライアントは表示済みの完了を独立して管理するため、Done バッジが CLI やほかのクライアントと異なる場合があります。`blocked` は承認または質問 UI を Orbix が認識した状態です。`unknown` はエージェントが存在するものの確実に分類できない状態で、作業の成功を意味しません。
 
@@ -591,6 +593,7 @@ orbix integration install opencode
 orbix integration install kilo
 orbix integration install hermes
 orbix integration install mastracode
+orbix integration install grok
 orbix integration install qodercli
 orbix integration install qwen
 orbix integration install letta
@@ -607,6 +610,7 @@ orbix integration uninstall opencode
 orbix integration uninstall kilo
 orbix integration uninstall hermes
 orbix integration uninstall mastracode
+orbix integration uninstall grok
 orbix integration uninstall qodercli
 orbix integration uninstall qwen
 orbix integration uninstall letta

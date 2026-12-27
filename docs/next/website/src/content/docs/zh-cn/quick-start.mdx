@@ -27,7 +27,7 @@ Orbix 是鼠标原生的,所以从点击开始。点击窗格、标签页、工�
 
 Windows Terminal 仍可能抢先打开从可见文本中检测到的 URL。要让插件可靠地优先处理这些 URL，请在 Windows Terminal 的 `settings.json` 中设置 `"experimental.detectURLs": false`。此设置适用于所有配置文件。Orbix 不会更改它。
 
-如果配置了 `ui.right_click_passthrough_modifier`,该修饰键加右键会把右键点击、按住和拖动手势发送给启用鼠标上报的窗格应用。
+如果配置了 `ui.right_click_passthrough_modifier`,该修饰键加右键会把右键点击、按住和拖动手势发送给启用鼠标上报的窗格应用。要让普通右键直接交给某个窗格应用,在该窗格的菜单中选择 **将右键发送到窗格**,或在窗格内运行 `orbix pane input --current --right-click pane`。右键点击窗格边框可重新打开 Orbix 的菜单。
 
 ## 运行智能体
 

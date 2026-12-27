@@ -84,7 +84,7 @@ ssh-add
 orbix --remote workbox
 ```
 
-认证失败时，先通过 `ssh workbox` 确认普通 SSH 连接正常。
+认证失败时，先通过 `ssh workbox` 确认普通 SSH 连接正常，然后重新运行 `orbix --remote workbox`。
 
 仅有版本差异不会替换或重启运行中的远程服务器。缺少必要兼容性或独立后台运行支持的服务器，会在停止前询问。已保存机器还需要画面传输和健康探测能力，详见[连接机器](/zh-cn/docs/connecting-machines/)。默认回答为 No；停止服务器会结束窗格进程。进行这次一次性升级时，可对受支持的服务器加上 `--handoff`，通过实验性实时交接保留窗格进程：
 
