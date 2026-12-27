@@ -35,7 +35,11 @@
 - **mcp 与审批队列**——任何 mcp 客户端都能通过 `orbix mcp` 驱动 orbix；每个被阻塞的智能体都排在同一个队列里：`orbix approvals list`，再用 `answer` 发送它需要的按键或文本。参见[CLI 参考](docs/next/website/src/content/docs/cli-reference.mdx)。
 - **可核查的安全** —— 每次启动、消息和关闭都写入哈希链审计日志（`orbix audit tail`、`orbix audit verify`），每个窗格和限定范围的 `orbix token` 只携带你授予的权限，socket 拒绝其余请求。参见[安全](docs/next/website/src/content/docs/zh-cn/security.mdx)。
 - **有独立身份的智能体** —— `agent start --slot <name>` 给智能体一个私有的配置目录，白名单环境（`--env`、`[agents]`）让你的 shell 密钥远离它。参见[CLI 参考](docs/next/website/src/content/docs/zh-cn/cli-reference.mdx#agents)。
-- **键盘和鼠标都是一等公民**——tmux 风格的前缀键，*以及*点击、拖动、分割。按当下的场景选择，而不是被工具锁死。
+- **面向智能体的契约**——`orbix api describe <method>` 直接从二进制打印任意方法的契约，歧义的智能体名以退出码 3 返回 `candidates`，团队在服务器重启后保留，`orbix shim install` 让为 tmux 编写的工具直接驱动 orbix（`orbix tmux`）。参见[CLI 参考](docs/next/website/src/content/docs/zh-cn/cli-reference.mdx)。
+- **审批收件箱**——`prefix+a` 列出所有机器上被阻塞的智能体，`y`/`n` 用该 kind 自身的按键回答，`[approvals.policy]` 自动回答已分类的对话框，每次回答记一行日志。参见[CLI 参考](docs/next/website/src/content/docs/zh-cn/cli-reference.mdx#agents)。
+- **能送达忙碌智能体的邮件**——`agent send --mode hook|steer` 通过 Claude Code 接收方自己的 hook 以带围栏的不可信内容投递；`pane read --since <offset>` 按字节游标轮询原始输出，`orbix record` 把窗格录成 asciicast。参见[CLI 参考](docs/next/website/src/content/docs/zh-cn/cli-reference.mdx)。
+- **可查的性能数据**——每次发布附带渲染扩展、api 延迟和空闲 cpu 的实测数据及其测量硬件：[性能](docs/next/website/src/content/docs/zh-cn/performance.mdx)。
+- **键盘和鼠标都是一等公民**——tmux 风格的前缀键，*以及*点击、拖动、分割；默认值在 tmux 内同样可用，全屏程序退出后自动清理。按当下的场景选择，而不是被工具锁死。
 - **插件**——扩展窗格和工作流。
 - **单个 rust 二进制，没有 electron**——运行在你已经在用的任何终端里。
 

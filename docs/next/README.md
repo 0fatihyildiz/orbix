@@ -31,12 +31,16 @@
 - **several machines, one window** — keep local work and saved ssh machines together, with a combined agent list and independent reconnects.
 - **never hunt for the stuck one** — every pane is marked working, blocked, or idle. when an agent stops and needs an answer, orbix says so.
 - **agent-native** — agents drive orbix through the cli and socket api: they can spawn panes, prompt each other, and wait until another agent is genuinely blocked.
+- **an agent-facing contract** — `orbix api describe <method>` prints any method's contract from the binary, an ambiguous agent name exits 3 with `candidates`, teams survive a server restart, and `orbix shim install` lets tools written for tmux drive orbix (`orbix tmux`). see [cli reference](docs/next/website/src/content/docs/cli-reference.mdx).
+- **an approvals inbox** — `prefix+a` lists every blocked agent across machines, `y`/`n` answer with the kind's own keys, and `[approvals.policy]` auto-answers classified dialogs with one journal line each. see [cli reference](docs/next/website/src/content/docs/cli-reference.mdx#agents).
+- **mail that reaches a busy agent** — `agent send --mode hook|steer` delivers through a Claude Code recipient's own hooks as fenced, untrusted content; `pane read --since <offset>` polls raw output by byte cursor and `orbix record` captures a pane as an asciicast. see [cli reference](docs/next/website/src/content/docs/cli-reference.mdx).
+- **measured performance** — render scaling, api latency, and idle cpu published per release with the hardware they were measured on: [performance](docs/next/website/src/content/docs/performance.mdx).
 - **runs what you already run** — claude code, codex, cursor, opencode, grok and the rest. orbix doesn't wrap or replace them; it owns their terminals. building an agent? see [add orbix support](docs/next/website/src/content/docs/add-orbix-support.mdx).
 - **orchestrate agents** — one agent leads the rest: spawn workers with a model, message them, broadcast to a team, or run a plan file. see [agent orchestration](docs/next/website/src/content/docs/orchestration.mdx).
 - **mcp and approvals** — any mcp client can drive orbix through `orbix mcp`, and every blocked agent waits in one queue: `orbix approvals list`, then `answer` with the keys or text it needs. see [cli reference](docs/next/website/src/content/docs/cli-reference.mdx).
 - **security you can check** — every spawn, message, and close is written to a hash-chained audit journal (`orbix audit tail`, `orbix audit verify`), each pane and scoped `orbix token` carries only the grants you gave it, and the socket refuses the rest. see [security](docs/next/website/src/content/docs/security.mdx).
 - **agents with their own identity** — `agent start --slot <name>` gives an agent a private configuration home, and the allow-listed environment (`--env`, `[agents]`) keeps your shell's keys away from it. see [cli reference](docs/next/website/src/content/docs/cli-reference.mdx#agents).
-- **keyboard and mouse, both first-class** — tmux-style prefix keys *and* click, drag, split. pick per moment, not per tool.
+- **keyboard and mouse, both first-class** — tmux-style prefix keys *and* click, drag, split; defaults that work inside tmux and clean up after full-screen apps. pick per moment, not per tool.
 - **plugins** — extend panes and workflows.
 - **one rust binary, no electron** — runs in whatever terminal you already use.
 
