@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use clap::parser::ValueSource;
 use clap::{ArgMatches, Command};
 
 use crate::api::schema::panes::*;
@@ -624,6 +625,16 @@ pub(super) const LEAVES: &[Leaf] = &[
                 params.format = ReadFormat::Ansi;
             }
             if let Some(since) = params.since.take() {
+                // Scrollback is raw output, exactly as written: the selectors of
+                // the rendered screen do not apply to it, so naming one is an error
+                // rather than a flag read and dropped.
+                for selector in ["source", "format", "ansi", "raw"] {
+                    if matches.value_source(selector) == Some(ValueSource::CommandLine) {
+                        return Err(ParseError::Usage(format!(
+                            "--since reads raw scrollback and cannot be combined with --{selector}: it is exactly what the pane's program wrote, not a rendered screen"
+                        )));
+                    }
+                }
                 return Ok(Method::PaneScrollback(
                     crate::api::schema::PaneScrollbackParams {
                         pane_id: params.pane_id,

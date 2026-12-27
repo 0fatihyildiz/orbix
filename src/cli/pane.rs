@@ -692,6 +692,21 @@ mod tests {
         assert_eq!(params.lines, Some(3));
         assert!(params.json);
         assert!(request("read", &["pane", "--since", "soon"]).is_err());
+        // The rendered-screen selectors do not apply to raw scrollback.
+        for selector in [
+            vec!["pane", "--since", "0", "--source", "visible"],
+            vec!["pane", "--since", "0", "--format", "ansi"],
+            vec!["pane", "--since", "0", "--ansi"],
+            vec!["pane", "--since", "0", "--raw"],
+        ] {
+            assert!(
+                matches!(
+                    request("read", &selector),
+                    Err(ParseError::Usage(message)) if message.contains("--since reads raw scrollback")
+                ),
+                "{selector:?}"
+            );
+        }
 
         // Without --since the rendered screen is read and the CLI-only fields stay off the wire.
         let screen = request("read", &["pane", "--lines", "3", "--json"]).unwrap();
