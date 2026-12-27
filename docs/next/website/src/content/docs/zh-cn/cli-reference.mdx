@@ -483,7 +483,7 @@ orbix approvals classes [--kind K] [--json]
 
 `agent broadcast "<message>"` 向除发送者外的每个实时智能体发送一份副本，带 `--team TEAM` 时只发给该团队的成员；`--no-inject` 和 `--interrupt` 作用于每个接收者，`team_not_found` 表示该团队没有实时成员。`agent send <TEAM> "<message>" --team` 以同样的方式向团队发送。两者都回答 `agent_broadcast`，带有 `team`、`count`（成功的接收者数）以及每个接收者一条的 `results[]`：`to`、`ok`、`delivery`（`injected` | `queued` | `inbox`）、`agent_status`、保存的 `message`，或该接收者失败时的 `error`——其他接收者仍会收到消息。接收者的 `inbox` 像任何直接消息一样列出它的副本，因此团队和广播消息用 `agent inbox` 读取。
 
-团队是可选的路由标签。`agent spawn --team TEAM` 给新智能体打标签，`agent tag <target> --team TEAM` 给任何实时智能体打标签（带 `--clear` 则移除标签）；团队名使用智能体名称的语法，无效名称返回 `invalid_agent_team`。`agent list` 和 `agent get` 在标签设置期间报告 `team`，标签在智能体退出、release 或被替换时随其名称一起移除。团队只存在于内存中：服务器重启后会忘记它们。
+团队是可选的路由标签。`agent spawn --team TEAM` 给新智能体打标签，`agent tag <target> --team TEAM` 给任何实时智能体打标签（带 `--clear` 则移除标签）；团队名使用智能体名称的语法，无效名称返回 `invalid_agent_team`。`agent list` 和 `agent get` 在标签设置期间报告 `team`，标签在智能体退出、release 或被替换时随其名称一起移除。团队标签随智能体一起保存在会话快照中，服务器重启后随智能体恢复一起回来；没有恢复的智能体则离开团队。
 
 `agent inbox` 列出调用方身份——调用窗格中的智能体，否则为 `user`——的收件箱，最新的在最后，形式为带 `to`、`unread` 和 `messages` 的 `agent_inbox`。默认返回未读消息并把它们标记为已读；`--all` 返回已读和未读消息，且不改变已读状态。`--wait` 阻塞到至少存在一条消息，受 `--timeout` 限制（否则 `timeout`）。`--json` 被接受但多余：JSON 是唯一的输出格式。
 

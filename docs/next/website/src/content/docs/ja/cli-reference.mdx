@@ -483,7 +483,7 @@ orbix approvals classes [--kind K] [--json]
 
 `agent broadcast "<message>"` は送信者を除くすべてのライブエージェントに、`--team TEAM` ではそのチームのメンバーだけに同じ内容を送ります。`--no-inject` と `--interrupt` は全受信者に適用され、`team_not_found` はそのチームにライブのメンバーがないことを意味します。`agent send <TEAM> "<message>" --team` も同じ方法でチーム宛てに送ります。どちらも `agent_broadcast` を返し、`team`、`count`（成功した受信者数）、受信者ごとの `results[]`（`to`、`ok`、`delivery`（`injected` | `queued` | `inbox`）、`agent_status`、保存された `message`、その受信者が失敗した場合は `error`）を含みます。ある受信者が失敗しても、ほかの受信者はメッセージを受け取ります。受信者の `inbox` には直接メッセージと同じようにコピーが載るので、チームやブロードキャストのメッセージは `agent inbox` で読みます。
 
-チームは任意のルーティングタグです。`agent spawn --team TEAM` は新しいエージェントに、`agent tag <target> --team TEAM` は任意のライブエージェントにタグを付け（`--clear` ならタグを外し）ます。チーム名はエージェント名の文法に従い、無効な名前は `invalid_agent_team` を返します。`agent list` と `agent get` はタグが設定されている間 `team` を報告し、タグはエージェントが終了、release、置換されたときに名前と一緒に外れます。チームはメモリ内だけに存在し、サーバーの再起動で忘れられます。
+チームは任意のルーティングタグです。`agent spawn --team TEAM` は新しいエージェントに、`agent tag <target> --team TEAM` は任意のライブエージェントにタグを付け（`--clear` ならタグを外し）ます。チーム名はエージェント名の文法に従い、無効な名前は `invalid_agent_team` を返します。`agent list` と `agent get` はタグが設定されている間 `team` を報告し、タグはエージェントが終了、release、置換されたときに名前と一緒に外れます。チームタグはエージェントとともにセッションスナップショットに保存され、再起動後にエージェントが復元されると一緒に戻ります。戻らなかったエージェントはチームから外れます。
 
 `agent inbox` は呼び出し元の識別子（呼び出し元ペインのエージェント、なければ `user`）の受信箱を新しいものが最後に来る順で表示し、`to`、`unread`、`messages` を持つ `agent_inbox` を返します。デフォルトでは未読メッセージを返して既読にし、`--all` は既読状態を変えずに既読と未読の両方を返します。`--wait` はメッセージが少なくとも 1 つ存在するまでブロックし、`--timeout` で上限を指定します（切れると `timeout`）。`--json` は受け付けられますが冗長です。JSON が唯一の出力形式です。
 

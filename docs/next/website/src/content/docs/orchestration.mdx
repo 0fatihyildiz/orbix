@@ -7,7 +7,7 @@ A lead agent can run other agents as workers without hand-rolling pane splits an
 
 - **Lead**: any agent in an Orbix pane that runs `orbix agent ...` commands. Its identity is the agent name in its pane (for example `lead`), or its pane id when it has no name.
 - **Workers**: agents the lead starts with `orbix agent spawn`. Each gets a unique name, a kind, and optionally a model.
-- **Teams**: an in-memory tag on an agent, used to address several agents at once.
+- **Teams**: a routing tag on an agent, saved with it across restarts, used to address several agents at once.
 - **Inboxes**: every agent terminal has one, and `user` has one global inbox. Read one with `orbix agent inbox`.
 
 Messages are never shown in the TUI; read them with `orbix agent inbox`. Inboxes, models, and runs live in server memory, so a server restart forgets them; teams are saved with the agents and come back with them.
