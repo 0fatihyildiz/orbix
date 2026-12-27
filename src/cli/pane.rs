@@ -412,6 +412,13 @@ mod tests {
                 "pane.report_metadata",
                 json!({"pane_id": "pane", "source": "hook", "clear_title": true, "clear_display_agent": false, "clear_state_labels": false}),
             ),
+            (
+                "resume",
+                vec!["pane", "--dry-run", "--trust-program"],
+                "cli:pane:resume",
+                "pane.resume",
+                json!({"pane_id": "pane", "dry_run": true, "trust_program": true}),
+            ),
         ];
         assert_eq!(cases.len(), bindings::LEAVES.len());
         for (name, values, id, method, params) in cases {

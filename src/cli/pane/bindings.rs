@@ -450,6 +450,11 @@ macro_rules! leaf {
     };
 }
 
+/// Hidden `--json` for leaves that always print JSON.
+pub(crate) fn json_compatibility() -> Input<bool> {
+    Input::flag("json", |_, _| Ok(())).hidden()
+}
+
 pub(super) const LEAVES: &[Leaf] = &[
     leaf!(
         "list",
@@ -458,6 +463,14 @@ pub(super) const LEAVES: &[Leaf] = &[
         Json,
         PaneListProjection,
         PaneList
+    ),
+    leaf!(
+        "resume",
+        "Re-queue a program's OSC 7577 resume command once it has exited",
+        "cli:pane:resume",
+        Json,
+        PaneResumeProjection,
+        PaneResume
     ),
     Leaf {
         name: "current",

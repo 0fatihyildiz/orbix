@@ -650,3 +650,157 @@ fn pane_read_rejects_invalid_value_with_usage_error() {
     assert!(stderr.contains("invalid value 'bogus' for '--source <SOURCE>'"));
     assert!(!stderr.contains("Error: Custom"));
 }
+
+#[test]
+fn pane_resume_requeues_a_reported_program_once_it_exited() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let bin = base.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    // Reports itself over OSC 7577 (argv = this script and its arguments, mac over the pane
+    // token), then prints a marker and exits unless told to wait.
+    let mytool = bin.join("mytool");
+    fs::write(
+        &mytool,
+        "#!/bin/sh\n\
+         if [ -n \"$OSC7577_TOKEN\" ]; then\n\
+         args=$(for a in \"$0\" \"$@\"; do printf '%s' \"$a\" | base64 | tr -d '\\n'; echo; done | paste -sd, -)\n\
+         body=$(printf 'pid=%s:time=%s:argv=%s' \"$$\" \"$(date +%s)\" \"$args\")\n\
+         mac=$(printf '%s:%s' \"$body\" \"$OSC7577_TOKEN\" | sha256sum | cut -c1-64)\n\
+         printf '\\033]7577;%s:mac=%s\\033\\\\' \"$body\" \"$mac\" > /dev/tty\n\
+         fi\n\
+         echo \"mytool ran: $*\"\n\
+         [ \"$1\" = \"--wait\" ] && sleep 30\n\
+         exit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&mytool, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // The test user is root, where Orbix refuses to mint tokens unless told to.
+    let orbix = spawn_orbix_with_bin_ahead_and_env(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &bin,
+        &[("ORBIX_OSC7577_ALLOW_ELEVATED", "1")],
+        "onboarding = false\n",
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    let created = run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let pane_id = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mytool_path = mytool.canonicalize().unwrap();
+    let read_recent = || {
+        String::from_utf8_lossy(
+            &run_cli(
+                &socket_path,
+                &["pane", "read", &pane_id, "--source", "recent"],
+            )
+            .stdout,
+        )
+        .into_owned()
+    };
+    let marker_count = |text: &str| text.matches("mytool ran:").count();
+
+    let ran = run_cli(
+        &socket_path,
+        &["pane", "run", &pane_id, "mytool --resume s1"],
+    );
+    assert!(ran.status.success());
+    assert!(
+        wait_until(
+            Duration::from_secs(10),
+            Duration::from_millis(100),
+            || marker_count(&read_recent()) == 1
+        ),
+        "the program ran and exited"
+    );
+    let listed = run_cli_json(&socket_path, &["pane", "list"]);
+    let pane = listed["result"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pane| pane["pane_id"] == pane_id)
+        .unwrap();
+    assert_eq!(
+        pane["resume_hint"]["argv"],
+        serde_json::json!([mytool_path.to_str().unwrap(), "--resume", "s1"]),
+        "the pane exposes the stored argv"
+    );
+    assert!(pane["resume_hint"]["time"].as_u64().unwrap() > 0);
+    assert!(pane["resume_hint"]["received_at"].as_u64().unwrap() > 0);
+    assert!(pane["resume_hint"].get("mac").is_none());
+
+    let denied = run_cli(&socket_path, &["pane", "resume", &pane_id, "--json"]);
+    assert_eq!(denied.status.code(), Some(1));
+    let denied: serde_json::Value = serde_json::from_slice(&denied.stderr).unwrap();
+    assert_eq!(denied["error"]["code"], "resume_hint_untrusted");
+
+    let dry = run_cli_json(
+        &socket_path,
+        &[
+            "pane",
+            "resume",
+            &pane_id,
+            "--trust-program",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(dry["result"]["type"], "pane_resumed");
+    assert_eq!(dry["result"]["dry_run"], true);
+    assert_eq!(dry["result"]["argv"][1], "--resume");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(marker_count(&read_recent()), 1, "a dry run types nothing");
+    let trust = runtime_dir
+        .join("state")
+        .join(app_dir_name())
+        .join("resume-trust.json");
+    assert!(fs::read_to_string(&trust)
+        .unwrap()
+        .contains(mytool_path.to_str().unwrap()));
+    let mode = fs::metadata(&trust).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    let resumed = run_cli_json(&socket_path, &["pane", "resume", &pane_id, "--json"]);
+    assert_eq!(resumed["result"]["type"], "pane_resumed");
+    assert_eq!(
+        resumed["result"]["dry_run"], false,
+        "trusted since --trust-program"
+    );
+    assert!(wait_until(
+        Duration::from_secs(10),
+        Duration::from_millis(100),
+        || marker_count(&read_recent()) >= 2
+    ));
+
+    let ran = run_cli(&socket_path, &["pane", "run", &pane_id, "mytool --wait"]);
+    assert!(ran.status.success());
+    assert!(wait_until(
+        Duration::from_secs(10),
+        Duration::from_millis(100),
+        || read_recent().contains("mytool ran: --wait")
+    ));
+    let busy = run_cli(&socket_path, &["pane", "resume", &pane_id, "--json"]);
+    assert_eq!(busy.status.code(), Some(1));
+    let busy: serde_json::Value = serde_json::from_slice(&busy.stderr).unwrap();
+    assert_eq!(busy["error"]["code"], "pane_not_idle");
+
+    let missing = run_cli(&socket_path, &["pane", "resume", "p:99", "--json"]);
+    assert_eq!(
+        missing.status.code(),
+        Some(1),
+        "an unknown pane is an error"
+    );
+
+    cleanup_spawned_orbix(orbix, base);
+}

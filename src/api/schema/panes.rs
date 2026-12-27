@@ -493,6 +493,24 @@ pub struct PaneClearAgentAuthorityParams {
     pub seq: Option<u64>,
 }
 
+crate::cli::projection::cli_params! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct PaneResumeParams => PaneResumeProjection {
+        pub pane_id: String => Field::new(String::new()).input(binding::pane_id()),
+        /// Print the command that would be queued without typing it.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub dry_run: bool => Field::new(false).input(binding::boolean("dry-run", true)),
+        /// Trust the hint's program for this worktree from now on, even if it is not a
+        /// known agent kind.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub trust_program: bool => Field::new(false).input(binding::boolean("trust-program", true)),
+        /// CLI-only: accepted for symmetry; JSON is the only output format.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub json: bool => Field::new(false).input(binding::json_compatibility()),
+    }
+}
+
 /// The last accepted OSC 7577 resume report of a pane: its `argv`, `pid`, `time`, and when
 /// Orbix received it. Never the token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

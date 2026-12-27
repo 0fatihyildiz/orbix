@@ -15,12 +15,15 @@ use sha2::{Digest, Sha256};
 
 /// Environment variable Orbix sets for the first process of every pane it spawns.
 pub(crate) const TOKEN_ENV_VAR: &str = "OSC7577_TOKEN";
+/// How long after receipt a hint may still be resumed.
+pub const HINT_TTL_SECS: u64 = 7 * 24 * 60 * 60;
 /// Reports whose `time` is further than this from the clock are ignored.
 pub const TIME_WINDOW_SECS: u64 = 60;
 /// The spec's minimum; larger reports are rejected after verification.
 const MAX_ARGV_ELEMENTS: usize = 64;
 const TOKEN_CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
 const TOKEN_LEN: usize = 32;
+const LOCK_FILE: &str = ".resume-trust.lock";
 
 /// One report as it arrived, before the `mac` and `time` are checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +54,17 @@ pub(crate) struct ResumeHint {
     pub time: u64,
     pub received_at: Instant,
     pub received_at_ms: u64,
+}
+
+impl ResumeHint {
+    pub(crate) fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.received_at).as_secs() >= HINT_TTL_SECS
+    }
+
+    /// The program a report names, which is what the trust rule looks at.
+    pub(crate) fn program(&self) -> &str {
+        self.argv.first().map(String::as_str).unwrap_or_default()
+    }
 }
 
 /// What an accepted report does to the stored hint.
@@ -265,6 +279,72 @@ pub(crate) fn generate_token() -> Option<String> {
     )
 }
 
+/// Trusted program identities per worktree, in `<state_dir>/resume-trust.json` (0600).
+pub(crate) fn trust_store_path() -> std::path::PathBuf {
+    crate::config::state_dir().join("resume-trust.json")
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct TrustStore {
+    #[serde(default)]
+    worktrees: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// The key a pane's working directory is trusted under: its git checkout, else the directory.
+pub(crate) fn worktree_key(cwd: &Path) -> String {
+    crate::workspace::git_space_metadata(cwd)
+        .map(|space| space.repo_root)
+        .unwrap_or_else(|| cwd.to_path_buf())
+        .display()
+        .to_string()
+}
+
+pub(crate) fn is_trusted(path: &Path, key: &str, program: &str) -> bool {
+    load_trust(path)
+        .worktrees
+        .get(key)
+        .is_some_and(|programs| programs.iter().any(|trusted| trusted == program))
+}
+
+/// Remembers `program` as trusted for the worktree `key`.
+pub(crate) fn trust_program(path: &Path, key: &str, program: &str) -> std::io::Result<()> {
+    let lock_path = path.with_file_name(LOCK_FILE);
+    if let Some(parent) = lock_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)?;
+    lock.lock()?;
+    let mut store = load_trust(path);
+    let programs = store.worktrees.entry(key.to_string()).or_default();
+    if !programs.iter().any(|trusted| trusted == program) {
+        programs.push(program.to_string());
+        programs.sort();
+    }
+    let temporary = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&temporary);
+    let mut file = crate::platform::create_private_state_file(&temporary)?;
+    std::io::Write::write_all(&mut file, serde_json::to_string_pretty(&store)?.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    if let Err(err) = crate::platform::replace_file(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn load_trust(path: &Path) -> TrustStore {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|content| serde_json::from_str(&content).ok())
+        .unwrap_or_default()
+}
+
 fn unix_ms(time: SystemTime) -> u64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
         .map(|since| since.as_millis().min(u128::from(u64::MAX)) as u64)
@@ -431,6 +511,55 @@ mod tests {
             empty_arg.command,
             ResumeCommand::Argv(vec!["nvim".into(), String::new(), "-S".into()])
         );
+    }
+
+    #[test]
+    fn hints_expire_after_the_ttl() {
+        let hint = ResumeHint {
+            argv: vec!["nvim".into()],
+            pid: 1,
+            time: 1,
+            received_at: Instant::now(),
+            received_at_ms: 0,
+        };
+        assert!(!hint.expired(Instant::now()));
+        assert!(hint.expired(Instant::now() + std::time::Duration::from_secs(HINT_TTL_SECS)));
+    }
+
+    #[test]
+    fn trust_store_round_trips_per_worktree() {
+        let base = std::env::temp_dir().join(format!(
+            "orbix-wt-test-resume-trust-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let path = base.join("state").join("resume-trust.json");
+        assert!(!is_trusted(&path, "/repo", "mytool"));
+        trust_program(&path, "/repo", "mytool").unwrap();
+        trust_program(&path, "/repo", "mytool").unwrap();
+        trust_program(&path, "/repo/wt", "other").unwrap();
+        assert!(is_trusted(&path, "/repo", "mytool"));
+        assert!(
+            !is_trusted(&path, "/repo", "other"),
+            "trust is per worktree"
+        );
+        assert!(!is_trusted(&path, "/repo/wt", "mytool"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        std::fs::write(&path, "garbage").unwrap();
+        assert!(
+            !is_trusted(&path, "/repo", "mytool"),
+            "a corrupt store trusts nothing"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

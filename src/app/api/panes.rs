@@ -11,10 +11,10 @@ use crate::api::schema::{
     PaneProcessInfoProcess, PaneReadParams, PaneReadResult, PaneReleaseAgentParams,
     PaneRenameParams, PaneReportAgentParams, PaneReportAgentSessionParams,
     PaneReportMetadataParams, PaneResizeParams, PaneResizeReason, PaneResizeResult,
-    PaneScrollParams, PaneSelectionReadParams, PaneSendInputParams, PaneSendKeysParams,
-    PaneSendTextParams, PaneSplitParams, PaneSwapParams, PaneSwapReason, PaneSwapResult,
-    PaneTarget, PaneTextPoint, PaneTextRange, PaneZoomMode, PaneZoomParams, PaneZoomReason,
-    PaneZoomResult, ResponseResult,
+    PaneResumeParams, PaneScrollParams, PaneSelectionReadParams, PaneSendInputParams,
+    PaneSendKeysParams, PaneSendTextParams, PaneSplitParams, PaneSwapParams, PaneSwapReason,
+    PaneSwapResult, PaneTarget, PaneTextPoint, PaneTextRange, PaneZoomMode, PaneZoomParams,
+    PaneZoomReason, PaneZoomResult, ResponseResult,
 };
 use crate::app::actions::{PaneZoomCommand, PaneZoomNoopReason};
 use crate::app::App;
@@ -194,6 +194,102 @@ impl App {
         };
 
         encode_success(id, ResponseResult::PaneInfo { pane })
+    }
+
+    /// `pane.resume`: re-queues a program's OSC 7577 resume command once its process is
+    /// gone. The hint must be recent, the pane back at its shell prompt, and its program
+    /// either a known agent kind or trusted for this worktree.
+    pub(super) fn handle_pane_resume(&mut self, id: String, params: PaneResumeParams) -> String {
+        let Some((ws_idx, pane_id)) = self.parse_pane_id(&params.pane_id) else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        let Some(runtime) =
+            self.state
+                .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+        else {
+            return pane_not_found(id, &params.pane_id);
+        };
+        let Some(hint) = runtime.resume_hint() else {
+            return encode_error(
+                id,
+                "resume_hint_missing",
+                "the pane's program reported no resume command",
+            );
+        };
+        if hint.expired(std::time::Instant::now()) {
+            return encode_error(
+                id,
+                "resume_hint_expired",
+                format!(
+                    "the resume hint was received more than {} seconds ago",
+                    crate::resume_hint::HINT_TTL_SECS
+                ),
+            );
+        }
+        let Some(shell_name) = crate::app::agents::available_shell_name(runtime) else {
+            return encode_error(
+                id,
+                "pane_not_idle",
+                "the pane's program is still running; resume it after it exits",
+            );
+        };
+        let cwd = self
+            .state
+            .workspaces
+            .get(ws_idx)
+            .and_then(|workspace| workspace.terminal_id(pane_id))
+            .and_then(|terminal_id| self.state.terminals.get(terminal_id))
+            .map(|terminal| terminal.cwd.clone())
+            .unwrap_or_default();
+        let program = hint.program().to_string();
+        let trust_path = self.state.resume_trust_path.clone();
+        let worktree = crate::resume_hint::worktree_key(&cwd);
+        let kind = crate::detect::parse_agent_label(&program);
+        let trusted = kind.is_some()
+            || crate::resume_hint::is_trusted(&trust_path, &worktree, &program)
+            || (params.trust_program
+                && crate::resume_hint::trust_program(&trust_path, &worktree, &program).is_ok());
+        if !trusted {
+            return encode_error(
+                id,
+                "resume_hint_untrusted",
+                format!(
+                    "{program} is not a known agent kind; pass --trust-program to trust it for this worktree"
+                ),
+            );
+        }
+        let envs = kind
+            .and_then(crate::detect::agent_config_dir_envs)
+            .unwrap_or(&[]);
+        let env = self
+            .state
+            .agent_env_policy
+            .launch_env(envs, Vec::new(), &[]);
+        let Some(command) =
+            crate::platform::interactive_shell_command(&hint.argv, &shell_name, Some(&env))
+        else {
+            return encode_error(
+                id,
+                "resume_failed",
+                "the resume command cannot be encoded safely for the pane's shell",
+            );
+        };
+        let result = ResponseResult::PaneResumed {
+            pane_id: params.pane_id,
+            argv: hint.argv.clone(),
+            dry_run: params.dry_run,
+        };
+        if params.dry_run {
+            return encode_success(id, result);
+        }
+        let bytes = super::super::api_helpers::encode_api_submission(runtime, &command);
+        if let Err(err) = runtime.validate_input_submission(&bytes) {
+            return encode_error(id, "resume_failed", err.to_string());
+        }
+        if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
+            return encode_error(id, "resume_failed", err.to_string());
+        }
+        encode_success(id, result)
     }
 
     pub(super) fn handle_pane_clear(&mut self, id: String, target: PaneTarget) -> String {

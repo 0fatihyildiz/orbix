@@ -766,7 +766,7 @@
             },
             {
               "const": "write",
-              "description": "Type into panes the caller did not create: `agent.prompt`, `agent.send_keys`,\n`pane.send_text`, `pane.send_keys`, `pane.send_input`.",
+              "description": "Type into panes the caller did not create: `agent.prompt`, `agent.send_keys`,\n`pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.resume`.",
               "type": "string"
             },
             {
@@ -793,7 +793,7 @@
           },
           "type": "array"
         },
-                "ManagedBy": {
+        "ManagedBy": {
           "description": "Who created a worktree checkout. Kinds other than `user` come from Orbix automation\n(`orchestrate run` workers, night runs) and are the only ones `worktree prune` removes.",
           "enum": [
             "user",
@@ -2557,7 +2557,7 @@
             },
             {
               "const": "write",
-              "description": "Type into panes the caller did not create: `agent.prompt`, `agent.send_keys`,\n`pane.send_text`, `pane.send_keys`, `pane.send_input`.",
+              "description": "Type into panes the caller did not create: `agent.prompt`, `agent.send_keys`,\n`pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.resume`.",
               "type": "string"
             },
             {
@@ -3712,6 +3712,25 @@
           },
           "required": [
             "direction"
+          ],
+          "type": "object"
+        },
+        "PaneResumeParams": {
+          "properties": {
+            "dry_run": {
+              "description": "Print the command that would be queued without typing it.",
+              "type": "boolean"
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "trust_program": {
+              "description": "Trust the hint's program for this worktree from now on, even if it is not a\nknown agent kind.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "pane_id"
           ],
           "type": "object"
         },
@@ -7285,6 +7304,22 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pane.resume",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PaneResumeParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -8711,7 +8746,7 @@
             },
             {
               "const": "write",
-              "description": "Type into panes the caller did not create: `agent.prompt`, `agent.send_keys`,\n`pane.send_text`, `pane.send_keys`, `pane.send_input`.",
+              "description": "Type into panes the caller did not create: `agent.prompt`, `agent.send_keys`,\n`pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.resume`.",
               "type": "string"
             },
             {
@@ -11425,6 +11460,34 @@
               "required": [
                 "type",
                 "pane"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "argv": {
+                  "description": "The queued resume command.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "dry_run": {
+                  "type": "boolean"
+                },
+                "pane_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "pane_resumed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "pane_id",
+                "argv",
+                "dry_run"
               ],
               "type": "object"
             },

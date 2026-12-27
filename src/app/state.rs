@@ -974,6 +974,8 @@ pub struct AppState {
     pub worktree_max_per_repo: usize,
     /// Where Orbix-created worktrees are recorded (`<state_dir>/worktrees.json`).
     pub worktree_registry_path: std::path::PathBuf,
+    /// Programs trusted to resume per worktree (`<state_dir>/resume-trust.json`).
+    pub resume_trust_path: std::path::PathBuf,
     /// Latest endpoint-owned release notes, cached outside render paths.
     pub latest_release_notes: Option<crate::release_notes::ReleaseNotes>,
     pub product_announcement: Option<ProductAnnouncementState>,
@@ -1228,6 +1230,7 @@ impl AppState {
             ),
             worktree_max_per_repo: 0,
             worktree_registry_path: std::path::PathBuf::from("/tmp/orbix-worktrees.json"),
+            resume_trust_path: std::path::PathBuf::from("/tmp/orbix-resume-trust.json"),
             latest_release_notes: None,
             product_announcement: None,
             view: ViewState {

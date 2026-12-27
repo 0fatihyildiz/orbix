@@ -104,7 +104,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | 工作区 | `workspace.create`、`workspace.list`、`workspace.get`、`workspace.focus`、`workspace.rename`、`workspace.move`、`workspace.move_block`、`workspace.report_metadata`、`workspace.close` |
 | Worktree | `worktree.list`、`worktree.create`、`worktree.open`、`worktree.remove` |
 | 标签页 | `tab.create`、`tab.list`、`tab.get`、`tab.focus`、`tab.rename`、`tab.move`、`tab.close` |
-| 窗格 | `pane.split`、`pane.swap`、`pane.move`、`pane.zoom`、`pane.layout`、`pane.process_info`、`pane.neighbor`、`pane.edges`、`pane.focus_direction`、`pane.resize`、`pane.list`、`pane.current`、`pane.get`、`pane.rename`、`pane.send_text`、`pane.send_keys`、`pane.send_input`、`pane.read`、`pane.report_agent`、`pane.report_agent_session`、`pane.report_metadata`、`pane.clear_agent_authority`、`pane.release_agent`、`pane.close`、`pane.wait_for_output` |
+| 窗格 | `pane.split`、`pane.swap`、`pane.move`、`pane.zoom`、`pane.layout`、`pane.process_info`、`pane.neighbor`、`pane.edges`、`pane.focus_direction`、`pane.resize`、`pane.list`、`pane.current`、`pane.get`、`pane.rename`、`pane.send_text`、`pane.send_keys`、`pane.send_input`、`pane.read`、`pane.report_agent`、`pane.report_agent_session`、`pane.report_metadata`、`pane.clear_agent_authority`、`pane.release_agent`、`pane.close`、`pane.wait_for_output`, `pane.resume` |
 | 弹窗 | `popup.close` |
 | 布局 | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
 | 智能体 | `agent.list`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.wait`、`agent.rename`、`agent.focus`、`agent.start` |
@@ -648,7 +648,7 @@ workspace 的 get/list 响应会公开生成的 `tokens` 映射,空间侧边栏�
 
 钩子可能乱序发送更新时,使用 `seq`。对同一 `source`,序号小于等于最后接受序号的上报会被 API 接受,但被窗格状态忽略。每个窗格或工作区在其生命周期内最多接受来自 32 个不同来源的带序号令牌上报;清除或过期不会释放这些来源名额。
 
-程序可以通过 [OSC 7577 Program Resume 协议](https://www.superlogical.com/rex/docs/build/program-resume) 告知 Orbix 如何将自己恢复。Orbix 为它启动的每个窗格设置一个新的 `OSC7577_TOKEN`（32 个 `[A-Za-z0-9_-]` 字符；绝不使用 Orbix 自身环境中的 token；当服务器以 root 运行时，除非设置了 `ORBIX_OSC7577_ALLOW_ELEVATED`，否则不会设置）。报告 `ESC ] 7577 ; pid=<pid>:time=<unix-seconds>:argv=<base64>,<base64>…:mac=<hex>` 仅在 `mac` 等于 `:mac=` 之前的正文、一个 `:` 和窗格 token 拼接后的 SHA-256，且 `time` 与服务器时钟相差 60 秒以内时才会被接受；其他任何情况都会被忽略，且不会改动已保存的记录。被接受的报告会替换窗格之前的记录（后写覆盖），来自同一 `pid` 的 `clear=1` 会将其移除。保存的报告以 `resume_hint`（`argv`、`pid`、`time`、`received_at`）的形式随 `pane.list`、`pane.get`、`pane.current` 中的每个窗格以及 `agent.get`、`agent.list` 一起暴露；它绝不包含 token。Orbix 绝不会自行运行提示。
+程序可以通过 [OSC 7577 Program Resume 协议](https://www.superlogical.com/rex/docs/build/program-resume) 告知 Orbix 如何将自己恢复。Orbix 为它启动的每个窗格设置一个新的 `OSC7577_TOKEN`（32 个 `[A-Za-z0-9_-]` 字符；绝不使用 Orbix 自身环境中的 token；当服务器以 root 运行时，除非设置了 `ORBIX_OSC7577_ALLOW_ELEVATED`，否则不会设置）。报告 `ESC ] 7577 ; pid=<pid>:time=<unix-seconds>:argv=<base64>,<base64>…:mac=<hex>` 仅在 `mac` 等于 `:mac=` 之前的正文、一个 `:` 和窗格 token 拼接后的 SHA-256，且 `time` 与服务器时钟相差 60 秒以内时才会被接受；其他任何情况都会被忽略，且不会改动已保存的记录。被接受的报告会替换窗格之前的记录（后写覆盖），来自同一 `pid` 的 `clear=1` 会将其移除。保存的报告以 `resume_hint`（`argv`、`pid`、`time`、`received_at`）的形式随 `pane.list`、`pane.get`、`pane.current` 中的每个窗格以及 `agent.get`、`agent.list` 一起暴露；它绝不包含 token。Orbix 绝不会自行运行提示；`pane.resume` 只在收到请求时重新排队（见 CLI 参考中的 `pane resume`）。
 
 
 ## 事件订阅

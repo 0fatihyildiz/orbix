@@ -23,7 +23,7 @@ pub enum Grant {
     /// `events.*`, `agent.inbox`, and the agent state reports panes send.
     Read,
     /// Type into panes the caller did not create: `agent.prompt`, `agent.send_keys`,
-    /// `pane.send_text`, `pane.send_keys`, `pane.send_input`.
+    /// `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.resume`.
     Write,
     /// Create panes: `agent.start`, `agent.spawn`, `pane.split`, `tab.create`,
     /// `workspace.create`, `worktree.create`, `worktree.open`, `plugin.pane.open`.

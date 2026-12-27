@@ -481,7 +481,10 @@ orbix terminal title clear
 
 ```bash
 orbix pane wait-output <pane_id> (--match <text> | --regex <pattern>) [--source visible|recent|recent-unwrapped] [--lines N] [--timeout MS] [--raw]
+orbix pane resume <pane_id> [--dry-run] [--trust-program] [--json]
 ```
+
+`pane resume <pane_id>` 重新排队程序通过 OSC 7577 报告的命令（socket API 的 `resume_hint`）：当程序已退出、窗格回到 shell 提示符后，Orbix 用与 `agent start` 相同的允许列表启动行输入保存的 `argv`。提示必须在 7 天以内。已知的 agent 类型（`claude`、`codex`、`pi` 等）无需额外设置即可执行；其他程序需要一次 `--trust-program`，它会为该 worktree 记住该程序，保存在 `<state_dir>/resume-trust.json`。`--dry-run` 返回精确的 `argv`（`pane_resumed`，`dry_run: true`）且不输入任何内容。错误：`resume_hint_missing`、`resume_hint_expired`、`pane_not_idle`（程序仍在运行）、`resume_hint_untrusted`。
 
 普通命令和服务器用 `pane wait-output`。编程智能体用 `agent wait`。
 

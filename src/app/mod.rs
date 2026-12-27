@@ -493,6 +493,7 @@ impl App {
             &config.agents.env,
         );
         let worktree_registry_path = crate::persist::worktree_registry::default_path();
+        let resume_trust_path = crate::resume_hint::trust_store_path();
 
         info!(
             pane_scrollback_limit_bytes = config.advanced.scrollback_limit_bytes,
@@ -539,6 +540,7 @@ impl App {
             worktree_directory,
             worktree_max_per_repo: config.worktrees.max_per_repo,
             worktree_registry_path,
+            resume_trust_path,
             slots_directory,
             agent_env_policy,
             latest_release_notes,

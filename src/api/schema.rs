@@ -163,6 +163,7 @@ operations::define_operations! {
     TokenRevoke(TokenTarget) => "token.revoke", false, false;
     AgentSlots(AgentSlotsParams) => "agent.slots", false, false;
     WorktreePrune(WorktreePruneParams) => "worktree.prune", false, true;
+    PaneResume(PaneResumeParams) => "pane.resume", false, false;
 }
 
 #[cfg(test)]

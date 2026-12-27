@@ -326,6 +326,19 @@ pub(super) fn spawn_orbix_with_bin_ahead(
     bin: &Path,
     config_toml: &str,
 ) -> SpawnedOrbix {
+    spawn_orbix_with_bin_ahead_and_env(config_home, runtime_dir, socket_path, bin, &[], config_toml)
+}
+
+/// `spawn_orbix_with_bin_ahead` plus extra server environment, for features gated on an
+/// environment variable.
+pub(super) fn spawn_orbix_with_bin_ahead_and_env(
+    config_home: &Path,
+    runtime_dir: &Path,
+    socket_path: &Path,
+    bin: &Path,
+    extra_env: &[(&str, &str)],
+    config_toml: &str,
+) -> SpawnedOrbix {
     spawn_orbix_configured(
         config_home,
         runtime_dir,
@@ -341,7 +354,7 @@ pub(super) fn spawn_orbix_with_bin_ahead(
             );
         },
         config_toml,
-        &[],
+        extra_env,
     )
 }
 

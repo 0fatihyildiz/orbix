@@ -194,6 +194,12 @@ pub enum ResponseResult {
     PaneInfo {
         pane: PaneInfo,
     },
+    PaneResumed {
+        pane_id: String,
+        /// The queued resume command.
+        argv: Vec<String>,
+        dry_run: bool,
+    },
     PaneList {
         panes: Vec<PaneInfo>,
     },

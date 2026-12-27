@@ -644,7 +644,7 @@ pub(super) enum AgentRenameError {
 #[cfg(test)]
 mod tests {
     use super::{valid_agent_name, valid_agent_team, App};
-    use crate::api::schema::AgentStartParams;
+    use crate::api::schema::{AgentStartParams, Method, PaneResumeParams};
     use crate::app::terminal_targets::TerminalTargetError;
     use crate::app::AppPolicy;
     use crate::config::Config;
@@ -973,6 +973,122 @@ mod tests {
             .unwrap()
             .test_process_pty_bytes(&osc_7577_clear(token, 5));
         assert!(app.pane_info(0, root).unwrap().resume_hint.is_none());
+    }
+
+    /// Removes the test's private directory when the test ends.
+    struct TempDir(std::path::PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn private_dir(name: &str) -> TempDir {
+        let path = std::env::temp_dir().join(format!(
+            "orbix-wt-test-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|since| since.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        TempDir(path)
+    }
+
+    #[tokio::test]
+    async fn pane_resume_queues_only_a_recent_trusted_hint_into_an_idle_pane() {
+        let (mut app, pane_id, mut bytes) = app_with_shell_pane();
+        let root = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = app.state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        let trust_dir = private_dir("resume-trust");
+        app.state.resume_trust_path = trust_dir.0.join("resume-trust.json");
+        let token = "unit-test-osc7577-token-0123456789";
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_set_resume_token(Some(token.into()));
+        let resume = |app: &mut App, dry_run: bool, trust_program: bool| -> serde_json::Value {
+            let response = app.handle_api_request(crate::api::schema::Request {
+                id: "req".into(),
+                method: Method::PaneResume(PaneResumeParams {
+                    pane_id: pane_id.clone(),
+                    dry_run,
+                    trust_program,
+                    json: false,
+                }),
+            });
+            serde_json::from_str(&response).unwrap()
+        };
+
+        assert_eq!(
+            resume(&mut app, false, false)["error"]["code"],
+            "resume_hint_missing"
+        );
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_process_pty_bytes(&osc_7577(
+                &["/opt/bin/mytool", "--resume", "s1"],
+                token,
+                4242,
+            ));
+        assert_eq!(
+            resume(&mut app, false, false)["error"]["code"],
+            "resume_hint_untrusted",
+            "an unknown program is not resumed by default"
+        );
+        assert_eq!(
+            resume(&mut app, true, false)["error"]["code"],
+            "resume_hint_untrusted"
+        );
+        let dry = resume(&mut app, true, true);
+        assert_eq!(dry["result"]["type"], "pane_resumed");
+        assert_eq!(dry["result"]["dry_run"], true);
+        assert_eq!(
+            dry["result"]["argv"],
+            serde_json::json!(["/opt/bin/mytool", "--resume", "s1"])
+        );
+        assert!(
+            bytes.try_recv().is_err(),
+            "a dry run prints the command and types nothing"
+        );
+        let cwd = app.state.terminals[&terminal_id].cwd.clone();
+        assert!(crate::resume_hint::is_trusted(
+            &app.state.resume_trust_path,
+            &crate::resume_hint::worktree_key(&cwd),
+            "/opt/bin/mytool"
+        ));
+        let queued = resume(&mut app, false, false);
+        assert_eq!(
+            queued["result"]["dry_run"], false,
+            "trusted since --trust-program"
+        );
+        let typed = String::from_utf8_lossy(&bytes.try_recv().unwrap()).into_owned();
+        assert!(
+            typed.ends_with(&(r#""/opt/bin/mytool" "--resume" "s1"'"#.to_string() + "\r"))
+                && typed.starts_with("sh -c '"),
+            "the allow-listed launch line ends with exactly the stored argv: {typed:?}"
+        );
+
+        // A known agent kind is trusted without opt-in.
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_process_pty_bytes(&osc_7577(&["claude", "--resume", "abc"], token, 4242));
+        let queued = resume(&mut app, false, false);
+        assert_eq!(
+            queued["result"]["argv"],
+            serde_json::json!(["claude", "--resume", "abc"])
+        );
+        let typed = String::from_utf8_lossy(&bytes.try_recv().unwrap()).into_owned();
+        assert!(
+            typed.ends_with(&(r#""claude" "--resume" "abc"'"#.to_string() + "\r")),
+            "{typed:?}"
+        );
     }
 
     #[tokio::test]

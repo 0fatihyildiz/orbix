@@ -481,7 +481,10 @@ orbix terminal title clear
 
 ```bash
 orbix pane wait-output <pane_id> (--match <text> | --regex <pattern>) [--source visible|recent|recent-unwrapped] [--lines N] [--timeout MS] [--raw]
+orbix pane resume <pane_id> [--dry-run] [--trust-program] [--json]
 ```
+
+`pane resume <pane_id>` は、プログラムが OSC 7577 で報告したコマンドを再投入します（socket API の `resume_hint`）。プログラムが終了してペインがシェルのプロンプトに戻ると、Orbix は保存された `argv` を `agent start` と同じ許可リスト付きの起動行で入力します。ヒントは 7 日以内でなければなりません。既知のエージェント種別（`claude`、`codex`、`pi` など）はそのまま実行され、それ以外のプログラムには `--trust-program` が一度必要で、その worktree 向けに `<state_dir>/resume-trust.json` に記憶されます。`--dry-run` は入力せずに正確な `argv` を返します（`pane_resumed`、`dry_run: true`）。エラー: `resume_hint_missing`、`resume_hint_expired`、`pane_not_idle`（プログラムがまだ実行中）、`resume_hint_untrusted`。
 
 通常のコマンドやサーバーには `pane wait-output` を使います。コーディングエージェントには `agent wait` を使います。
 
