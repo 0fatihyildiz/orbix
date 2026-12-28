@@ -114,6 +114,23 @@ orbix night unschedule
 
 `--until` 接受起床时间 (`HH:MM`) 或时长 (`6h`、`90m`、`1h30m`)；`--run-duration` 使用相同的时长形式，且不能与 `--until` 同时使用。`--agent` 对多个智能体重复给出。`status`、`ideas`、`queue`、`report`、`replay` 和 `run` 加 `--json` 时输出 JSON；`run --json` 把夜晚的摘要输出到 stdout，把进度输出到 stderr。夜间模式读取 `config.toml` 中的 `[night]` 表，且仅限 CLI：它不添加任何 socket API 方法。
 
+## 中继
+
+`orbix relay` 是[手机审批](/docs/zh-cn/relay/)背后的自托管中继：一台机器运行监听器，手机打开一个一次性配对链接，此后它就能查看每台机器的智能体并回答被阻塞的那些，手机上不保存任何 Orbix 凭据。中继不添加套接字 API 方法；它通过本地套接字以 `relay` 行动者身份与自己的 Orbix 通信，因此每次应答都是一行审计日志。
+
+```bash
+orbix relay serve [--listen ADDR:PORT] [--json]   # 运行中继直到 Ctrl-C (默认 127.0.0.1:8787)
+orbix relay pair [--ttl DURATION] [--host HOST] [--json]   # 给手机或机器的一次性链接
+orbix relay status [--json]                        # 已配对的设备与待使用的链接
+orbix relay revoke <ID> [--json]                   # 忘掉一个设备
+orbix relay revoke --all [--invitations] [--json]  # 忘掉所有设备以及所有待使用的链接
+orbix relay link [--url URL] [--token KEY] [--name LABEL]   # 在另一台机器上：加入机群
+```
+
+`serve --listen` 接受 `127.0.0.1:PORT` (仅本机)、`0.0.0.0:PORT` (局域网或 VPN) 或端口 `0` (任选空闲端口)；带 `--json` 时在开始监听后打印一行 `{"id","listen","url","loopback"}`。`pair` 打印 `http://<host>:<port>/#k=<key>` (若 `PATH` 中有 `qrencode` 还会打印二维码)，在 `[relay] pairing_ttl` (或 `--ttl`) 内有效且只能用于一台设备；`--host` 是手机能访问到的地址 (默认为监听地址，`0.0.0.0` 时为机器的局域网名)。`link` 在 `--url` 中接受完整的配对链接，或裸 URL 加 `--token`，把注册信息保存到 `<state_dir>/relay/link.json`，之后的运行不带参数即可重新连接；当中继不再认识它时以 `relay_link_revoked` 退出。配对、链接以及通过 https 从手机访问，见[中继页面](/docs/zh-cn/relay/)。
+
+错误以 `orbix relay: <message> (<code>)` 打印，带 `--json` 时在 stderr 上输出 `{"error":{"code","message"}}` 信封，退出码为 1：`relay_not_running` (`pair`、`status`、`revoke` 在状态目录下找不到中继)、`relay_unreachable`、`relay_disabled` (`[relay] enabled = false`)、`relay_listen_invalid`、`relay_ttl_invalid`、`relay_full` (所有配对名额都已占用)、`relay_unknown_device`、`relay_link_revoked`。用法错误为退出码 2。
+
 ## Shell 补全
 
 ```bash

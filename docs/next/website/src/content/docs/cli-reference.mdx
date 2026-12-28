@@ -128,6 +128,23 @@ orbix night unschedule
 
 `--until` takes a wake time (`HH:MM`) or a duration (`6h`, `90m`, `1h30m`); `--run-duration` is the same duration form and does not go with `--until`. `--agent` is repeated for several agents. `status`, `ideas`, `queue`, `report`, `replay`, and `run` print JSON with `--json`; `run --json` prints the night's summary to stdout and its progress to stderr. Night mode reads the `[night]` table in `config.toml` and is CLI-only: it adds no socket API methods.
 
+## Relay
+
+`orbix relay` is the self-hosted relay behind [mobile approvals](/docs/relay/): one machine runs the listener, a phone opens a one-use pairing link, and from then on it sees every machine's agents and answers the blocked ones with no Orbix credential on it. The relay adds no socket API methods; it talks to its own Orbix through the local socket as the `relay` actor, so every answer is one journal line.
+
+```bash
+orbix relay serve [--listen ADDR:PORT] [--json]   # run the relay until Ctrl-C (default 127.0.0.1:8787)
+orbix relay pair [--ttl DURATION] [--host HOST] [--json]   # a one-use link for a phone or machine
+orbix relay status [--json]                        # paired devices and pending links
+orbix relay revoke <ID> [--json]                   # forget one device
+orbix relay revoke --all [--invitations] [--json]  # forget every device, and every pending link
+orbix relay link [--url URL] [--token KEY] [--name LABEL]   # on another machine: join the fleet
+```
+
+`serve --listen` takes `127.0.0.1:PORT` (this machine only), `0.0.0.0:PORT` (a LAN or VPN), or port `0` to pick a free one; with `--json` it prints `{"id","listen","url","loopback"}` once it listens. `pair` prints `http://<host>:<port>/#k=<key>` — a QR code too when `qrencode` is on the `PATH` — valid for `[relay] pairing_ttl` (or `--ttl`) and for one device; `--host` is what phones reach (default: the listen address, or the machine's LAN name for `0.0.0.0`). `link` takes a full pairing link in `--url` or a bare URL plus `--token`, saves the enrollment under `<state_dir>/relay/link.json`, and reconnects with no arguments on later runs; it exits with `relay_link_revoked` when the relay no longer knows it. See [the relay page](/docs/relay/) for pairing, linking, and reaching a phone over https.
+
+Errors are printed as `orbix relay: <message> (<code>)`, or as an `{"error":{"code","message"}}` envelope on stderr with `--json`, with exit code 1: `relay_not_running` (`pair`, `status`, `revoke` found no relay under the state directory), `relay_unreachable`, `relay_disabled` (`[relay] enabled = false`), `relay_listen_invalid`, `relay_ttl_invalid`, `relay_full` (every pairing slot is used), `relay_unknown_device`, and `relay_link_revoked`. A usage error is exit 2.
+
 ## Shell completions
 
 ```bash

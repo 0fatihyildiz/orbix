@@ -1,0 +1,54 @@
+---
+title: Relay and mobile approvals
+description: Approve a blocked agent from your phone, with no Orbix credential on the phone: a self-hosted relay serves an end-to-end encrypted fleet view and takes approve, decline, and interrupt.
+---
+
+The relay is `orbix relay`. One machine runs `orbix relay serve`; your phone opens the link `orbix relay pair` prints; from then on the phone sees every machine's agents and can answer the blocked ones. The phone holds one pairing key and nothing else — no Orbix token, no pane, no SSH key — and the network between the phone and the relay carries only ciphertext after pairing. Other machines join with `orbix relay link`.
+
+```bash
+orbix relay serve                      # on the machine with the agents; Ctrl-C stops it
+orbix relay pair                       # a one-use link for your phone, valid for 10 minutes
+orbix relay link --url http://host:8787/#k=KEY   # on another machine, with a link of its own
+orbix relay status                     # paired phones, linked machines, pending links
+orbix relay revoke <ID>                # forget a phone so its key opens nothing
+```
+
+## What the phone can do
+
+- **Approve or decline** a blocked agent with its kind's own answer keys, or pick one of a structured driver's options. The dialog's class travels with the answer, so one composed from the list cannot land on a dialog that replaced the one you read (`approval_dialog_changed`).
+- **Interrupt** an agent.
+- **See the fleet**: every machine, its workspaces, and each agent's kind, name, and state, with the blocked ones first and their dialog excerpt. The page updates over a stream as agents change state.
+
+That is the whole vocabulary. The relay runs a phone's request as the user through the local socket API, journaled as the `relay` actor with the device that asked, so `orbix audit list` shows who approved what from where. Nothing else can be asked of a relay: no keys, no prompts, no panes.
+
+## Pairing
+
+`orbix relay pair` prints `http://<host>:<port>/#k=<key>` (and a QR code when `qrencode` is installed). The key sits in the URL fragment, which a browser never sends, so the relay itself never sees it in a URL; the page reads it, pairs, and drops it from the address bar. Pairing is a proof of knowledge: the page answers a server nonce with HMAC(key, nonce), the relay answers with a fresh session key derived by HKDF-SHA-256 from the pairing key and a random salt, and a first pairing hands the phone a brand-new key of its own inside that session — so a copied link cannot pair a second device. The link expires after `[relay] pairing_ttl` even if unused.
+
+Every envelope after that is AES-256-GCM under the session key, with a monotonic sequence number per direction as the nonce and in the AAD; the relay refuses any envelope that does not advance, and the page does the same. Wrong proofs and pairing attempts are throttled per address; commands are rate-limited per session.
+
+## Linking other machines
+
+On another machine with Orbix, run `orbix relay link` with a pairing link made for it. The link pairs like a phone, then pushes its own snapshot to the relay whenever an agent changes state, and reads commands off a stream the relay keeps open; a command for that machine runs there, as the `relay` actor, and the result travels back encrypted to the phone. The link speaks plain `http://`: on a LAN or VPN that is fine, and across the internet reach the relay through an SSH tunnel (`ssh -L 8787:127.0.0.1:8787 relayhost`). The saved link lives under `<state_dir>/relay/link.json` (`0600`); run `orbix relay link` again with no arguments to reconnect. A machine whose key was revoked exits with `relay_link_revoked`.
+
+## Reaching a phone
+
+- **On the relay machine itself**: `http://127.0.0.1:8787` works in a local browser.
+- **On a LAN or VPN**: serve with `orbix relay serve --listen 0.0.0.0:8787`. Browsers expose WebCrypto only on secure contexts, so put a TLS reverse proxy such as Caddy in front (`caddy reverse-proxy --from relay.lan --to :8787 --internal`) or use an https name such as Tailscale's; the page says so when it cannot decrypt rather than showing a blank screen. The relay itself stays plain HTTP.
+- **Over the internet**: the same reverse proxy with a public certificate, or a VPN. Never expose the plain port.
+
+## Configuration
+
+```toml
+[relay]
+enabled = true
+listen = "127.0.0.1:8787"
+pairing_ttl = "10m"
+max_clients = 8
+```
+
+`enabled = false` makes `orbix relay serve` and `orbix relay link` refuse with `relay_disabled` on that machine. `listen` is the default for `serve --listen`; `0.0.0.0:PORT` reaches every interface. `pairing_ttl` is how long an unused link stays valid. `max_clients` is the most phones and links paired at once (an unused link holds a slot). The table is read by the relay commands only; nothing listens until you run `serve`.
+
+## What it does not protect
+
+The relay process runs as your user on the relay machine, exactly like Orbix: it can answer approvals there because it is you. The encryption protects the network path and the phone — a phone holds only its pairing key, and a stolen pairing link is a bearer secret until it expires or is used. See [security](/docs/security#the-relay-is-the-user-from-the-phone) for the full trust model.

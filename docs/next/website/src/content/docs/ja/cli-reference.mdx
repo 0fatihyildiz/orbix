@@ -114,6 +114,23 @@ orbix night unschedule
 
 `--until` には起床時刻 (`HH:MM`) または長さ (`6h`、`90m`、`1h30m`) を指定します。`--run-duration` は同じ長さの形式で、`--until` と併用できません。`--agent` は複数のエージェントに対して繰り返します。`status`、`ideas`、`queue`、`report`、`replay`、`run` は `--json` で JSON を出力します。`run --json` は夜の概要を stdout に、進行状況を stderr に出力します。ナイトモードは `config.toml` の `[night]` テーブルを読み取り、CLI 専用です: ソケット API メソッドは追加しません。
 
+## リレー
+
+`orbix relay` は[モバイル承認](/docs/ja/relay/)の背後にあるセルフホストのリレーです。1 台のマシンでリスナーを実行し、電話が 1 回限りのペアリングリンクを開くと、それ以降は電話に Orbix の資格情報を置かずにすべてのマシンのエージェントを確認し、ブロック中のものに回答できます。リレーはソケット API のメソッドを追加しません。ローカルのソケットを通じて自分の Orbix に `relay` アクターとして話すため、回答はそれぞれ 1 行の監査ログになります。
+
+```bash
+orbix relay serve [--listen ADDR:PORT] [--json]   # Ctrl-C までリレーを実行 (既定 127.0.0.1:8787)
+orbix relay pair [--ttl DURATION] [--host HOST] [--json]   # 電話またはマシン用の 1 回限りのリンク
+orbix relay status [--json]                        # ペアリング済みデバイスと保留中のリンク
+orbix relay revoke <ID> [--json]                   # デバイスを 1 つ忘れる
+orbix relay revoke --all [--invitations] [--json]  # すべてのデバイスと保留中のリンクを忘れる
+orbix relay link [--url URL] [--token KEY] [--name LABEL]   # 別のマシンで: フリートに参加
+```
+
+`serve --listen` には `127.0.0.1:PORT` (このマシンのみ)、`0.0.0.0:PORT` (LAN や VPN)、空きポートを選ぶ `0` を指定できます。`--json` ではリッスンを開始した時点で `{"id","listen","url","loopback"}` を 1 行出力します。`pair` は `http://<host>:<port>/#k=<key>` を表示します (`qrencode` が `PATH` にあれば QR コードも)。有効期間は `[relay] pairing_ttl` (または `--ttl`)、使えるのは 1 台だけです。`--host` は電話から到達できるアドレスです (既定はリッスンアドレス、`0.0.0.0` ならマシンの LAN 名)。`link` は `--url` にペアリングリンク全体を渡すか、URL と `--token` を組み合わせて指定し、登録を `<state_dir>/relay/link.json` に保存します。以降は引数なしで再接続し、リレーが認識しなくなると `relay_link_revoked` で終了します。ペアリング、リンク、https での電話からの到達方法は[リレーのページ](/docs/ja/relay/)を参照してください。
+
+エラーは `orbix relay: <message> (<code>)`、`--json` では stderr に `{"error":{"code","message"}}` エンベロープとして出力され、終了コードは 1 です: `relay_not_running` (`pair`、`status`、`revoke` が状態ディレクトリにリレーを見つけられない)、`relay_unreachable`、`relay_disabled` (`[relay] enabled = false`)、`relay_listen_invalid`、`relay_ttl_invalid`、`relay_full` (ペアリングの枠がすべて使用中)、`relay_unknown_device`、`relay_link_revoked`。使い方の誤りは終了コード 2 です。
+
 ## シェル補完
 
 ```bash

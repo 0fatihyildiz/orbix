@@ -714,3 +714,15 @@ export = ["ledger", "audit", "tasks"]
 `[budgets] default_max_cost` は、`--max-cost` を指定しないすべての `orchestrate run`、`agent spawn`、`night run` に適用されるドル上限です。`0`（既定）は予算なしを意味します。`[otel]` はサーバーの起動時に読まれます。`endpoint` を設定しない限り何も送信されません。`protocol` は `otlp-http/json` のみ、`service_name` の既定は `orbix`、`headers` はすべての POST に付加され `orbix otel status` では秘匿化されて表示され、`export` は `ledger`、`audit`、`tasks` のうちマシンから出るものを選びます。ローカル以外のホストへの `http://` エンドポイントは設定診断として報告されます。[security](/docs/security#cost-ledger-and-opentelemetry-export) を参照してください。
 
 `[otel]` はアップデーターと同じ `curl` バイナリで送信します。TLS クレートはツリーにありません。エクスポートにはサーバーの `PATH` に `curl` が必要です。なければエクスポートは無効のままで、`orbix otel status` は `transport: "curl_missing"` を報告します（あれば `"curl"` と `curl_version`）。失敗した `curl` は失敗バッチとして数えられ、リクエストには影響しません。`http://` のエンドポイントは平文で、ローカルのコレクターにのみ適します。
+
+## リレー
+
+```toml
+[relay]
+enabled = true
+listen = "127.0.0.1:8787"
+pairing_ttl = "10m"
+max_clients = 8
+```
+
+`[relay]` は[モバイル承認](/docs/ja/relay/)を形作り、`orbix relay` コマンドだけが読み取ります。`orbix relay serve` を実行するまで何も待ち受けません。`enabled = false` にすると、そのマシンでは `serve` と `link` が `relay_disabled` で拒否します。`listen` は `serve --listen` の既定アドレスです。このマシンのみならループバックの `ip:port`、LAN や VPN なら `0.0.0.0:PORT` (または `[::]:PORT`) を指定します。それ以外のアドレスやポート `0` は診断として報告され、`serve` は拒否します。`pairing_ttl` は未使用のペアリングリンクの有効期間で、`10m` のような長さで指定します。`max_clients` は同時にペアリングできる電話とリンク済みマシンの上限です (未使用のリンクも枠を占めます)。上限は 64 です。

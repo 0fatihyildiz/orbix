@@ -714,3 +714,15 @@ export = ["ledger", "audit", "tasks"]
 `[budgets] default_max_cost` 是未指定 `--max-cost` 时每个 `orchestrate run`、`agent spawn` 和 `night run` 获得的美元上限；`0`（默认）表示没有预算。`[otel]` 在服务器启动时读取。除非设置了 `endpoint`，否则不会发送任何内容；`protocol` 只接受 `otlp-http/json`；`service_name` 默认为 `orbix`；`headers` 会附加到每个 POST 上，并在 `orbix otel status` 中以脱敏形式显示；`export` 选择 `ledger`、`audit` 和 `tasks` 中哪些会离开本机。指向非本地主机的 `http://` 端点会作为配置诊断报告。参见 [security](/docs/security#cost-ledger-and-opentelemetry-export)。
 
 `[otel]` 通过更新器所用的同一个 `curl` 二进制发送；代码树中没有 TLS crate。导出需要服务器的 `PATH` 上有 `curl`：缺少时导出保持关闭，`orbix otel status` 报告 `transport: "curl_missing"`（否则为 `"curl"` 及其 `curl_version`）；失败的 `curl` 计为失败批次，绝不会影响请求。`http://` 端点是明文的，只适合本地收集器。
+
+## 中继
+
+```toml
+[relay]
+enabled = true
+listen = "127.0.0.1:8787"
+pairing_ttl = "10m"
+max_clients = 8
+```
+
+`[relay]` 用于[手机审批](/docs/zh-cn/relay/)，只由 `orbix relay` 命令读取；在运行 `orbix relay serve` 之前不会有任何监听。`enabled = false` 会让该机器上的 `serve` 与 `link` 以 `relay_disabled` 拒绝。`listen` 是 `serve --listen` 的默认地址：仅本机用环回 `ip:port`，局域网或 VPN 用 `0.0.0.0:PORT` (或 `[::]:PORT`)；其他任何地址或端口 `0` 会作为诊断报告，且 `serve` 会拒绝运行。`pairing_ttl` 是未使用配对链接的有效期，形如 `10m`。`max_clients` 是同时配对的手机与已链接机器的上限 (未使用的链接也占一个名额)；上限为 64。

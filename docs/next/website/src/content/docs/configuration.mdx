@@ -719,3 +719,15 @@ export = ["ledger", "audit", "tasks"]
 `[budgets] default_max_cost` is the dollar limit every `orchestrate run`, `agent spawn`, and `night run` gets when it names no `--max-cost`; `0` (the default) means no budget. `[otel]` is read when the server starts. Nothing is sent unless `endpoint` is set; `protocol` accepts only `otlp-http/json`; `service_name` defaults to `orbix`; `headers` ride on every POST and are shown redacted by `orbix otel status`; `export` picks which of `ledger`, `audit`, and `tasks` leave the machine. A `http://` endpoint to a non-local host is reported as a config diagnostic. See [security](/docs/security#cost-ledger-and-opentelemetry-export).
 
 `[otel]` posts through the `curl` binary, the same one the updater uses; no TLS crate is in the tree. Export needs `curl` on the server's `PATH`: without one, export stays off and `orbix otel status` reports `transport: "curl_missing"` (otherwise `"curl"` with its `curl_version`); a `curl` that fails is counted as a failed batch, never raised to a request. An `http://` endpoint is plaintext, which is fine for a local collector and nothing else.
+
+## Relay
+
+```toml
+[relay]
+enabled = true
+listen = "127.0.0.1:8787"
+pairing_ttl = "10m"
+max_clients = 8
+```
+
+`[relay]` shapes [mobile approvals](/docs/relay/) and is read only by the `orbix relay` commands; nothing listens until `orbix relay serve` runs. `enabled = false` makes `serve` and `link` refuse with `relay_disabled` on that machine. `listen` is the default address for `serve --listen`: a loopback `ip:port` for this machine only, or `0.0.0.0:PORT` (or `[::]:PORT`) for a LAN or VPN; any other address, or port `0`, is reported as a diagnostic and `serve` refuses. `pairing_ttl` is how long an unused pairing link stays valid, as a duration like `10m`. `max_clients` is the most phones and linked machines paired at once (an unused link holds a slot); the ceiling is 64.

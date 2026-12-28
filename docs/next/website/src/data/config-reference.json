@@ -1873,6 +1873,36 @@
           "description": "Which records leave the machine: `ledger` (cost ledger entries as logs), `audit` (audit journal lines as logs, redacted as written), `tasks` (cost and token metrics, budget breaches, active agents, and one span per orchestrate or night run)."
         }
       ]
+    },
+    {
+      "id": "relay",
+      "title": "Relay",
+      "keys": [
+        {
+          "key": "relay.enabled",
+          "type": "boolean",
+          "default": "true",
+          "description": "Whether `orbix relay serve` and `orbix relay link` may run. `false` makes both refuse with `relay_disabled`, for a host whose policy forbids a relay; nothing else in Orbix reads it."
+        },
+        {
+          "key": "relay.listen",
+          "type": "string",
+          "default": "\"127.0.0.1:8787\"",
+          "description": "Where `orbix relay serve` listens: `127.0.0.1:8787` (this machine only) or `0.0.0.0:8787` (every interface, for a LAN or VPN). Any other address, or port 0, is a diagnostic and `serve` refuses."
+        },
+        {
+          "key": "relay.pairing_ttl",
+          "type": "string",
+          "default": "\"10m\"",
+          "description": "How long a pairing URL stays valid before a device uses it, as a duration like `10m`. One use regardless."
+        },
+        {
+          "key": "relay.max_clients",
+          "type": "number",
+          "default": "8",
+          "description": "Most phones and linked machines paired at once; an unused pairing link holds a slot until it expires or is used. Values over 64 use 64."
+        }
+      ]
     }
   ]
 }
