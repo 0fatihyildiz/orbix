@@ -3088,6 +3088,11 @@
               "default": "auto",
               "description": "Which driver to run every worker through, as `agent spawn --driver`;\n`auto` by default."
             },
+            "isolation": {
+              "$ref": "#/schemas/request/$defs/IsolationRequest",
+              "default": "inherit",
+              "description": "Isolation every worker runs with, as `agent spawn --isolation`; `inherit`\ntakes the repository's required level, `none` for a trusted one."
+            },
             "kind": {
               "description": "Agent kind of every worker; `pi` when omitted.",
               "type": [
