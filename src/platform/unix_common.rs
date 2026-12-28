@@ -308,6 +308,7 @@ pub(super) fn read_terminal_grid_size() -> std::io::Result<(u16, u16)> {
     crossterm::terminal::window_size().map(|size| (size.columns, size.rows))
 }
 
+#[cfg(not(test))]
 fn set_sigpipe_disposition(handler: libc::sighandler_t) {
     let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
     action.sa_sigaction = handler;
@@ -455,12 +456,58 @@ impl Drop for TerminalNoSignals {
     }
 }
 
+#[cfg(not(test))]
 pub(crate) fn begin_cli_output() {
     set_sigpipe_disposition(libc::SIG_DFL);
 }
 
+#[cfg(not(test))]
 pub(crate) fn end_cli_output() {
     set_sigpipe_disposition(libc::SIG_IGN);
+}
+
+/// The unit-test binary runs the CLI print paths beside socket tests that write
+/// to peers already gone; the default disposition would end the whole run with
+/// SIGPIPE on the first such write, so tests keep the Rust default and ignore it.
+#[cfg(test)]
+pub(crate) fn begin_cli_output() {}
+
+#[cfg(test)]
+pub(crate) fn end_cli_output() {}
+
+#[cfg(all(test, target_os = "linux"))]
+mod sigpipe_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "spawned in a child process by cli_output_setup_keeps_sigpipe_ignored_in_the_test_binary"]
+    fn cli_output_setup_leaves_sigpipe_ignored_child() {
+        begin_cli_output();
+        let mut fds = [0_i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        assert_eq!(unsafe { libc::close(fds[0]) }, 0);
+        let written = unsafe { libc::write(fds[1], b"x".as_ptr().cast(), 1) };
+        let _ = unsafe { libc::close(fds[1]) };
+        // Reached only when SIGPIPE stayed ignored: under the default
+        // disposition the write above ends this process before it reports.
+        println!("SIGPIPE_WRITE {written}");
+    }
+
+    /// With the default disposition a write to a closed pipe killed the whole
+    /// test binary (exit 141) once any CLI test had printed; the probe runs in
+    /// a child so a regression fails here instead of ending the run.
+    #[test]
+    fn cli_output_setup_keeps_sigpipe_ignored_in_the_test_binary() {
+        let output = crate::test_child::run_helper(
+            "platform::unix_common::sigpipe_tests::cli_output_setup_leaves_sigpipe_ignored_child",
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("SIGPIPE_WRITE -1"),
+            "status: {}; stdout:\n{stdout}",
+            output.status
+        );
+    }
 }
 
 pub(crate) fn remote_ssh_config_paths() -> super::RemoteSshConfigPaths {
