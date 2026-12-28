@@ -257,6 +257,7 @@ orbix orchestrate stop <RUN-ID>
 | `cwd` | Optional working directory for the worker. |
 | `args` | Optional native agent arguments, passed after `--`. |
 | `worktree` | Optional. A string is the branch name, or pass an object `{branch?, path?, base?, label?}` to `worktree.create`. The worker starts in the new worktree workspace's root pane instead of a split. |
+| `isolation` | Optional. The `agent.start` isolation level (`inherit` by default); `worktree` gives the worker a default detached worktree when the plan names none. A worker the host cannot isolate fails the run with `orchestrate_spawn_failed` naming `isolation_unavailable` or `isolation_required`. |
 | `team` | Tagged on every worker. Default none. |
 | `layout` | `auto` (default), `right`, or `down`. |
 | `wait` | Default `true`. Wait for every worker to settle before printing. |

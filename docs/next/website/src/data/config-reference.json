@@ -1493,6 +1493,68 @@
       ]
     },
     {
+      "id": "isolation",
+      "title": "Isolation",
+      "keys": [
+        {
+          "key": "isolation.untrusted_profile",
+          "type": "enum",
+          "default": "\"container\"",
+          "description": "Isolation level required for repositories marked untrusted with `orbix repo untrust`: worktree, agent-sandbox, container, or microvm. `agent start` and `agent spawn` with `--isolation inherit` (the default) run at this level in such a repository, and an explicit lower level fails with isolation_required. Every other repository is trusted and needs no isolation.",
+          "values": [
+            "worktree",
+            "agent-sandbox",
+            "container",
+            "microvm"
+          ]
+        },
+        {
+          "key": "isolation.container.runtime",
+          "type": "enum",
+          "default": "\"docker\"",
+          "description": "Container runtime that wraps an agent at the container level: docker or podman. It must be on PATH and answer `info` before every launch, or the start fails with isolation_unavailable.",
+          "values": [
+            "docker",
+            "podman"
+          ]
+        },
+        {
+          "key": "isolation.container.image",
+          "type": "string",
+          "default": "unset",
+          "description": "Image the agent runs in, mounted with the repository at /work. Container and microVM isolation are unavailable until it is set."
+        },
+        {
+          "key": "isolation.container.network",
+          "type": "enum",
+          "default": "\"none\"",
+          "description": "none passes --network none so the agent has no network; default leaves the runtime's own network.",
+          "values": [
+            "none",
+            "default"
+          ]
+        },
+        {
+          "key": "isolation.container.mount_read_only",
+          "type": "boolean",
+          "default": "false",
+          "description": "Mount the repository read-only instead of writable."
+        },
+        {
+          "key": "isolation.container.env_passthrough",
+          "type": "list of strings",
+          "default": "[]",
+          "description": "Host variables the runtime forwards into the container with -e NAME, exact names only (no globs); entries that are not variable names are reported as config diagnostics and ignored. Everything Orbix would set on the host (agents.env, --env NAME=VALUE, an identity slot's configuration directory) is passed with -e NAME=VALUE instead, and the slot directory is mounted at its own path."
+        },
+        {
+          "key": "isolation.microvm.command",
+          "type": "string",
+          "default": "unset",
+          "description": "Launcher for the microVM level, split on whitespace. It receives the same `run --rm -it --label ... -v <repo>:/work ... <image> <agent>` arguments as the container runtime and must support `ps` and `rm` the same way, so Orbix can remove what it started. MicroVM isolation is unavailable until it is set and on PATH."
+        }
+      ]
+    },
+    {
       "id": "approvals",
       "title": "Approvals",
       "keys": [

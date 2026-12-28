@@ -129,6 +129,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | オーケストレーション | `orchestrate.run`、`orchestrate.fanout`、`orchestrate.status`、`orchestrate.stop` |
 | タスク | `task.add`、`task.list`、`task.claim`、`task.done`、`task.release` |
 | 予約 | `reserve.create`、`reserve.list`、`reserve.release` |
+| 分離 | `isolation.status`、`repo.status`、`repo.trust`、`repo.untrust` |
 
 `agent.wait` はサーバー所有でイベント駆動です。解決したペイン占有者に固定されるため、置換されたエージェントが待機を満たすことはありません。`agent.prompt` は `until` と `timeout_ms` を持つ省略可能な `wait` オブジェクトを受け付けます。これにより、プロンプト送信と待機開始を 1 つのリクエストで行い、別々の呼び出し間の競合を避けられます。解決したエージェントがすでに `blocked` の場合、`agent.prompt` は入力を送信せず、待機も開始せずに `agent_blocked` を返します。
 
@@ -516,6 +517,8 @@ v1 には Orbix が管理するプラグインストレージ API はありま�
 ## API トークン
 
 `token.create`（`grants`、`name?`、`workspace_id?`、`team?`、`ttl_ms?`）はトークンを発行し、`token` 文字列を一度だけ、その `info`（`id`、`name`、`grants`、`workspace_id`、`team`、`created_at`、`expires_at`、`revoked_at`）とともに `token_created` で返します。サーバーはシークレットの SHA-256 ダイジェストのみを保存します。`token.list` はすべてのトークンの `info` を `token_list` で返し、`token.revoke`（`id`）は `revoked_at` を設定して `token_revoked` を返します。3 つとも `manage` グラントが必要です。
+
+`isolation.status`（`cwd?`）は `isolation_status` を返します。各レベルの `available` と `refusal`（`level`、`reason`、`remedies`）、サンドボックスを文書化しているエージェントの種類、PATH 上のプログラム、リポジトリの信頼状態を含み、`read` グラントが必要です。`repo.status` は `repo_status` を返します。`repo.trust` と `repo.untrust` は `manage` が必要で監査ログに記録され、リポジトリの `info`（`path`、`workdir`、`common_dir`、`trust`、`required_level`）とともに `repo_trust`/`repo_untrust` を返し、リポジトリの外では `repository_not_found` を返します。`agent.start` と `agent.spawn` は `isolation`（既定 `inherit`）を受け取り、`isolation_required` または `isolation_unavailable` を、`code` と `message` に平たん化された `level`、`reason`、`remedies` とともに返します。コンテナの削除はすべて `isolation.container_removed` として記録されます。
 
 クライアントはエンベロープの `auth` フィールドでトークンを提示します。不明・期限切れ・失効したトークンは `invalid_token` を返します。それ以外の場合はトークンのグラントがペインと同様に確認され（`token <id> lacks grant <grant> for <method>`）、続いてスコープが確認されます。`workspace_id` のトークンは別のワークスペースを名指しするリクエストと、自分のワークスペースを名指ししない `workspace.create`、`tab.create`、`worktree.create`、`worktree.open` で拒否されます。`team` のトークンは別のチームを名指しするリクエストで拒否され、チームを名指ししないリクエストには自分のチームが書き込まれ、`agent.send` は自分のチームにしか送れません。トークンが行うリクエストは `actor: {kind: "token", token_id}` としてジャーナルに記録されます。
 

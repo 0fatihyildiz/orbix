@@ -1,0 +1,74 @@
+---
+title: 隔离（Isolation）
+description: 为每次代理启动携带显式的隔离级别，继承代理自身的沙箱，并在主机无法提供该级别时拒绝启动。
+---
+
+Orbix 启动的每个代理都携带一个隔离级别。该级别是 Orbix 在你的操作系统用户账户内部记录、检查并强制执行的启动策略，它绝不会悄悄降级。主机无法提供的级别会在创建任何东西之前以 `isolation_unavailable` 使启动失败。Orbix 自身不做任何沙箱隔离。请参阅[安全](/docs/zh-cn/security/)。
+
+## 级别（Levels）
+
+`agent start`、`agent spawn` 以及 `orchestrate run` 的每个 worker 都接受 `--isolation`（计划文件中为 `isolation` 键），取值如下之一：
+
+| 级别 | Orbix 做什么 | 它不是什么 |
+| --- | --- | --- |
+| `inherit` | 仓库所要求的级别：标记为不受信任的仓库为 `[isolation] untrusted_profile`，否则为 `none`。默认值。 | — |
+| `none` | 检出目录中的普通窗格。 | 不是隔离。 |
+| `worktree` | 代理获得自己的 Git worktree 检出（`agent spawn` 和 `orchestrate run` 会创建；`agent start` 要求窗格已位于链接的 worktree 中）。 | 只是检出，不是沙箱：代理以你的用户身份、带着你的凭据运行。 |
+| `agent-sandbox` | 用厂商文档记载的开关启用代理自己的沙箱：Claude Code 以 `--settings '{"sandbox":{"enabled":true,"failIfUnavailable":true}}'` 启动（Linux 上需要 `bwrap` 和 `socat`；沙箱无法启动时 Claude Code 会在启动时退出），Codex 以 `--sandbox workspace-write --ask-for-approval never` 启动。没有文档化沙箱的种类在此级别不可用。 | 厂商的沙箱只覆盖该厂商的命令；Claude Code 的内置文件工具、钩子和 MCP 服务器仍在沙箱之外运行。 |
+| `container` | 启动被 `[isolation.container]` 的 `docker run` 或 `podman run` 包裹：`--rm -it`、标签、仓库挂载到 `/work`、除非另行配置否则 `--network none`、配置的镜像，然后是代理的启动行。 | 只有所配置容器运行时默认设置那么强；除非设置 `mount_read_only`，仓库挂载是可写的。 |
+| `microvm` | 同样的包裹参数交给 `[isolation.microvm] command`，一个你提供的启动器，它接受 `docker run` 风格的参数，并像运行时一样应答 `ps` 和 `rm`。 | 只有所配置的启动器那么强；Orbix 无法验证它隔离了什么。 |
+
+`orbix isolation status [--json]` 报告此主机能提供哪些级别、哪些代理种类有文档化的沙箱、`docker`、`podman`、`bwrap`、`socat` 是否在 PATH 上，以及你所在仓库的信任状态。`agent get` 和 `pane list` 报告每个窗格的 `isolation`：`level`、`source`（`explicit` 或 `inherit`），对 `container` 和 `microvm` 还有 `runtime`、`image` 和主机上的 `workdir`。
+
+两个错误在消息之外携带 `level`、`reason` 和 `remedies`，并以退出码 1 结束：
+
+- `isolation_required`：仓库不受信任，而调用者指定的级别低于它的要求。
+- `isolation_unavailable`：主机无法提供该级别——未配置镜像或启动器、运行时不在 PATH 上或不应答 `info`、缺少沙箱依赖、该种类没有文档化的沙箱，或某个代理参数会再次关闭沙箱。
+
+## 仓库信任（Repository trust）
+
+信任按仓库记录，以仓库的公共 Git 目录为键，因此所有 worktree 共享它，并存储在 `<state_dir>/repo-trust.json` 中。Orbix 从未见过的仓库是**受信任的**：在你明确更改之前，现有检出不会有任何变化。
+
+```bash
+orbix repo untrust ~/src/that-fork   # 在此要求不受信任配置文件
+orbix repo status [--json]           # trusted | untrusted | none（仓库之外）
+orbix repo trust ~/src/that-fork     # 任意级别均可再次启动
+```
+
+在不受信任的仓库中，`--isolation inherit` 以 `[isolation] untrusted_profile`（默认为 `container`）运行代理，显式指定更低的级别会以 `isolation_required` 失败。如果主机无法提供所要求的级别，启动会以 `isolation_unavailable` 失败，而不是在无隔离的情况下运行代理。`repo trust` 和 `repo untrust` 需要 `manage` 权限，并会被记入审计日志。
+
+## 容器与 microVM 配置文件（Container and microVM profiles）
+
+```toml
+[isolation]
+untrusted_profile = "container"
+
+[isolation.container]
+runtime = "docker"            # 或 "podman"
+image = "ghcr.io/you/orbix-agent:1"
+network = "none"              # 或 "default"
+mount_read_only = false
+env_passthrough = ["ANTHROPIC_API_KEY"]
+
+[isolation.microvm]
+command = "my-microvm run"
+```
+
+Orbix 把包裹命令作为代理的启动行键入窗格的 shell，因此容器就是该窗格的前台程序：
+
+```text
+docker run --rm -it --label dev.orbix.isolation=<pane id> --label dev.orbix.session=<session key> --label dev.orbix.launch=<nonce> -v <repo>:/work -w /work --network none -e ANTHROPIC_API_KEY <image> <agent launch>
+```
+
+两侧的环境都是显式的。主机上的运行时进程保留 Orbix 常规的允许列表加上被要求转发的变量名；启动原本会在主机上设置的一切（`[agents.env]`、`--env NAME=VALUE`、身份槽位的配置目录）都以 `-e NAME=VALUE` 传入，槽位目录以其自身路径挂载。`env_passthrough` 只接受精确名称，不支持通配符。容器启动时不带任何自己的凭据：请有意识地传入代理需要的东西。
+
+Orbix 启动的每个容器都带有三个标签，当其窗格关闭时（关闭窗格、`orchestrate stop`、`worktree remove`、关闭工作区），Orbix 在分离的线程上按这些标签以 `<runtime> rm -f` 删除它，并把每次删除记入审计日志，记为 `isolation.container_removed`。服务器启动时，垃圾清理会列出带有本会话标签的所有容器，并删除不属于任何窗格的那些——由于恢复的窗格不拥有任何容器，这就是全部；崩溃或被 kill 不会留下任何东西。`--rm` 会自行删除已退出的容器，因此删除时可能无事可做。
+
+Orbix 不会推送或构建镜像，也不会安装运行时。如果运行时缺失或其守护进程已停止，`container` 不可用，启动失败；它绝不会退回到普通窗格。
+
+## 隔离不做的事（What isolation does not do）
+
+- Orbix 自身不做任何沙箱隔离。`agent-sandbox` 委托给厂商的沙箱；`container` 和 `microvm` 委托给你配置并信任的运行时或启动器。
+- `worktree` 只是检出。代理以你的用户身份、带着你的凭据运行。
+- 级别作为启动策略在操作系统用户边界内部被记录和强制执行。任何以你的用户身份运行的东西都能丢掉该策略，如[安全](/docs/zh-cn/security/)所述。
+- 隔离级别尚未随会话保存。服务器重启后 Orbix 恢复的代理，会由其自身的恢复命令恢复，不带容器或沙箱包裹；请在重启前关闭已隔离的代理，并用 `--isolation <level>` 重新启动。恢复的窗格不拥有任何容器，垃圾清理会删除前一个服务器留下的东西。

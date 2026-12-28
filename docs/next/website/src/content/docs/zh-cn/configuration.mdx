@@ -132,6 +132,8 @@ OTEL_SERVICE_NAME = "orbix"
 
 `strip_env = true`（默认）会从空环境启动 agent，只重新导出 `PATH`、`HOME`、`SHELL`、`TERM`、`TERM_PROGRAM`、`COLORTERM`、`LANG`、`LC_*`、`TZ`、`TMPDIR`、`TEMP`、`TMP`、`USER`、`LOGNAME`、`PWD`、`OLDPWD`、`XDG_*`、`SSH_AUTH_SOCK`、`SSH_AGENT_PID`、`DISPLAY`、`WAYLAND_DISPLAY`、`EDITOR`、`VISUAL`、`PAGER`、`LESS`、`MANPAGER`、`NO_COLOR`、`FORCE_COLOR`、`DO_NOT_TRACK`、`ORBIX_*`、`OTEL_*`、该 kind 自己的配置主目录变量，以及在 Windows 上的 `SystemRoot`、`PATHEXT`、`APPDATA`、`LOCALAPPDATA` 等进程基础变量。其余一切（`*_API_KEY`、`*_TOKEN`、`*_SECRET`、`ANTHROPIC_*`、`OPENAI_*`、`GEMINI_*`、`GOOGLE_*`、`AWS_*`、`GITHUB_TOKEN`）都会被丢弃。`env_passthrough` 用于添加精确名称或以 `*` 结尾的前缀 glob；两者都不是的条目会作为配置诊断报告并被忽略。`[agents.env]` 为每个启动的 agent 设置固定的 `KEY = "value"`。仅针对一次启动，可用 `agent start --env NAME=VALUE` 设置变量，用 `--env NAME` 传入窗格 shell 中的值。`strip_env = false` 可恢复完整继承。重载服务器配置后生效。会话恢复时重新启动的 agent 同样通过该允许列表启动，并使用其启动时的身份 slot。
 
+`[isolation]` 设置不受信任仓库所要求的级别（`untrusted_profile`，默认 `container`）以及包裹启动的配置文件：`[isolation.container]`（`runtime`、`image`、`network`、`mount_read_only`、`env_passthrough`）和 `[isolation.microvm]`（`command`）。在设置 `image`（microVM 还需 `command`）之前，容器和 microVM 隔离不可用。请参阅[隔离](/docs/zh-cn/isolation/)。
+
 ## 审批
 
 审批收件箱（`prefix+a`，在终端上也可以用 `orbix approvals`）列出所有因审批对话框而阻塞的智能体，`[approvals]` 决定 Orbix 是否自行回答其中某些对话框。

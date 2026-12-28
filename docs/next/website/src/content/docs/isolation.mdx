@@ -1,0 +1,74 @@
+---
+title: Isolation
+description: Give every agent launch an explicit isolation level, inherit the agent's own sandbox, and refuse to start when the host cannot provide the level.
+---
+
+Every agent Orbix starts carries an isolation level. The level is launch policy that Orbix records, checks, and enforces inside your OS-user account: it never silently downgrades. A level this host cannot provide fails the start with `isolation_unavailable` before anything is created. Orbix does not sandbox anything itself — see [Security](/docs/security/).
+
+## Levels
+
+`agent start`, `agent spawn`, and every `orchestrate run` worker take `--isolation` (plan key `isolation`), one of:
+
+| Level | What Orbix does | What it is not |
+| --- | --- | --- |
+| `inherit` | The repository's required level: `[isolation] untrusted_profile` for a repository marked untrusted, else `none`. The default. | — |
+| `none` | A plain pane in the checkout. | Not isolation. |
+| `worktree` | The agent gets its own Git worktree checkout (`agent spawn` and `orchestrate run` create it; `agent start` requires the pane to already be in a linked worktree). | A checkout, not a sandbox: the agent runs as your user with your credentials. |
+| `agent-sandbox` | The agent's own sandbox, switched on with the flags its vendor documents: Claude Code runs with `--settings '{"sandbox":{"enabled":true,"failIfUnavailable":true}}'`, which needs `bwrap` and `socat` on Linux and makes Claude Code exit at startup when the sandbox cannot start; Codex runs with `--sandbox workspace-write --ask-for-approval never`. A kind without a documented sandbox is unavailable at this level. | The vendor's sandbox covers that vendor's commands; Claude Code's built-in file tools, hooks, and MCP servers still run outside it. |
+| `container` | The launch is wrapped in `docker run` or `podman run` from `[isolation.container]`: `--rm -it`, labels, the repository mounted at `/work`, `--network none` unless configured otherwise, the configured image, then the agent's launch line. | Only as strong as the container runtime's defaults; the repository mount is writable unless `mount_read_only` is set. |
+| `microvm` | The same wrapper arguments handed to `[isolation.microvm] command`, a launcher you supply that accepts `docker run`-style arguments and answers `ps` and `rm` like the runtime. | Only as strong as the launcher; Orbix cannot verify what it isolates. |
+
+`orbix isolation status [--json]` reports which levels this host can provide, which agent kinds document a sandbox, whether `docker`, `podman`, `bwrap`, and `socat` are on PATH, and the trust state of the repository around you. `agent get` and `pane list` report each pane's `isolation`: `level`, `source` (`explicit` or `inherit`), and for `container` and `microvm` the `runtime`, `image`, and host `workdir`.
+
+Two errors carry `level`, `reason`, and `remedies` beside their message and exit 1:
+
+- `isolation_required`: the repository is untrusted and the caller named a lower level than it requires.
+- `isolation_unavailable`: the host cannot provide the level — no image or launcher configured, the runtime not on PATH or not answering `info`, a sandbox dependency missing, a kind without a documented sandbox, or an agent argument that would switch the sandbox off again.
+
+## Repository trust
+
+Trust is per repository, keyed by the repository's common Git directory so every worktree shares it, and stored in `<state_dir>/repo-trust.json`. A repository Orbix has never seen is **trusted**: nothing changes for existing checkouts until you say otherwise.
+
+```bash
+orbix repo untrust ~/src/that-fork   # require the untrusted profile here
+orbix repo status [--json]           # trusted | untrusted | none (outside a repository)
+orbix repo trust ~/src/that-fork     # any level may start again
+```
+
+In an untrusted repository, `--isolation inherit` runs the agent at `[isolation] untrusted_profile` (`container` by default), and an explicit lower level fails with `isolation_required`. If the host cannot provide the required level, the start fails with `isolation_unavailable` instead of running the agent unisolated. `repo trust` and `repo untrust` need the `manage` grant and are journaled.
+
+## Container and microVM profiles
+
+```toml
+[isolation]
+untrusted_profile = "container"
+
+[isolation.container]
+runtime = "docker"            # or "podman"
+image = "ghcr.io/you/orbix-agent:1"
+network = "none"              # or "default"
+mount_read_only = false
+env_passthrough = ["ANTHROPIC_API_KEY"]
+
+[isolation.microvm]
+command = "my-microvm run"
+```
+
+Orbix types the wrapper into the pane's shell as the agent's launch line, so the container is the pane's foreground program:
+
+```text
+docker run --rm -it --label dev.orbix.isolation=<pane id> --label dev.orbix.session=<session key> --label dev.orbix.launch=<nonce> -v <repo>:/work -w /work --network none -e ANTHROPIC_API_KEY <image> <agent launch>
+```
+
+The environment is explicit on both sides. The runtime process on the host keeps Orbix's usual allow-list plus the names it is asked to forward; everything the launch would otherwise set on the host (`[agents.env]`, `--env NAME=VALUE`, an identity slot's configuration directory) goes in with `-e NAME=VALUE`, and a slot directory is mounted at its own path. `env_passthrough` takes exact names, not globs. The container starts with no credentials of its own: pass what the agent needs deliberately.
+
+Every container Orbix starts carries three labels, and Orbix removes it with `<runtime> rm -f` by those labels when its pane closes — pane close, `orchestrate stop`, `worktree remove`, workspace close — on a detached thread, and journals each removal as `isolation.container_removed` in the audit journal. At server start a garbage pass lists every container labelled with this session and removes the ones no pane owns, which is all of them, since a restored pane owns none; a crash or a kill leaves nothing behind. `--rm` removes an exited container on its own, so a removal may find nothing to do.
+
+Orbix does not push images, build them, or install a runtime. If the runtime is missing or its daemon is down, `container` is unavailable and the start fails; it never falls back to a plain pane.
+
+## What isolation does not do
+
+- Orbix sandboxes nothing itself. `agent-sandbox` delegates to the vendor's sandbox; `container` and `microvm` delegate to a runtime or launcher you configured and trust.
+- `worktree` is a checkout. The agent runs as your user with your credentials.
+- Levels are recorded and enforced as launch policy inside the OS-user boundary. Anything running as your user can drop the policy, as [Security](/docs/security/) explains.
+- The isolation level is not saved with the session yet. An agent Orbix resumes after a server restart is resumed by its own resume command, without the container or sandbox wrapper; close isolated agents before a restart and start them again with `--isolation <level>`. A restored pane owns no container, and the garbage pass removes whatever the previous server left behind.

@@ -474,6 +474,8 @@ For the pane-versus-agent model and complete orchestration examples, see [Agent 
 orbix agent list
 orbix agent kinds [--json]
 orbix agent slots [--kind KIND] [--json]
+orbix isolation status [--json]
+orbix repo trust|untrust|status [<PATH>] [--json]
 orbix agent get <target>
 orbix agent grants <target> [--json]
 orbix agent read <target> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi]
@@ -491,8 +493,8 @@ orbix agent rename <target> <name>|--clear
 orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
 orbix agent attach <target> [--takeover]
-orbix agent start <name> --kind KIND [--model MODEL] [--driver auto|acp|native|pty] [--slot NAME] [--env NAME[=VALUE]]... --pane ID [--timeout MS] [-- <agent-args...>]
-orbix agent spawn <name> --kind KIND [--model MODEL] [--driver auto|acp|native|pty] [--slot NAME] [--env NAME[=VALUE]]... [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>
+orbix agent start <name> --kind KIND [--model MODEL] [--isolation LEVEL] [--driver auto|acp|native|pty] [--slot NAME] [--env NAME[=VALUE]]... --pane ID [--timeout MS] [-- <agent-args...>]
+orbix agent spawn <name> --kind KIND [--model MODEL] [--isolation LEVEL] [--driver auto|acp|native|pty] [--slot NAME] [--env NAME[=VALUE]]... [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>
 orbix agent tag <target> --team TEAM|--clear
 orbix agent explain <target> [--json|--verbose]
 orbix agent explain --file PATH --agent LABEL [--json|--verbose]
@@ -512,6 +514,8 @@ Agent targets are either a unique live agent name or the pane ID that currently 
 `orbix agent kinds` lists every supported kind with its executable, native model flag, the environment variable that kind's own CLI reads for its default model (for example `ANTHROPIC_MODEL` for `claude`), and the variable that moves its configuration home (`CLAUDE_CONFIG_DIR` for `claude`, `CODEX_HOME` for `codex`, `PI_CODING_AGENT_DIR` for `pi`; `cline` has two); `-` marks a kind without one. `--json` returns the same catalog as the `agent.kinds` socket method, whose `kinds[].model_flag` and `kinds[].default_model_env` are `null` when absent and `kinds[].config_dir_envs` is omitted for a kind that has none. The last two columns are the kind's structured commands — its ACP adapter and its native `stream-json` command, `-` when it has none — and `--driver acp|native` uses them.
 
 `agent start --slot NAME` (and `agent spawn`) gives the agent its own identity: Orbix creates `<config_dir>/slots/<kind>/<NAME>/` with mode `0700` and starts the agent with that kind's configuration-home variable (`kinds[].config_dir_envs`) pointing at it, so settings, credentials, and sessions stay separate per slot. Slot names are 1–64 characters of letters, digits, `-`, `_`, or `.` and must not start with `.`; anything else returns `invalid_agent_slot`. Kinds without a documented home variable (`cursor`, `devin`, `agy`, `omp`, `mastracode`, `opencode`, `droid`, `amp`, `kilo`, `qodercli`, `maki`, `muse`) return `agent_slot_unsupported`. The `agent_started` and `agent_spawned` results report `slot` and `slot_dir`. `agent slots` lists every slot directory with its recursive size and newest file time (`last_used_ms`, Unix milliseconds), newest first; `--kind` narrows it to one kind, and text output is tab-separated `kind`, `name`, `bytes`, `last used`, `path`.
+
+Every started agent carries an isolation level. `--isolation LEVEL` on `agent start` and `agent spawn` takes `inherit` (the default: the repository's required level, `none` for a trusted one), `none`, `worktree`, `agent-sandbox`, `container`, or `microvm`; `agent.spawn` with `worktree` creates the worktree first and starts the agent in its root pane. A level the host cannot provide fails with `isolation_unavailable` and nothing is created; in a repository marked with `orbix repo untrust`, a lower explicit level fails with `isolation_required`. Both errors carry `level`, `reason`, and `remedies` beside the message. `agent get` and `pane list` report `isolation` per pane, `orbix isolation status [--json]` lists what this host can provide, and `orbix repo trust|untrust|status [<PATH>] [--json]` manage repository trust in `<state_dir>/repo-trust.json`. See [Isolation](/docs/isolation/).
 
 Started agents do not inherit the pane shell's whole environment. Orbix types an allow-listed launch line — `env -i` plus re-exports of `PATH`, `HOME`, `TERM`, `LANG`, `LC_*`, `XDG_*`, `ORBIX_*`, `OTEL_*`, the kind's configuration-home variable, and a few more basics (the `[agents]` section of the configuration reference lists them) — so a leaked `ANTHROPIC_API_KEY` or `GITHUB_TOKEN` no longer reaches an agent that should use a subscription login. `--env NAME=VALUE` sets a variable for one launch, which is how a key is passed on purpose, and `--env NAME` passes the pane shell's value of `NAME` through; both are repeatable, names must be shell-safe (`invalid_env` otherwise), and `[agents] env_passthrough` / `[agents.env]` configure the same for every launch. `[agents] strip_env = false` restores full inheritance.
 

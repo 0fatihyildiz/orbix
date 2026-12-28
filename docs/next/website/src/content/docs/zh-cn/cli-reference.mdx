@@ -432,6 +432,8 @@ orbix pane report-metadata <pane_id> \
 orbix agent list
 orbix agent kinds [--json]
 orbix agent slots [--kind KIND] [--json]
+orbix isolation status [--json]
+orbix repo trust|untrust|status [<PATH>] [--json]
 orbix agent get <target>
 orbix agent grants <target> [--json]
 orbix agent read <target> [--source visible|recent|recent-unwrapped|detection] [--lines N] [--format text|ansi] [--ansi]
@@ -449,8 +451,8 @@ orbix agent rename <target> <name>|--clear
 orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
 orbix agent attach <target> [--takeover]
-orbix agent start <name> --kind KIND [--model MODEL] [--driver auto|acp|native|pty] [--slot NAME] [--env NAME[=VALUE]]... --pane ID [--timeout MS] [-- <agent-args...>]
-orbix agent spawn <name> --kind KIND [--model MODEL] [--driver auto|acp|native|pty] [--slot NAME] [--env NAME[=VALUE]]... [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>
+orbix agent start <name> --kind KIND [--model MODEL] [--isolation LEVEL] [--driver auto|acp|native|pty] [--slot NAME] [--env NAME[=VALUE]]... --pane ID [--timeout MS] [-- <agent-args...>]
+orbix agent spawn <name> --kind KIND [--model MODEL] [--isolation LEVEL] [--driver auto|acp|native|pty] [--slot NAME] [--env NAME[=VALUE]]... [--pane ID] [--grants read,write,...] [--cwd DIR] [--direction right|down] [--tab ID] [--focus] [--team TEAM] [--prompt TEXT] [--wait] [--timeout MS] [-- <agent-args...>
 orbix agent tag <target> --team TEAM|--clear
 orbix agent explain <target> [--json|--verbose]
 orbix agent explain --file PATH --agent LABEL [--json|--verbose]
@@ -470,6 +472,8 @@ orbix approvals classes [--kind K] [--json]
 `orbix agent kinds` 列出每个受支持的 kind 及其可执行文件、原生模型标志，该 kind 自己的 CLI 读取默认模型所用的环境变量（例如 `claude` 的 `ANTHROPIC_MODEL`），以及迁移其配置主目录的环境变量（`claude` 的 `CLAUDE_CONFIG_DIR`、`codex` 的 `CODEX_HOME`、`pi` 的 `PI_CODING_AGENT_DIR`；`cline` 有两个）；`-` 表示没有。`--json` 返回与 `agent.kinds` socket 方法相同的目录，其中 `kinds[].model_flag` 和 `kinds[].default_model_env` 在缺失时为 `null`，`kinds[].config_dir_envs` 在 kind 没有时省略。 最后两列是该类型的结构化命令——其 ACP 适配器和原生 `stream-json` 命令,没有时为 `-`——`--driver acp|native` 会使用它们。
 
 `agent start --slot NAME`（以及 `agent spawn`）为 agent 提供独立身份：Orbix 以 `0700` 权限创建 `<config_dir>/slots/<kind>/<NAME>/`，并把该 kind 的配置主目录变量（`kinds[].config_dir_envs`）指向它来启动 agent，因此设置、凭据和会话按 slot 相互隔离。slot 名由字母、数字、`-`、`_`、`.` 组成，长度 1–64 个字符，且不能以 `.` 开头；否则返回 `invalid_agent_slot`。没有文档化主目录变量的 kind（`cursor`、`devin`、`agy`、`omp`、`mastracode`、`opencode`、`droid`、`amp`、`kilo`、`qodercli`、`maki`、`muse`）返回 `agent_slot_unsupported`。`agent_started` 和 `agent_spawned` 结果会报告 `slot` 和 `slot_dir`。`agent slots` 列出每个 slot 目录及其递归大小和最新文件时间（`last_used_ms`，Unix 毫秒），最近使用的排在前面；`--kind` 可限定为单个 kind，文本输出为制表符分隔的 `kind`、`name`、`bytes`、`last used`、`path`。
+
+每个启动的代理都携带一个隔离级别。`agent start` 和 `agent spawn` 上的 `--isolation LEVEL` 取 `inherit`（默认：仓库所要求的级别，受信任的仓库为 `none`）、`none`、`worktree`、`agent-sandbox`、`container` 或 `microvm`；`agent.spawn` 指定 `worktree` 时会先创建 worktree 并在其根窗格中启动代理。主机无法提供的级别会以 `isolation_unavailable` 失败且不会创建任何东西；在用 `orbix repo untrust` 标记的仓库中，显式指定更低的级别会以 `isolation_required` 失败。两个错误都在消息之外携带 `level`、`reason` 和 `remedies`。`agent get` 和 `pane list` 按窗格报告 `isolation`，`orbix isolation status [--json]` 列出此主机能提供的级别，`orbix repo trust|untrust|status [<PATH>] [--json]` 管理 `<state_dir>/repo-trust.json` 中的仓库信任。请参阅[隔离](/docs/zh-cn/isolation/)。
 
 启动的 agent 不会整体继承窗格 shell 的环境。Orbix 会输入一条基于允许列表的启动行（`env -i` 加上对 `PATH`、`HOME`、`TERM`、`LANG`、`LC_*`、`XDG_*`、`ORBIX_*`、`OTEL_*`、该 kind 的配置主目录变量以及少量基础变量的重新导出；完整列表见配置参考的 `[agents]` 部分），因此泄漏的 `ANTHROPIC_API_KEY` 或 `GITHUB_TOKEN` 不会再传到本应使用订阅登录的 agent。`--env NAME=VALUE` 为单次启动设置变量（这是有意传入密钥的方式），`--env NAME` 则把窗格 shell 中 `NAME` 的值传过去；两者都可重复使用，名称必须是 shell 安全的（否则返回 `invalid_env`），`[agents] env_passthrough` / `[agents.env]` 可对每次启动做同样的配置。`[agents] strip_env = false` 可恢复完整继承。
 

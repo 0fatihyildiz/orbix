@@ -91,6 +91,8 @@ A structured driver (`agent spawn --driver acp|native`) runs an in-pane bridge, 
 
 Git refuses to operate in a repository owned by another user. The `orbix worktree` commands honor that and reject such a repository until you pass `--trust-repository`, which trusts the resolved path for that one command only. Orbix never edits your Git configuration. Pass the flag only after you have verified the repository.
 
+Beyond Git's own ownership check, `orbix repo untrust [<PATH>]` marks a repository so agents in it require `[isolation] untrusted_profile` (`container` by default): `--isolation inherit` runs at that level and an explicit lower level fails with `isolation_required`. Trust is keyed by the repository's common Git directory in `<state_dir>/repo-trust.json` (`0600`, written atomically); a repository without an entry is trusted.
+
 ## Plugins are trusted code
 
 A plugin's build and runtime commands run as your user, inherit your environment, and can call the full Orbix CLI. Orbix validates the manifest and previews the commands before an interactive install, but does not review or sandbox plugin code. Install plugins only from authors you trust, and pin `--ref`. See [Plugins](/docs/plugins/).
@@ -98,6 +100,8 @@ A plugin's build and runtime commands run as your user, inherit your environment
 ## Orbix does not sandbox agents
 
 Approval, sandbox, and auto-approve settings belong to each agent and are passed through unchanged. Orbix adds no sandbox around a pane. If you need isolation, run the agent inside a VM or container, or wrap it in a host-visible sandbox tool and set `ORBIX_AGENT` so detection still works. See [VMs and sandbox wrappers](/docs/agents/#vms-and-sandbox-wrappers).
+
+An isolation level is launch policy, not a sandbox of Orbix's: `--isolation agent-sandbox` turns on the vendor's own sandbox through its documented flags, `container` and `microvm` wrap the launch in a runtime or launcher you configured and trust, and `worktree` is a checkout. Orbix refuses a level the host cannot provide and never downgrades, but it does not verify what the vendor's sandbox, the container image, or the launcher actually isolates: a container image with the Docker socket mounted, or `network = "default"`, is as open as you made it. Containers are removed with their pane and collected at server start; each removal is journaled. See [Isolation](/docs/isolation/).
 
 ## Night mode runs agents unattended
 

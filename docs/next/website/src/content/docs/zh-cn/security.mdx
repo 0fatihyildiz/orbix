@@ -91,6 +91,8 @@ agent 会读取仓库、笔记、网页和其他 agent 发来的消息。其中�
 
 Git 拒绝在属于其他用户的仓库中操作。`orbix worktree` 命令遵循这一点，在你传入 `--trust-repository` 之前拒绝此类仓库。该标志只在这一次命令中信任解析后的路径。Orbix 从不修改你的 Git 配置。只有在你核实过仓库后才传入该标志。
 
+除了 Git 自身的所有权检查之外，`orbix repo untrust [<PATH>]` 会标记一个仓库，使其中的代理需要 `[isolation] untrusted_profile`（默认 `container`）：`--isolation inherit` 以该级别运行，显式指定更低的级别会以 `isolation_required` 失败。信任以仓库的公共 Git 目录为键保存在 `<state_dir>/repo-trust.json` 中（`0600`，原子写入）；没有条目的仓库是受信任的。
+
 ## 插件是受信任的代码
 
 插件的构建和运行命令以你的用户身份运行，继承你的环境，并且可以调用完整的 Orbix CLI。Orbix 会校验清单，并在交互式安装前预览命令，但不审查也不沙箱化插件代码。只安装你信任的作者的插件，并固定 `--ref`。参见[插件](/zh-cn/docs/plugins/)。
@@ -98,6 +100,8 @@ Git 拒绝在属于其他用户的仓库中操作。`orbix worktree` 命令遵�
 ## Orbix 不沙箱化 agent
 
 审批、沙箱和自动批准设置属于各个 agent，原样传递。Orbix 不在窗格外添加沙箱。如果需要隔离，请在 VM 或容器中运行 agent，或者用宿主机可见的沙箱工具包装它，并设置 `ORBIX_AGENT` 以保持检测有效。参见 [VM 与沙箱包装器](/zh-cn/docs/agents/#虚拟机与沙箱包装器)。
+
+隔离级别是启动策略，而不是 Orbix 自己的沙箱：`--isolation agent-sandbox` 通过厂商文档化的开关启用厂商自己的沙箱，`container` 和 `microvm` 用你配置并信任的运行时或启动器包裹启动，`worktree` 只是检出。Orbix 会拒绝主机无法提供的级别且绝不降级，但它不会验证厂商的沙箱、容器镜像或启动器实际隔离了什么：挂载了 Docker 套接字的镜像，或 `network = "default"`，有多开放取决于你的设置。容器随其窗格一起删除，并在服务器启动时回收；每次删除都会记入审计日志。请参阅[隔离](/docs/zh-cn/isolation/)。
 
 ## 夜间模式无人值守地运行智能体
 
