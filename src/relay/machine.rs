@@ -23,6 +23,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const AGE_BUCKET_MS: u64 = 10_000;
 /// Finished runs kept in a snapshot, beside every active one.
 const MAX_FINISHED_RUNS: usize = 20;
+/// The excerpt bytes the blocked agents of one snapshot share: a fleet of blocked
+/// agents must still fit the state push, whose body the relay bounds.
+const MAX_EXCERPT_TOTAL_BYTES: usize = 256 * 1024;
+/// What each blocked agent keeps of its excerpt once they are too many for the
+/// full one: enough to see what the dialog is about.
+const MIN_EXCERPT_BYTES: usize = 1024;
 
 pub(crate) struct Machine {
     id: String,
@@ -145,6 +151,13 @@ impl Machine {
             .into_iter()
             .map(|approval| (approval.pane_id.clone(), approval))
             .collect();
+        let blocked_count = agents
+            .iter()
+            .filter(|agent| {
+                agent.agent_status == AgentStatus::Blocked && blocked.contains_key(&agent.pane_id)
+            })
+            .count();
+        let excerpt_bytes = excerpt_cap(blocked_count);
         machine.agents = agents
             .into_iter()
             .map(|agent| {
@@ -153,7 +166,7 @@ impl Machine {
                     .flatten()
                     .map(|approval| BlockedView {
                         class: approval.class.clone(),
-                        excerpt: cap(&approval.excerpt, MAX_EXCERPT_BYTES),
+                        excerpt: cap(&approval.excerpt, excerpt_bytes),
                         // The start time is bucketed so the snapshot changes
                         // when an agent's state does, not every second it
                         // stays blocked (the socket API reports a growing age).
@@ -257,6 +270,17 @@ fn bucket(ms: u64) -> u64 {
     ms / AGE_BUCKET_MS * AGE_BUCKET_MS
 }
 
+/// The most excerpt bytes each of `blocked` blocked agents of one snapshot
+/// carries: the whole excerpt while they are few enough to afford it within
+/// [`MAX_EXCERPT_TOTAL_BYTES`], else an equal share of that budget, never less
+/// than [`MIN_EXCERPT_BYTES`].
+pub(crate) fn excerpt_cap(blocked: usize) -> usize {
+    if blocked == 0 {
+        return MAX_EXCERPT_BYTES;
+    }
+    (MAX_EXCERPT_TOTAL_BYTES / blocked).clamp(MIN_EXCERPT_BYTES, MAX_EXCERPT_BYTES)
+}
+
 /// Cut to `max` bytes on a character boundary; an excerpt stays readable.
 fn cap(text: &str, max: usize) -> String {
     if text.len() <= max {
@@ -282,6 +306,21 @@ fn status_rank(status: AgentStatus) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_agents_share_one_excerpt_budget() {
+        assert_eq!(excerpt_cap(0), MAX_EXCERPT_BYTES);
+        assert_eq!(excerpt_cap(1), MAX_EXCERPT_BYTES);
+        // 256 KiB shared: the full excerpt up to 32 blocked agents.
+        assert_eq!(excerpt_cap(32), MAX_EXCERPT_BYTES);
+        assert_eq!(excerpt_cap(64), MAX_EXCERPT_BYTES / 2);
+        assert_eq!(excerpt_cap(256), 1024);
+        // Never under the floor, however many are blocked.
+        assert_eq!(excerpt_cap(5_000), MIN_EXCERPT_BYTES);
+        // A snapshot of 300 blocked agents keeps its excerpts well under the
+        // relay's body bound for a state push, base64 included.
+        assert!(300 * excerpt_cap(300) * 4 / 3 < crate::relay::http::MAX_STATE_BODY_BYTES);
+    }
 
     #[test]
     fn excerpts_are_capped_on_a_character_boundary() {

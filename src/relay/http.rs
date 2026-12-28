@@ -7,11 +7,18 @@
 
 use std::io::{self, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(crate) const MAX_HEAD_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_BODY_BYTES: usize = 256 * 1024;
+/// The body bound of `/api/link/state`: a fleet snapshot with many blocked agents,
+/// each carrying its dialog excerpt, sealed and base64-encoded.
+pub(crate) const MAX_STATE_BODY_BYTES: usize = 4 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a whole request, head and body together, may take to arrive. Per-read
+/// timeouts alone let a client that trickles a byte at a time hold a connection,
+/// and with it one of the relay's connection slots, for as long as it likes.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(15);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
@@ -85,17 +92,56 @@ pub(crate) fn reason(status: u16) -> &'static str {
         409 => "Conflict",
         413 => "Payload Too Large",
         429 => "Too Many Requests",
+        408 => "Request Timeout",
         431 => "Request Header Fields Too Large",
         503 => "Service Unavailable",
         _ => "Error",
     }
 }
 
-/// Reads one request: the head, then exactly `Content-Length` body bytes.
-/// A head or body over its bound, a body without a length, or a chunked body
-/// is `ErrorKind::InvalidData`; the caller answers 400 (431 for the head).
+/// Reads one request: the head, then exactly `Content-Length` body bytes, both
+/// within [`REQUEST_DEADLINE`]. A head or body over its bound, a body without a
+/// length, or a chunked body is `ErrorKind::InvalidData`; the caller answers 400
+/// (431 for the head). A request that is still arriving when the deadline passes
+/// is `ErrorKind::TimedOut`.
 pub(crate) fn read_request(stream: &mut TcpStream, peer: SocketAddr) -> io::Result<Request> {
-    stream.set_read_timeout(Some(READ_TIMEOUT))?;
+    read_request_within(stream, peer, REQUEST_DEADLINE)
+}
+
+/// How much of a request may arrive before it is cut off: `None` while time is
+/// left (the stream's read timeout is set to what remains of it), `Err` once the
+/// deadline has passed.
+fn arm(stream: &mut TcpStream, deadline: Instant) -> io::Result<()> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(request_expired());
+    }
+    stream.set_read_timeout(Some(READ_TIMEOUT.min(remaining)))
+}
+
+/// A read that gave up: the socket stopped answering, or the request ran out of
+/// time. Either way the request did not arrive in time.
+fn read_failed(err: io::Error) -> io::Error {
+    match err.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => request_expired(),
+        _ => err,
+    }
+}
+
+fn request_expired() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "the request did not arrive in time",
+    )
+}
+
+/// [`read_request`] with the caller's deadline, for the tests of the cutoff.
+pub(crate) fn read_request_within(
+    stream: &mut TcpStream,
+    peer: SocketAddr,
+    budget: Duration,
+) -> io::Result<Request> {
+    let deadline = Instant::now() + budget;
     let mut reader = BufReader::new(stream);
     let mut head: Vec<u8> = Vec::with_capacity(1024);
     // Read the head byte-wise through the buffer so the body stays unread.
@@ -104,6 +150,7 @@ pub(crate) fn read_request(stream: &mut TcpStream, peer: SocketAddr) -> io::Resu
         if head.ends_with(b"\r\n\r\n") {
             break;
         }
+        arm(reader.get_mut(), deadline)?;
         match reader.read(&mut byte) {
             Ok(0) => break,
             Ok(_) => {
@@ -112,7 +159,7 @@ pub(crate) fn read_request(stream: &mut TcpStream, peer: SocketAddr) -> io::Resu
                     return Err(oversized("the request head is too large"));
                 }
             }
-            Err(err) => return Err(err),
+            Err(err) => return Err(read_failed(err)),
         }
     }
     let head = String::from_utf8_lossy(&head);
@@ -125,11 +172,24 @@ pub(crate) fn read_request(stream: &mut TcpStream, peer: SocketAddr) -> io::Resu
         .transpose()
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad content-length"))?
         .unwrap_or(0);
-    if length > MAX_BODY_BYTES {
+    if length > body_bound(path.as_str()) {
         return Err(oversized("the request body is too large"));
     }
     let mut body = vec![0_u8; length];
-    reader.read_exact(&mut body)?;
+    let mut filled = 0;
+    while filled < body.len() {
+        arm(reader.get_mut(), deadline)?;
+        match reader.read(&mut body[filled..]) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "the body ended early",
+                ))
+            }
+            Ok(read) => filled += read,
+            Err(err) => return Err(read_failed(err)),
+        }
+    }
     Ok(Request {
         method,
         path,
@@ -137,6 +197,16 @@ pub(crate) fn read_request(stream: &mut TcpStream, peer: SocketAddr) -> io::Resu
         body,
         peer,
     })
+}
+
+/// The most body bytes a request to `path` may carry: a linked machine's state
+/// push is a whole fleet snapshot, everything else is an envelope or a proof.
+fn body_bound(path: &str) -> usize {
+    if path == "/api/link/state" {
+        MAX_STATE_BODY_BYTES
+    } else {
+        MAX_BODY_BYTES
+    }
 }
 
 fn oversized(message: &'static str) -> io::Error {
@@ -332,6 +402,88 @@ mod tests {
             let error = server.join().unwrap();
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
             assert_eq!(error.to_string(), expected);
+        }
+    }
+
+    /// A client that trickles its request a byte at a time never holds the
+    /// connection past the deadline, whatever each read's own timeout allows.
+    #[test]
+    fn a_trickling_request_is_cut_off_at_its_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, peer) = listener.accept().unwrap();
+            let started = Instant::now();
+            let error =
+                read_request_within(&mut stream, peer, Duration::from_millis(300)).unwrap_err();
+            (error, started.elapsed())
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        let request = format!(
+            "POST /api/command HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n",
+            MAX_BODY_BYTES
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for byte in request
+            .bytes()
+            .chain(std::iter::repeat_n(b'x', MAX_BODY_BYTES))
+        {
+            if client.write_all(&[byte]).is_err() || Instant::now() > deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (error, elapsed) = server.join().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+        assert_eq!(error.to_string(), "the request did not arrive in time");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "the cutoff came at {elapsed:?}"
+        );
+    }
+
+    /// A linked machine's state push is a whole fleet snapshot and gets a larger
+    /// body bound than an envelope or a proof; every other path keeps the small one.
+    #[test]
+    fn a_state_push_may_carry_more_than_a_command() {
+        let oversized = MAX_BODY_BYTES + 64 * 1024;
+        for (path, bound, accepted) in [
+            ("/api/link/state", oversized, true),
+            ("/api/command", oversized, false),
+            ("/api/command", MAX_BODY_BYTES, true),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut stream, peer) = listener.accept().unwrap();
+                read_request_within(&mut stream, peer, REQUEST_DEADLINE)
+            });
+            let mut client = TcpStream::connect(addr).unwrap();
+            write!(
+                client,
+                "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {bound}\r\n\r\n"
+            )
+            .unwrap();
+            if accepted {
+                let sent = std::thread::spawn(move || {
+                    let chunk = vec![b'x'; 64 * 1024];
+                    let mut left = bound;
+                    while left > 0 {
+                        let n = left.min(chunk.len());
+                        if client.write_all(&chunk[..n]).is_err() {
+                            break;
+                        }
+                        left -= n;
+                    }
+                });
+                let request = server.join().unwrap().unwrap();
+                sent.join().unwrap();
+                assert_eq!(request.body.len(), bound, "{path}");
+            } else {
+                let error = server.join().unwrap().unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{path}");
+                assert_eq!(error.to_string(), "the request body is too large");
+            }
         }
     }
 
