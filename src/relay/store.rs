@@ -410,6 +410,7 @@ mod tests {
         assert_eq!(again.invitations().count(), 1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn files_are_private() {
         use std::os::unix::fs::PermissionsExt;
