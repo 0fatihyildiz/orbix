@@ -14,6 +14,7 @@ mod fanout;
 mod grants;
 mod harness;
 mod hooks;
+mod isolation;
 mod ledger;
 mod mail_hook;
 mod mcp;
