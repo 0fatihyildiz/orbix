@@ -331,11 +331,29 @@ pub(crate) fn random_bytes(buffer: &mut [u8]) -> std::io::Result<()> {
     windows::fill_random_bytes(buffer)
 }
 
-/// Holds an exclusive advisory lock on `file` until dropped. The hash-chained
-/// journals take it around each append, so two processes (the server and
-/// `orbix night`) can write one file without forking its chain.
+/// How long a lock another process holds is waited for before the caller
+/// gives up. Hook and driver reports append from the app loop, and task
+/// claims run there too, so this is the most a stuck second process can stall
+/// the server for: past it, the append or the claim fails and is logged like
+/// any other failed write, instead of freezing everything.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// Holds an exclusive advisory lock on `file` until dropped, waiting at most
+/// [`LOCK_WAIT`] for a process that holds it. The hash-chained journals and
+/// the task lists take it around each write, so two processes (the server and
+/// `orbix night`) can write one file without forking its chain; `WouldBlock`
+/// means the other process never let go in time.
 #[cfg(unix)]
 pub(crate) fn lock_exclusive(file: &std::fs::File) -> std::io::Result<impl Drop + use<'_>> {
+    lock_exclusive_within(file, LOCK_WAIT)
+}
+
+#[cfg(unix)]
+fn lock_exclusive_within(
+    file: &std::fs::File,
+    wait: std::time::Duration,
+) -> std::io::Result<impl Drop + use<'_>> {
     use std::os::unix::io::AsRawFd;
 
     struct Guard<'a>(&'a std::fs::File);
@@ -348,11 +366,24 @@ pub(crate) fn lock_exclusive(file: &std::fs::File) -> std::io::Result<impl Drop 
             }
         }
     }
-    // SAFETY: as above; the lock is released by the guard.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-        Ok(Guard(file))
-    } else {
-        Err(std::io::Error::last_os_error())
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        // SAFETY: as above; the lock is released by the guard.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(Guard(file));
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::WouldBlock {
+            return Err(err);
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                format!("another process held the lock for over {wait:?}"),
+            ));
+        }
+        std::thread::sleep(LOCK_POLL.min(remaining));
     }
 }
 
@@ -360,10 +391,11 @@ pub(crate) fn lock_exclusive(file: &std::fs::File) -> std::io::Result<impl Drop 
 pub(crate) fn lock_exclusive(file: &std::fs::File) -> std::io::Result<impl Drop + use<'_>> {
     use std::os::windows::io::AsRawHandle;
 
-    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, HANDLE};
     use windows_sys::Win32::Storage::FileSystem::{
-        LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK,
+        LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
     };
+    use windows_sys::Win32::System::IO::OVERLAPPED;
     use windows_sys::Win32::System::IO::OVERLAPPED;
 
     const LENGTH: u64 = u64::MAX;
@@ -383,23 +415,78 @@ pub(crate) fn lock_exclusive(file: &std::fs::File) -> std::io::Result<impl Drop 
         }
     }
     let handle = file.as_raw_handle();
-    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
-    // SAFETY: the handle is live and `overlapped` is a valid, zeroed struct for
-    // the synchronous call.
-    let locked = unsafe {
-        LockFileEx(
-            handle,
-            LOCKFILE_EXCLUSIVE_LOCK,
-            0,
-            LENGTH as u32,
-            (LENGTH >> 32) as u32,
-            &mut overlapped,
-        )
-    };
-    if locked != 0 {
-        Ok(Guard(handle))
-    } else {
-        Err(std::io::Error::last_os_error())
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        // SAFETY: the handle is live and `overlapped` is a valid, zeroed struct for
+        // the synchronous call.
+        let locked = unsafe {
+            LockFileEx(
+                handle,
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                LENGTH as u32,
+                (LENGTH >> 32) as u32,
+                &mut overlapped,
+            )
+        };
+        if locked != 0 {
+            return Ok(Guard(handle));
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(ERROR_LOCK_VIOLATION as i32) {
+            return Err(err);
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                format!("another process held the lock for over {LOCK_WAIT:?}"),
+            ));
+        }
+        std::thread::sleep(LOCK_POLL.min(remaining));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_another_handle_holds_is_waited_for_only_so_long() {
+        let dir = std::env::temp_dir().join(format!("orbix-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("journal.jsonl");
+        std::fs::write(&path, "").unwrap();
+        let holder = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        let guard = lock_exclusive(&holder).unwrap();
+        let waited = std::time::Instant::now();
+        let contender = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        let refused = match lock_exclusive_within(&contender, std::time::Duration::from_millis(80))
+        {
+            Ok(_) => panic!("the lock was taken while another handle holds it"),
+            Err(refused) => refused,
+        };
+        assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock, "{refused}");
+        assert!(
+            waited.elapsed() >= std::time::Duration::from_millis(80)
+                && waited.elapsed() < std::time::Duration::from_secs(2),
+            "bounded: {:?}",
+            waited.elapsed()
+        );
+        drop(guard);
+        assert!(
+            lock_exclusive(&contender).is_ok(),
+            "free again once the holder let go"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

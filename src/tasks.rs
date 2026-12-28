@@ -5,8 +5,11 @@
 //! the repository's git common directory (every worktree of a repository shares
 //! one list), else the caller's directory itself. Every change reads, mutates,
 //! and atomically replaces the whole file under a lock file, so two servers on
-//! one state directory never interleave. Nothing waits: a claim or a
-//! reservation that conflicts is an answer, not a queue.
+//! one state directory never interleave. Nothing queues: a claim or a
+//! reservation that conflicts is an answer. The lock file itself is waited for
+//! only as long as [`crate::platform::lock_exclusive`] waits (a few seconds,
+//! should another process hold it), after which the change answers
+//! `tasks_unavailable` rather than stall the server.
 //!
 //! Reservations are coordination hints, not locks. Every caller is the same
 //! operating-system account, so an agent that ignores the list can still write
@@ -614,7 +617,10 @@ impl From<TaskError> for LockedError {
 }
 
 /// Opens (or creates) the lock file beside `path`, holds it, and runs `work`
-/// with the state to fill and change.
+/// with the state to fill and change. Claims run on the app loop, so the
+/// lock is waited for only as long as [`crate::platform::lock_exclusive`]
+/// waits; a process that holds it longer fails the change with
+/// `tasks_unavailable` instead of freezing every pane.
 fn with_lock_file<T>(
     path: &Path,
     work: impl FnOnce(&mut State) -> Result<T, LockedError>,
@@ -629,7 +635,7 @@ fn with_lock_file<T>(
         .read(true)
         .write(true)
         .open(&lock_path)?;
-    lock.lock()?;
+    let _held = crate::platform::lock_exclusive(&lock)?;
     let mut state = State::default();
     work(&mut state)
 }
