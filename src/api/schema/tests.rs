@@ -1532,3 +1532,50 @@ fn read_choices_cover_every_api_value() {
     crate::cli::projection::assert_choices_cover_api_enum(READ_SOURCES);
     crate::cli::projection::assert_choices_cover_api_enum(READ_FORMATS);
 }
+
+#[test]
+fn isolation_errors_carry_level_reason_and_remedies_flattened_beside_the_code() {
+    use super::{IsolationError, IsolationLevel};
+    let body = ErrorBody {
+        code: "isolation_unavailable".into(),
+        message: "docker is not on PATH".into(),
+        candidates: Vec::new(),
+        isolation: Some(Box::new(IsolationError {
+            level: IsolationLevel::Container,
+            reason: "docker is not on PATH".into(),
+            remedies: vec!["install docker".into(), "or switch runtime".into()],
+        })),
+    };
+    let json = serde_json::to_value(&ErrorResponse {
+        id: "r1".into(),
+        error: body.clone(),
+    })
+    .unwrap();
+    assert_eq!(json["error"]["code"], "isolation_unavailable");
+    assert_eq!(json["error"]["message"], "docker is not on PATH");
+    assert_eq!(json["error"]["level"], "container");
+    assert_eq!(json["error"]["reason"], "docker is not on PATH");
+    assert_eq!(
+        json["error"]["remedies"],
+        serde_json::json!(["install docker", "or switch runtime"])
+    );
+    assert!(
+        json["error"].get("isolation").is_none(),
+        "the details are flattened beside `code` and `message`: {json}"
+    );
+    let decoded: ErrorResponse = serde_json::from_value(json).unwrap();
+    assert_eq!(decoded.error, body);
+
+    // An error without details writes none of the fields and still decodes.
+    let plain = ErrorBody {
+        code: "pane_not_found".into(),
+        message: "pane p_1 not found".into(),
+        candidates: Vec::new(),
+        isolation: None,
+    };
+    let json = serde_json::to_value(&plain).unwrap();
+    for field in ["level", "reason", "remedies"] {
+        assert!(json.get(field).is_none(), "{json}");
+    }
+    assert_eq!(serde_json::from_value::<ErrorBody>(json).unwrap(), plain);
+}
