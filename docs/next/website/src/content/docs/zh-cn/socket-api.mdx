@@ -132,7 +132,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | 隔离 | `isolation.status`、`repo.status`、`repo.trust`、`repo.untrust` |
 | 拉取请求 | `pr.list`、`pr.view`、`pr.owner`、`pr.checks`、`pr.create`、`pr.assign`、`pr.diff`、`pr.route`、`pr.merge` |
 
-`orchestrate.list` 不接受参数，以 `orchestrate_list` 返回本服务器启动的所有运行，最新的在前：`runs[]` 包含 `run_id`、`status`、`team?`、`worker_count` 和 `started_at` (Unix 毫秒)。它需要 `read` 权限，不计入审计日志，也不按工作者逐一查询，因此机群视图可以轮询它；`orbix relay` 就用它显示每台机器的进行中运行和最近运行。
+`orchestrate.list` 不接受参数，以 `orchestrate_list` 返回本服务器仍保留的所有运行，最新的在前：每个进行中的运行和最近结束的 200 个（更早的结束运行会被遗忘，`orchestrate.status` 对它们返回 `orchestrate_run_not_found`）：`runs[]` 包含 `run_id`、`status`、`team?`、`worker_count` 和 `started_at` (Unix 毫秒)。它需要 `read` 权限，不计入审计日志，也不按工作者逐一查询，因此机群视图可以轮询它；`orbix relay` 就用它显示每台机器的进行中运行和最近运行。
 
 `agent.wait` 由服务器拥有并由事件驱动。它会固定到已解析的窗格占用者,因此替换后的智能体不能满足该等待。`agent.prompt` 接受可选的 `wait` 对象,其中包含 `until` 和 `timeout_ms`;这样可在一个请求中提交提示并开始等待,避免两个独立调用之间的竞态。如果解析出的智能体已经是 `blocked`,`agent.prompt` 不会发送输入或开始等待,而是返回 `agent_blocked`。
 

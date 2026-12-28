@@ -29,10 +29,39 @@ const DEFAULT_STARTUP_TIMEOUT_MS: u64 = 30_000;
 const READ_TAIL_LINES: u32 = 40;
 static RUNS: Mutex<BTreeMap<String, OrchestrateRun>> = Mutex::new(BTreeMap::new());
 static NEXT_RUN_ID: AtomicU64 = AtomicU64::new(1);
+/// Finished runs kept for `orchestrate.status` and `orchestrate.list`, on top
+/// of every run still going: the newest ones, by start time.
+const MAX_FINISHED_RUNS: usize = 200;
 
 fn with_run<T>(run_id: &str, update: impl FnOnce(&mut OrchestrateRun) -> T) -> Option<T> {
     let mut runs = RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    runs.get_mut(run_id).map(update)
+    let was_running = runs
+        .get(run_id)
+        .is_some_and(|run| !run.status.is_terminal());
+    let result = runs.get_mut(run_id).map(update);
+    if was_running && runs.get(run_id).is_some_and(|run| run.status.is_terminal()) {
+        prune_finished_runs(&mut runs);
+    }
+    result
+}
+
+/// Forgets the finished runs beyond the newest [`MAX_FINISHED_RUNS`], oldest
+/// start first. A run still going is never forgotten, however many there are.
+fn prune_finished_runs(runs: &mut BTreeMap<String, OrchestrateRun>) {
+    let finished = runs.values().filter(|run| run.status.is_terminal()).count();
+    if finished <= MAX_FINISHED_RUNS {
+        return;
+    }
+    let mut oldest: Vec<(u64, String)> = runs
+        .values()
+        .filter(|run| run.status.is_terminal())
+        .map(|run| (run.created_at, run.run_id.clone()))
+        .collect();
+    oldest.sort();
+    let forgotten = oldest.len() - MAX_FINISHED_RUNS;
+    for (_, run_id) in oldest.into_iter().take(forgotten) {
+        runs.remove(&run_id);
+    }
 }
 
 fn run_status(run_id: &str) -> Option<OrchestrateStatus> {
@@ -218,9 +247,9 @@ fn register(run_id: String, params: &OrchestrateRunParams) {
             .collect(),
         report: None,
     };
-    RUNS.lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(run_id, run);
+    let mut runs = RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    runs.insert(run_id, run);
+    prune_finished_runs(&mut runs);
 }
 
 /// How a run's end reads on its span: a finished run is `ok`, one that ran
@@ -1191,13 +1220,23 @@ pub(crate) fn status(
     }
 }
 
-/// `orchestrate.list`: every run this server started, newest first, as a
-/// summary. Runs live in memory for the server's lifetime, so this is the
-/// whole history; nothing is looked up per worker.
+/// `orchestrate.list`: every run this server still remembers, newest first, as
+/// a summary: each run still going and the newest [`MAX_FINISHED_RUNS`] finished
+/// ones. Nothing is looked up per worker.
 pub(crate) fn list(request_id: String) -> String {
-    let mut runs: Vec<OrchestrateRunSummary> = RUNS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    let runs = RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    encode_success(
+        request_id,
+        ResponseResult::OrchestrateList {
+            runs: summaries(&runs),
+        },
+    )
+}
+
+/// The runs newest first, by start time and then id, as `orchestrate.list`
+/// states them.
+fn summaries(runs: &BTreeMap<String, OrchestrateRun>) -> Vec<OrchestrateRunSummary> {
+    let mut runs: Vec<OrchestrateRunSummary> = runs
         .values()
         .map(|run| OrchestrateRunSummary {
             run_id: run.run_id.clone(),
@@ -1213,7 +1252,7 @@ pub(crate) fn list(request_id: String) -> String {
             .cmp(&left.started_at)
             .then_with(|| left.run_id.cmp(&right.run_id))
     });
-    encode_success(request_id, ResponseResult::OrchestrateList { runs })
+    runs
 }
 
 /// Closes only the panes the run created and that still show the run's terminal.
@@ -1438,6 +1477,63 @@ mod tests {
         RUNS.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove("budget-mark-test");
+    }
+
+    #[test]
+    fn finished_runs_beyond_the_newest_two_hundred_are_forgotten() {
+        let run = |id: &str, status: OrchestrateStatus, created_at: u64| OrchestrateRun {
+            run_id: id.into(),
+            team: None,
+            layout: OrchestrateLayout::Auto,
+            status,
+            created_at,
+            workers: vec![],
+            report: None,
+        };
+        let mut runs = BTreeMap::new();
+        for index in 0..205 {
+            let id = format!("prune-finished-{index}");
+            runs.insert(id.clone(), run(&id, OrchestrateStatus::Done, index));
+        }
+        // Older than all of them, and never forgotten: still going.
+        runs.insert(
+            "prune-running".into(),
+            run("prune-running", OrchestrateStatus::Running, 0),
+        );
+        prune_finished_runs(&mut runs);
+        assert_eq!(runs.len(), MAX_FINISHED_RUNS + 1);
+        assert!(runs.contains_key("prune-running"));
+        for index in 0..5 {
+            assert!(
+                !runs.contains_key(&format!("prune-finished-{index}")),
+                "the oldest finished run is forgotten first"
+            );
+        }
+        assert!(runs.contains_key("prune-finished-5"));
+        let listed = summaries(&runs);
+        assert_eq!(listed.len(), MAX_FINISHED_RUNS + 1);
+        assert!(
+            listed
+                .windows(2)
+                .all(|pair| pair[0].started_at >= pair[1].started_at),
+            "newest first"
+        );
+        assert_eq!(listed.last().unwrap().run_id, "prune-running");
+        // Under the bound nothing goes, whatever the run's age.
+        prune_finished_runs(&mut runs);
+        assert_eq!(runs.len(), MAX_FINISHED_RUNS + 1);
+
+        // A run that ends now goes through the same path and stays: the
+        // registry holds far fewer finished runs than the bound.
+        let id = "prune-transition".to_owned();
+        RUNS.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(id.clone(), run(&id, OrchestrateStatus::Running, u64::MAX));
+        with_run(&id, |run| run.status = OrchestrateStatus::Done);
+        assert_eq!(run_status(&id), Some(OrchestrateStatus::Done));
+        RUNS.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&id);
     }
 
     #[test]
