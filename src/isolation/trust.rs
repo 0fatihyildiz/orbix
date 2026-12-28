@@ -223,7 +223,6 @@ fn canonical_key(common_dir: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -356,11 +355,15 @@ mod tests {
         // A second process's view of the same file sees the same state.
         let reopened = TrustStore::open(base.join(TRUST_FILE_NAME));
         assert!(reopened.is_untrusted(&repository.key()).unwrap());
-        let mode = std::fs::metadata(base.join(TRUST_FILE_NAME))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(base.join(TRUST_FILE_NAME))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         assert!(
             !base.join("repo-trust.json.tmp").exists(),
             "atomic rename leaves no temp"
