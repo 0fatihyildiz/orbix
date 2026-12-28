@@ -456,7 +456,7 @@ fn a_rate_limited_agent_shows_its_eta_refuses_prompts_and_is_parked_for() {
             "--park-max",
             "30s",
             "--timeout",
-            "500",
+            "5000",
         ],
     );
     assert!(

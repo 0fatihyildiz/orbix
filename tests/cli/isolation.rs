@@ -1098,3 +1098,83 @@ fn fanout_runs_every_worker_at_the_requested_isolation() {
     assert_eq!(pane_count(&fixture.socket_path), 1, "no worker pane stayed");
     fixture.cleanup(Some(orbix));
 }
+#[test]
+fn a_budget_breach_removes_one_container_per_isolated_worker() {
+    let (fixture, _repo) = Fixture::new("budget-containers");
+    // Every `working` report costs 0.6: the second report crosses a budget of 1.
+    super::ledger::write_costed_pi(&fixture.base.join("bin"), "0.6");
+    let orbix = start_server(&fixture, CONTAINER_CONFIG);
+    let plan = fixture.base.join("plan.json");
+    fs::write(
+        &plan,
+        r#"{"workers":[
+            {"name":"worker-a","kind":"pi","isolation":"container","task":"hold the line"},
+            {"name":"worker-b","kind":"pi","isolation":"container","task":"hold the line"}]}"#,
+    )
+    .unwrap();
+    let run = run_cli(
+        &fixture.socket_path,
+        &[
+            "orchestrate",
+            "run",
+            plan.to_str().unwrap(),
+            "--max-cost",
+            "1",
+            "--timeout",
+            "60000",
+        ],
+    );
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(report["result"]["status"], "budget_exceeded", "{report}");
+    let status = run_cli_json(&fixture.socket_path, &["orchestrate", "status", "r1"]);
+    assert_eq!(status["result"]["run"]["status"], "budget_exceeded");
+    assert!(
+        wait_until(Duration::from_secs(10), Duration::from_millis(50), || {
+            fixture.containers().is_empty()
+        }),
+        "every container goes with its pane: {:?}",
+        fixture.runtime_log()
+    );
+    let removals = fixture
+        .runtime_log()
+        .iter()
+        .filter(|line| line.starts_with("rm -f "))
+        .count();
+    assert_eq!(
+        removals,
+        2,
+        "exactly one rm per container: {:?}",
+        fixture.runtime_log()
+    );
+    let journal = fixture.journal();
+    let breached = journal
+        .iter()
+        .filter(|line| line.contains("\"method\":\"budget.exceeded\""))
+        .count();
+    assert_eq!(breached, 1, "one breach line: {journal:?}");
+    let removed = journal
+        .iter()
+        .filter(|line| line.contains("isolation.container_removed"))
+        .count();
+    assert_eq!(removed, 2, "one removal line per container: {journal:?}");
+    let entries = run_cli_json(&fixture.socket_path, &["ledger", "list", "--json"])["result"]
+        ["entries"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        entries.len() >= 2 && entries.iter().all(|entry| entry["task"] == "r1"),
+        "the workers' costs name the run: {entries:?}"
+    );
+    assert_eq!(
+        pane_count(&fixture.socket_path),
+        1,
+        "only the lead pane remains"
+    );
+    fixture.cleanup(Some(orbix));
+}
