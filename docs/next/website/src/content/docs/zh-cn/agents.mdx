@@ -65,6 +65,22 @@ Orbix 能识别这些智能体,并从它们在屏幕上绘制的内容读取状�
 
 对于自身支持 Orbix 的智能体,由智能体自己的上报决定状态。
 
+## 结构化驱动器
+
+有些智能体可以用协议而不是键盘来操作。`agent spawn` 和 `agent start` 接受 `--driver auto|acp|native|pty`,启动时选中的层级会记录在智能体上(`agent get` 的 `driver.tier`)。
+
+| 层级 | 窗格中运行的内容 | Orbix 与智能体通信的方式 | 目录 |
+| --- | --- | --- | --- |
+| `acp` | 窗格内的桥接器(`orbix driver run`) | 适配器 stdio 上的 ACP v1 | `claude` → `npx -y @agentclientprotocol/claude-agent-acp`、`codex` → `npx -y @agentclientprotocol/codex-acp`、`gemini` → `gemini --acp` |
+| `native` | 窗格内的桥接器 | 智能体自己的协议 | `claude` → `claude -p --output-format stream-json --input-format stream-json --verbose` |
+| `pty` | 智能体的终端界面 | 按键与屏幕检测 | 所有种类 |
+
+`auto` 在该种类有可运行的适配器时选择 ACP,否则在有原生协议时选择原生协议,再否则使用 PTY。通过 npx 运行的适配器只有在包已安装时才算可运行,因此默认的 spawn 永远不会下载任何东西;想让 npx 获取它,请传入 `--driver acp`。ACP 没有模型参数,所以带 `--model` 的 `auto` 会跳过 ACP。`agent start` 默认为 `pty`,`agent spawn` 默认为 `auto`;`agent kinds` 列出每种类型的两个命令(`acp`、`native`)。
+
+结构化驱动器的启动只有在桥接器应答后才算就绪:服务器最多等待 10 秒,失败或始终未出现的桥接器会返回 `driver_handshake_failed`,此后只有 `auto` 会回退到终端。对于没有该层级的种类,或其程序不在 `PATH` 上时,`--driver acp` 或 `--driver native` 会返回 `driver_unavailable`。无论哪种情况都不会留下任何仍在运行的东西。Windows 没有结构化驱动器:`auto` 在那里就是终端,显式指定的层级会被拒绝。
+
+在结构化驱动器上,`agent prompt` 和 `agent send` 把文本作为一个用户轮次传递,`agent read` 返回渲染后的记录,`agent interrupt`(或窗格中的 Ctrl-C)取消当前轮次;智能体通过协议发出的权限请求会带着它自己的选项出现在 `approvals list` 中,用 `approvals answer --option ID`、`--yes` 或 `--no` 回答。会话 ID 随会话一起保存,并在重启后恢复(支持它的 ACP 适配器用 `session/load`,Claude 的原生层级用 `--resume`)。`driver.capabilities` 说明该层级提供什么:`permissions`(程序化审批)、`resume` 和 `cost`;`pty` 都不提供,继续使用上文所述基于检测的流程。
+
 ## 虚拟机与沙箱包装器
 
 在 Linux 和 macOS 上,宿主可见的包装器可能会向 Orbix 隐藏真实的智能体进程。在包装器命令上设置 `ORBIX_AGENT=<agent>`,告诉 Orbix 应使用哪个已有智能体的屏幕清单。例如,在 Linux 上运行 `ORBIX_AGENT=claude fence -- claude`,或在 macOS 上运行 `ORBIX_AGENT=claude nono run --profile claude-code -- claude`。这个提示的作用范围只限于该前台进程;仅在 VM 或容器内部设置时 Orbix 无法看到它,而且除非所有继承的前台进程都应被视为该智能体,否则不要全局 export。

@@ -65,6 +65,10 @@ Pi、OMP、Kimi Code CLI、OpenCode、Kilo Code CLI 和 MastraCode 的集成还�
 
 原生会话恢复需要最新的 Orbix 集成: Pi 集成版本 `2`、OMP 版本 `3`、Claude Code 版本 `6`、Codex 版本 `5`、GitHub Copilot CLI 版本 `2`、Devin CLI 版本 `2`、Droid 版本 `2`、Kimi Code CLI 版本 `3`、Qoder CLI 版本 `2`、Qwen Code 版本 `1`、Letta Code 版本 `1`、Cursor Agent CLI 版本 `1`、Grok CLI 版本 `2`、OpenCode 版本 `5`、Kilo Code CLI 版本 `1`、Hermes Agent 版本 `5`、MastraCode 版本 `1`、Antigravity CLI 版本 `1`。用 `orbix integration status` 查看已安装版本。
 
+## 结构化驱动器
+
+集成从智能体终端内的钩子报告状态;结构化驱动器则用协议取代终端本身。`agent spawn --driver auto|acp|native` 通过窗格内的桥接器 `orbix driver run` 启动带有适配器的种类(`claude`、`codex`、`gemini` 走 ACP;`claude` 走其原生 stream-json),此后窗格的状态来自桥接器的上报而不是屏幕:`working`、`blocked`(智能体发出的权限请求)、`idle` 和 `done`。对于这样的窗格,不会参考检测和集成,也无需安装钩子;对于检查窗格的东西,环境变量 `ORBIX_AGENT` 仍会标明种类。已经集成的 Claude Code 在桥接器下仍可能触发其钩子,但以桥接器的上报为准。层级阶梯、目录以及每个层级提供的内容见[智能体](/zh-cn/docs/agents/#结构化驱动器)。
+
 ## 集成你自己的智能体
 
 如果你在开发编码智能体,可以在不为 Orbix 添加原生支持的情况下,从你自己的代码向 Orbix 上报它的状态和恢复命令。参阅[为你的智能体添加 Orbix 支持](/zh-cn/docs/add-orbix-support/)。

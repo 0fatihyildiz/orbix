@@ -65,6 +65,22 @@ Orbix が対応するエージェントでは、Orbix は各ペインでエー�
 
 Orbix に対応するエージェントでは、エージェント自身の報告が状態を決めます。
 
+## 構造化ドライバー
+
+キーボードの代わりにプロトコルで操作できるエージェントがあります。`agent spawn` と `agent start` は `--driver auto|acp|native|pty` を受け付け、起動時に選ばれたティアはエージェントに記録されます(`agent get` の `driver.tier`)。
+
+| ティア | ペインで動くもの | Orbix がエージェントと話す方法 | カタログ |
+| --- | --- | --- | --- |
+| `acp` | ペイン内のブリッジ(`orbix driver run`) | アダプターの stdio 上の ACP v1 | `claude` → `npx -y @agentclientprotocol/claude-agent-acp`、`codex` → `npx -y @agentclientprotocol/codex-acp`、`gemini` → `gemini --acp` |
+| `native` | ペイン内のブリッジ | エージェント自身のプロトコル | `claude` → `claude -p --output-format stream-json --input-format stream-json --verbose` |
+| `pty` | エージェントのターミナル UI | キー入力と画面検出 | すべての種類 |
+
+`auto` は、その種類に実行可能なアダプターがあれば ACP を、なければネイティブプロトコルがあればそれを、どちらもなければ PTY を選びます。npx 経由のアダプターはパッケージがインストール済みのときだけ実行可能と数えるため、既定の spawn が何かをダウンロードすることはありません。npx に取得させるには `--driver acp` を渡してください。ACP にはモデルフラグがないため、`--model` を付けた `auto` は ACP を飛ばします。`agent start` の既定は `pty`、`agent spawn` の既定は `auto` で、`agent kinds` は各種類の 2 つのコマンド(`acp`、`native`)を示します。
+
+構造化ドライバーでの起動は、ブリッジが応答して初めて準備完了です。サーバーは最大 10 秒待ち、失敗したブリッジや現れなかったブリッジには `driver_handshake_failed` を返します。そのあとターミナルへフォールバックするのは `auto` だけです。そのティアを持たない種類や、プログラムが `PATH` にない状態で `--driver acp` や `--driver native` を指定すると `driver_unavailable` になります。どちらの場合も何も残って動き続けません。Windows に構造化ドライバーはありません。`auto` はターミナルになり、明示的なティアは拒否されます。
+
+構造化ドライバーでは、`agent prompt` と `agent send` はテキストを 1 回のユーザーターンとして渡し、`agent read` は描画されたトランスクリプトを返し、`agent interrupt`(またはペイン内の Ctrl-C)がターンをキャンセルします。エージェントがプロトコル経由で出す許可リクエストは、エージェント自身の選択肢とともに `approvals list` に現れ、`approvals answer --option ID`、`--yes`、`--no` で答えます。セッション ID はセッションとともに保存され、再起動後に再開されます(対応する ACP アダプターでは `session/load`、Claude のネイティブティアでは `--resume`)。`driver.capabilities` はティアが提供するものを示します。`permissions`(プログラムによる承認)、`resume`、`cost` です。`pty` はどれも提供せず、上で説明した検出ベースのワークフローのままです。
+
 ## VM とサンドボックスラッパー
 
 Linux と macOS では、ホストから見えるラッパーが実際のエージェントプロセスを Orbix から隠すことがあります。ラッパーのコマンドに `ORBIX_AGENT=<agent>` を設定して、どの既存エージェントのスクリーンマニフェストを使うべきか Orbix に伝えてください。たとえば、Linux では `ORBIX_AGENT=claude fence -- claude`、macOS では `ORBIX_AGENT=claude nono run --profile claude-code -- claude` を実行します。このヒントはそのフォアグラウンドプロセスにスコープされます。VM やコンテナの内部だけで設定しても Orbix からは見えません。また、継承されるすべてのフォアグラウンドプロセスをそのエージェントとして扱いたいのでない限り、グローバルな export は避けてください。

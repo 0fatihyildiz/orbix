@@ -107,6 +107,17 @@ orbix agent spawn <NAME> --kind <KIND> [--model <MODEL>] [--pane <ID>] [--cwd <D
 
 分割後に起動が失敗すると、spawn が作成したペインは閉じられ、レイアウトの他の部分は変わりません。起動中にエージェントが blocked になると、コマンドは `agent_not_ready` を返しますが、エージェントは名前を保持し、ペインは残ります。
 
+## ドライバーのティア
+
+`agent spawn` は `--driver auto|acp|native|pty` でエージェントとの話し方を選びます(既定は `auto`。`agent start` の既定は `pty`)。ラダーは ACP、次にエージェントのネイティブプロトコル、次にターミナルで、起動時に選ばれたティアは `agent get`、`agent list`、spawn の応答の `agent.driver.tier` に入ります。`driver.capabilities` は、そのティアがプログラムによる `permissions`、セッションの `resume`、`cost` イベントを提供するかを示します。
+
+- `acp` と `native` はペイン内のブリッジで動きます。ペインはネイティブなターミナルのままですが、そのプログラムは `orbix driver run` で、プロトコルを話し、トランスクリプトを描画し、プロンプト、許可の回答、割り込みをサーバーから受け取ります。このようなエージェントへの `agent send` は、`[message from …] …` を 1 回のユーザーターンとしてプロトコル経由で渡します。フェンスと settle のルールはターミナルのエージェントと同じです。`agent read` はトランスクリプトを返します。
+- `auto` は、npx 経由のアダプターをパッケージがインストール済みのときだけ選ぶため、調整役エージェントの既定の spawn が何かをダウンロードすることはありません。10 秒以内に現れない構造化起動は `driver_handshake_failed` を返します。そのあと `auto` は同じペインでターミナルにフォールバックし、明示的なティアは何も残さず spawn を失敗させます。
+- `orchestrate run` は以前と同じくワーカーをターミナル UI で起動します。ワーカーを自分で spawn するときは `--driver` を渡してください。
+- Claude のネイティブティアは `--model` を受け付けますが、ACP アダプターは受け付けないため、`--model` を付けた `auto` は ACP を飛ばします。
+
+カタログ、種類ごとのコマンド、各ティアが提供するものは [エージェント](/ja/docs/agents/#構造化ドライバー) を参照してください。
+
 ## メッセージを送る、待つ、読む
 
 ```bash

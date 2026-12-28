@@ -107,6 +107,17 @@ orbix agent spawn <NAME> --kind <KIND> [--model <MODEL>] [--pane <ID>] [--cwd <D
 
 如果分割后启动失败，spawn 创建的窗格会被关闭，布局中的其他部分不变。如果智能体在启动期间被阻塞，命令返回 `agent_not_ready`，但智能体保留名字，窗格也保留。
 
+## 驱动器层级
+
+`agent spawn` 通过 `--driver auto|acp|native|pty` 选择与智能体通信的方式(默认 `auto`;`agent start` 默认为 `pty`)。阶梯顺序是先 ACP,再智能体的原生协议,最后是终端;启动获得的层级出现在每次 `agent get`、`agent list` 和 spawn 响应的 `agent.driver.tier` 中,`driver.capabilities` 则说明该层级是否提供程序化的 `permissions`、会话 `resume` 和 `cost` 事件。
+
+- `acp` 和 `native` 在窗格内的桥接器上运行:窗格仍然是原生终端,但其中的程序是 `orbix driver run`,它讲协议、渲染记录,并从服务器接收提示、权限回答和中断。向这类智能体 `agent send` 时,`[message from …] …` 会作为一个用户轮次通过协议传递,围栏和稳定规则与终端智能体相同;`agent read` 返回记录。
+- `auto` 只在通过 npx 运行的适配器的包已安装时才选择它,因此协调智能体的默认 spawn 永远不会下载任何东西。10 秒内未出现的结构化启动会返回 `driver_handshake_failed`;此后 `auto` 会在同一窗格回退到终端,显式指定的层级则让 spawn 失败且不留下任何运行中的东西。
+- `orchestrate run` 和以前一样在其终端界面中启动工作线程;当你自己 spawn 工作线程时请传入 `--driver`。
+- Claude 的原生层级接受 `--model`;ACP 适配器不接受,所以带 `--model` 的 `auto` 会跳过 ACP。
+
+目录、每种类型的命令以及每个层级提供的内容见[智能体](/zh-cn/docs/agents/#结构化驱动器)。
+
 ## 发送、等待和读取消息
 
 ```bash

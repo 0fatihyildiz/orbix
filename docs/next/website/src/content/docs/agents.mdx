@@ -65,6 +65,22 @@ For agents Orbix supports, Orbix finds the agent's process in each pane and read
 
 For agents that support Orbix, the agent's own reports decide the state.
 
+## Structured drivers
+
+Some agents can be driven with a protocol instead of a keyboard. `agent spawn` and `agent start` take `--driver auto|acp|native|pty`, and the tier a launch got is recorded on the agent (`agent get` → `driver.tier`):
+
+| tier | what runs in the pane | how Orbix talks to the agent | catalog |
+| --- | --- | --- | --- |
+| `acp` | the in-pane bridge (`orbix driver run`) | ACP v1 over the adapter's stdio | `claude` → `npx -y @agentclientprotocol/claude-agent-acp`, `codex` → `npx -y @agentclientprotocol/codex-acp`, `gemini` → `gemini --acp` |
+| `native` | the in-pane bridge | the agent's own protocol | `claude` → `claude -p --output-format stream-json --input-format stream-json --verbose` |
+| `pty` | the agent's terminal UI | keystrokes and screen detection | every kind |
+
+`auto` takes ACP when the kind has an adapter that is runnable, else the native protocol when the kind has one, else PTY. An npx-backed adapter counts as runnable only once its package is installed, so a default spawn never downloads anything; pass `--driver acp` to let npx fetch it. ACP has no model flag, so `auto` with `--model` skips it. `agent start` defaults to `pty`, `agent spawn` to `auto`; `agent kinds` lists each kind's two commands (`acp`, `native`).
+
+A structured launch is ready only once its bridge answered: the server waits up to 10 seconds, and a bridge that fails or never comes up answers `driver_handshake_failed`, after which only `auto` falls back to the terminal. `--driver acp` or `--driver native` for a kind without that tier, or without its program on `PATH`, answers `driver_unavailable`. Nothing is left running either way. Windows has no structured drivers: `auto` is the terminal there and an explicit tier is refused.
+
+Over a structured driver, `agent prompt` and `agent send` deliver the text as one user turn, `agent read` returns the rendered transcript, `agent interrupt` (or Ctrl-C in the pane) cancels the turn, and a permission request the agent makes over its protocol lands in `approvals list` with the agent's own options, answered with `approvals answer --option ID`, `--yes`, or `--no`. The agent's session id is saved with the session and resumed after a restart (`session/load` for ACP adapters that support it, `--resume` for Claude's native tier). `driver.capabilities` says what a tier offers: `permissions` (programmatic approvals), `resume`, and `cost`; `pty` offers none of them and keeps the detection-based workflow described above.
+
 ## VMs and sandbox wrappers
 
 On Linux and macOS, a host-visible wrapper can hide the real agent process from Orbix. Set `ORBIX_AGENT=<agent>` on the wrapper command to tell Orbix which existing agent screen manifest to use. For example, run `ORBIX_AGENT=claude fence -- claude` on Linux or `ORBIX_AGENT=claude nono run --profile claude-code -- claude` on macOS. The hint applies only to that foreground process. Orbix cannot see it if you set it only inside a VM or container. Avoid exporting it globally unless every inherited foreground process should be treated as that agent.

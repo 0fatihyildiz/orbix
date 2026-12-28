@@ -63,6 +63,10 @@ The Pi, OMP, Kimi Code CLI, OpenCode, Kilo Code CLI, and MastraCode integrations
 
 Native session restore requires current Orbix integrations: Pi integration version `2`, OMP version `3`, Claude Code version `6`, Codex version `5`, GitHub Copilot CLI version `2`, Devin CLI version `2`, Droid version `2`, Kimi Code CLI version `3`, Qoder CLI version `2`, Qwen Code version `1`, Letta Code version `1`, Cursor Agent CLI version `1`, Grok CLI version `2`, OpenCode version `5`, Kilo Code CLI version `1`, Hermes Agent version `5`, MastraCode version `1`, or Antigravity CLI version `1`. Check installed versions with `orbix integration status`.
 
+## Structured drivers
+
+An integration reports state from hooks inside the agent's terminal; a structured driver replaces the terminal itself with a protocol. `agent spawn --driver auto|acp|native` starts the kinds that have an adapter (`claude`, `codex`, and `gemini` over ACP; `claude` over its native stream-json) through the in-pane bridge `orbix driver run`, and from then on the bridge's reports, not the screen, are the pane's state: `working`, `blocked` (a permission request the agent made), `idle`, and `done`. Detection and integrations are not consulted for such a pane, and its hooks need not be installed; the environment variable `ORBIX_AGENT` still names the kind for anything that inspects the pane. A Claude Code that is already integrated may still fire its hooks under the bridge — the bridge's word wins. The tier ladder, the catalog, and what each tier offers are in [agents](/docs/agents/#structured-drivers).
+
 ## Integrate your own agent
 
 If you build a coding agent, you can report its state and resume command to Orbix from your own code, without adding native support to Orbix. See [Add Orbix support to your agent](/docs/add-orbix-support/).

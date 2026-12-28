@@ -65,6 +65,10 @@ Pi、OMP、Kimi Code CLI、OpenCode、Kilo Code CLI、MastraCode のインテグ
 
 エージェントネイティブのセッション復元には最新の Orbix インテグレーションが必要です: Pi インテグレーションはバージョン `2`、OMP は `3`、Claude Code は `6`、Codex は `5`、GitHub Copilot CLI は `2`、Devin CLI は `2`、Droid は `2`、Kimi Code CLI は `3`、Qoder CLI は `2`、Qwen Code は `1`、Letta Code は `1`、Cursor Agent CLI は `1`、Grok CLI は `2`、OpenCode は `5`、Kilo Code CLI は `1`、Hermes Agent は `5`、MastraCode は `1`、Antigravity CLI は `1` です。インストール済みバージョンは `orbix integration status` で確認してください。
 
+## 構造化ドライバー
+
+インテグレーションはエージェントのターミナル内のフックから状態を報告しますが、構造化ドライバーはターミナルそのものをプロトコルに置き換えます。`agent spawn --driver auto|acp|native` は、アダプターを持つ種類(`claude`、`codex`、`gemini` は ACP 経由、`claude` はネイティブの stream-json 経由)をペイン内のブリッジ `orbix driver run` 経由で起動し、それ以降は画面ではなくブリッジの報告がペインの状態になります。`working`、`blocked`(エージェントが出した許可リクエスト)、`idle`、`done` です。このようなペインでは検出もインテグレーションも参照されず、フックをインストールする必要もありません。ペインを調べるもののために、環境変数 `ORBIX_AGENT` は引き続き種類を示します。既に統合済みの Claude Code がブリッジの下でフックを発火させることもありますが、ブリッジの報告が優先されます。ティアのラダー、カタログ、各ティアが提供するものは [エージェント](/ja/docs/agents/#構造化ドライバー) を参照してください。
+
 ## 独自エージェントを統合する
 
 コーディングエージェントを開発している場合は、Orbix にネイティブサポートを追加せずに、自分のコードからエージェントの状態と resume コマンドを Orbix に報告できます。[エージェントに Orbix 対応を追加する](/ja/docs/add-orbix-support/)を参照してください。

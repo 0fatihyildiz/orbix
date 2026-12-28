@@ -107,6 +107,17 @@ One command does `pane split` → `agent start` → (`agent tag`) → (`agent pr
 
 If the start fails after the split, the pane that spawn created is closed again and nothing else in the layout changes. If the agent is blocked during startup, the command returns `agent_not_ready`, but the agent keeps its name and the pane stays.
 
+## Driver tiers
+
+`agent spawn` picks how it talks to the agent with `--driver auto|acp|native|pty` (`auto` by default; `agent start` defaults to `pty`). The ladder is ACP first, then the agent's native protocol, then the terminal, and the tier the launch got is in `agent.driver.tier` of every `agent get`, `agent list`, and spawn response, with `driver.capabilities` saying whether the tier offers programmatic `permissions`, session `resume`, and `cost` events.
+
+- `acp` and `native` run the in-pane bridge: the pane is still a native terminal, but its program is `orbix driver run`, which speaks the protocol, renders a transcript, and takes prompts, permission answers, and interrupts from the server. `agent send` to such an agent delivers `[message from …] …` as one user turn over the protocol, with the same fence and settle rules as for a terminal agent; `agent read` returns the transcript.
+- `auto` only takes an npx-backed adapter once its package is installed, so a coordinating agent's default spawn never downloads anything. A structured launch that does not come up within 10 seconds answers `driver_handshake_failed`; `auto` then falls back to the terminal in the same pane, an explicit tier fails the spawn with nothing left running.
+- `orchestrate run` starts its workers in their terminal UI, as before; pass `--driver` when you spawn workers yourself.
+- Claude's native tier takes `--model`; ACP adapters do not, so `auto` with `--model` skips ACP.
+
+The catalog, the per-kind commands, and what each tier offers are in [agents](/docs/agents/#structured-drivers).
+
 ## Send, wait, and read messages
 
 ```bash
