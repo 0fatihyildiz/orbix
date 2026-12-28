@@ -24,7 +24,7 @@ Orbix 启动的每个代理都携带一个隔离级别。该级别是 Orbix 在�
 
 - `isolation_required`：仓库不受信任，而调用者指定的级别低于它的要求。
 - `isolation_unavailable`：主机无法提供该级别——未配置镜像或启动器、运行时不在 PATH 上或不应答 `info`、缺少沙箱依赖，或该种类没有文档化的沙箱。
-- `invalid_agent_argument`：某个代理参数会再次关闭 `agent-sandbox` 已开启的沙箱 (Claude Code 的 `--settings` 或 `--dangerously-skip-permissions`；Codex 的 `--sandbox`、`--ask-for-approval`、`-c`、`--config`、`--profile` 及其 `--flag=value` 形式)。请去掉该参数，或选择 `--isolation none` 并传入供应商自己的标志。
+- `invalid_agent_argument`：某个代理参数会再次关闭 `agent-sandbox` 已开启的沙箱 (Claude Code 的 `--settings` 或 `--dangerously-skip-permissions`；Codex 的 `--sandbox`、`--ask-for-approval`、`-c`、`--config`、`--profile` (含短形式 `-p`) 及其 `--flag=value` 形式)。请去掉该参数，或选择 `--isolation none` 并传入供应商自己的标志。
 
 ## 仓库信任（Repository trust）
 

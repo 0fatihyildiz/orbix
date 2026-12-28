@@ -24,7 +24,7 @@ Orbix が起動するエージェントはすべて分離レベルを持ちま�
 
 - `isolation_required`: リポジトリが信頼されておらず、呼び出し元が要求より低いレベルを指定しました。
 - `isolation_unavailable`: ホストがレベルを提供できません。イメージやランチャーが未設定、ランタイムが PATH にないか `info` に応答しない、サンドボックスの依存関係が不足、または文書化されたサンドボックスのない種類。
-- `invalid_agent_argument`: エージェント引数が `agent-sandbox` で有効にしたサンドボックスを再び無効にします (Claude Code では `--settings` または `--dangerously-skip-permissions`、Codex では `--sandbox`、`--ask-for-approval`、`-c`、`--config`、`--profile` とそれらの `--flag=value` 形式)。その引数を外すか、`--isolation none` を選んでベンダー自身のフラグを渡してください。
+- `invalid_agent_argument`: エージェント引数が `agent-sandbox` で有効にしたサンドボックスを再び無効にします (Claude Code では `--settings` または `--dangerously-skip-permissions`、Codex では `--sandbox`、`--ask-for-approval`、`-c`、`--config`、`--profile` (短縮形 `-p` も含む) とそれらの `--flag=value` 形式)。その引数を外すか、`--isolation none` を選んでベンダー自身のフラグを渡してください。
 
 ## リポジトリの信頼（Repository trust）
 

@@ -24,7 +24,7 @@ Three errors carry `level`, `reason`, and `remedies` beside their message and ex
 
 - `isolation_required`: the repository is untrusted and the caller named a lower level than it requires.
 - `isolation_unavailable`: the host cannot provide the level — no image or launcher configured, the runtime not on PATH or not answering `info`, a sandbox dependency missing, or a kind without a documented sandbox.
-- `invalid_agent_argument`: an agent argument would switch the sandbox `agent-sandbox` switched on back off (`--settings` or `--dangerously-skip-permissions` for Claude Code; `--sandbox`, `--ask-for-approval`, `-c`, `--config`, `--profile`, and their `--flag=value` forms for Codex). Drop the argument, or choose `--isolation none` and pass the vendor's own flags.
+- `invalid_agent_argument`: an agent argument would switch the sandbox `agent-sandbox` switched on back off (`--settings` or `--dangerously-skip-permissions` for Claude Code; `--sandbox`, `--ask-for-approval`, `-c`, `--config`, `--profile` (also its short form `-p`), and their `--flag=value` forms for Codex). Drop the argument, or choose `--isolation none` and pass the vendor's own flags.
 
 ## Repository trust
 

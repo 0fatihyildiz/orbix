@@ -404,8 +404,8 @@ pub(crate) fn agent_sandbox(kind: Agent) -> Option<AgentSandbox> {
 /// switch the vendor's sandbox off or weaken it after Orbix switched it on. A flag
 /// counts in every form it takes a value: as `--flag value`, `--flag=value`, and for a
 /// short flag with the value attached (`-sdanger-full-access`). Codex's `-c`,
-/// `--config`, and `--profile` carry sandbox and approval settings inside them, so
-/// they are refused whole rather than parsed.
+/// `--config`, `--profile`, and its short form `-p` carry sandbox and approval
+/// settings inside them, so they are refused whole rather than parsed.
 pub(crate) fn sandbox_conflicting_arg(kind: Agent, arg: &str) -> bool {
     let flag = flag_name(arg);
     match kind {
@@ -421,6 +421,7 @@ pub(crate) fn sandbox_conflicting_arg(kind: Agent, arg: &str) -> bool {
                 | "-c"
                 | "--config"
                 | "--profile"
+                | "-p"
         ),
         Agent::Claude => matches!(flag, "--settings" | "--dangerously-skip-permissions"),
         _ => false,
@@ -430,7 +431,7 @@ pub(crate) fn sandbox_conflicting_arg(kind: Agent, arg: &str) -> bool {
 /// The flag an argument names: the part before `=`, or the short flag when the value
 /// is written right after it.
 fn flag_name(arg: &str) -> &str {
-    for short in ["-s", "-a", "-c"] {
+    for short in ["-s", "-a", "-c", "-p"] {
         if arg.starts_with(short) && arg.len() > short.len() {
             return &arg[..short.len()];
         }
@@ -1240,6 +1241,8 @@ mod tests {
             "--config=approval_policy=never",
             "--profile",
             "--profile=yolo",
+            "-p",
+            "-pyolo",
         ] {
             assert!(
                 sandbox_conflicting_arg(Agent::Codex, arg),
@@ -1254,7 +1257,7 @@ mod tests {
             "sess-1",
             "--verbose",
             "--sandbox-policy", // not `--sandbox`
-            "-p",
+            "--po",             // a longer short flag is not `-p`
         ] {
             assert!(
                 !sandbox_conflicting_arg(Agent::Codex, arg),
