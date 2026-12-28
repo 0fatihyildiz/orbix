@@ -665,14 +665,18 @@ fn pr_diff_is_fenced_truncated_and_never_injected_into_a_blocked_owner() {
             0o700
         );
     }
-    let received = server.received(&worker);
+    // The pane takes a long submission in several pieces: wait for its last one.
+    let trailer = format!(
+        "[truncated: 16 of {} bytes shown; the full diff is saved at {}]",
+        sent["result"]["total_bytes"].as_u64().unwrap(),
+        saved.display()
+    );
     assert!(
-        received.ends_with(&format!(
-            "[truncated: 16 of {} bytes shown; the full diff is saved at {}]",
-            sent["result"]["total_bytes"].as_u64().unwrap(),
-            saved.display()
-        )),
-        "{received}"
+        wait_until(Duration::from_secs(10), Duration::from_millis(200), || {
+            server.received(&worker).ends_with(&trailer)
+        }),
+        "{}",
+        server.received(&worker)
     );
 
     // A blocked owner gets nothing injected; the message waits in its inbox.
