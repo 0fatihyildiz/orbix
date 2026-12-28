@@ -575,6 +575,30 @@ A token is a credential a script or integration can hold instead of your socket.
 
 Use a token by exporting `ORBIX_TOKEN`: every `orbix` command then sends it in the request's `auth` field, and the server checks the token's grants and scope before the method runs. An unknown, expired, or revoked token answers `invalid_token`; a request outside the token's grants or scope answers `permission_denied`; both exit 1. Every request a token makes is journaled as `actor: {kind: "token", token_id}`. Creating, listing, and revoking tokens needs the `manage` grant, so a token cannot mint tokens unless it holds `manage`. The CLI itself probes the server with `ping` before every command, so a token or pane without `read` works only over the raw socket. A `--machine` run sends no token: the remote Orbix reads its own environment.
 
+## Tasks and reservations
+
+Several agents working in one repository share one task list and one set of file reservations. The list belongs to the repository of the working directory — its git common directory, so every worktree of a repository sees the same list — or to the directory itself outside a repository. It lives under the state directory (`<state_dir>/tasks/<repo-key>.json`, mode `0600`) and survives restarts. `task list` and `reserve list` print columns; `--json` prints the envelope. Every other command prints the JSON envelope.
+
+```bash
+orbix task add <TITLE> [--notes TEXT] [--priority N]
+orbix task list [--status open|claimed|done|all] [--json]
+orbix task claim <ID> [--agent NAME]
+orbix task done <ID> [--summary TEXT]
+orbix task release <ID>
+orbix task show <ID>
+orbix reserve <FILE>... [--agent NAME] [--task ID] [--ttl DURATION] [--json]
+orbix reserve list [--json]
+orbix reserve release <FILE>... [--json] | --all
+```
+
+A task record is `{"id", "status", "title", "notes"?, "priority", "created_at", "claimed_by"?: {"agent"?, "pane_id"?}, "claimed_at"?, "done_at"?, "summary"?}`: ids are short stable strings (`t1`, `t2`, …), `status` is `open`, `claimed`, or `done`, a higher `priority` comes first in `task list`, and `notes` and `summary` are redacted before they are stored. `task add`, `task claim`, `task done`, and `task release` answer with the record (`result.type` `task_record`); `task list` answers `task_list` with `scope` and `tasks[]`; `task show` prints the record's fields as `key: value` lines and exits 1 with `task_not_found` for an unknown id.
+
+The holder is derived from the caller, never trusted from the request: a command run inside a pane (`ORBIX_PANE_ID`) holds as that pane and its agent name, whatever `--agent` says; `--agent NAME` (agent-name grammar, `invalid_agent_name` otherwise) names the holder only for a caller outside any pane, and such a caller without `--agent` is `user`. `task claim` is atomic: the first claimant wins and the second exits 1 with `task_already_claimed`, whose `error.claimed_by` names the holder, and nothing changes; claiming a task you already hold changes nothing. Only the holder, or the human outside a pane, may `task done` or `task release`; another pane exits 1 with `task_claimed_by_other`. `task done` on an open task is `task_not_claimed`, on a done task it is idempotent, and `task release` on a done task is `task_already_done`. A blank title is `invalid_task_title`.
+
+`orbix reserve` records the repo-relative paths the caller is about to change, so another worker gets a conflict instead of a clobbered file. Paths are normalized (`src/./a.rs` is `src/a.rs`); an absolute path must lie inside the repository and `..` is refused (`path_outside_repo`), and an empty path or the repository root itself is `reservation_invalid_path`. A path conflicts with another holder's active reservation when it equals it, lies under it, or lies above it — `src/` versus `src/api.rs`, either way. A conflict exits 1 with `reservation_conflict` and `error.conflicts[]` (`path`, `holder`, `agent`?, `pane_id`?, `task`?, `since`, `expires_at`?) and nothing from that call is reserved. Reserving a path you already hold renews it until the new expiry. The default lifetime is `[tasks] reservation_ttl` (24h); `--ttl` accepts `30m`, `24h`, `7d`, or milliseconds, and `0` never expires. A reservation also ends when you release it, when your pane closes, or when your agent is released. A caller inside a pane releases its own reservations; the human outside a pane releases anyone's. `reserve` answers `reservations_placed` with every requested path's reservation, `reserve list` answers `reservation_list`, and `reserve release` answers `reservations_released` with what it released; `reserve release` needs paths or `--all` (`invalid_params`).
+
+These are coordination hints inside the OS-user boundary, not locks: an agent that ignores the list can still write a reserved path. Every method needs the `spawn` grant except the two `list` reads, and every mutation is journaled.
+
 ## Recording
 
 Record a pane as an [asciinema v2 cast](https://docs.asciinema.org/manual/asciicast/v2/) that `asciinema play` and any asciicast player can replay:

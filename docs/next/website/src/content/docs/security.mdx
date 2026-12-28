@@ -37,6 +37,10 @@ Every pane carries a grant set (`read`, `write`, `spawn`, `orchestrate`, `manage
 
 Grants are not a sandbox. The caller is whoever sets `ORBIX_PANE_ID`: a process that unsets it is the user again. Use grants to keep an honest agent inside its lane, and a VM or container for isolation. Grants live in server memory and do not survive a restart.
 
+## Claims and reservations are hints
+
+`orbix task` and `orbix reserve` let agents in one repository divide work without clobbering each other's files: a claim is atomic, and a reservation reports a conflict instead of blocking. Both are coordination hints inside the OS-user boundary, not locks. Every caller is the same account, so an agent that ignores the list can still write a reserved path or edit a claimed task; nothing enforces a reservation at the file system. What they do give you is a single, durable, per-repository record of who said they are doing what, so honest workers stay out of each other's way and a human can see the overlap. The holder is derived from the authenticated caller — the pane and its agent, or `agent` only for a caller without a pane — never from a name a pane caller states, so a worker cannot claim or release as someone else. Every mutation needs the `spawn` grant and is journaled; notes and summaries are redacted before they are stored. Reservations end at their TTL, on release, when the holder's pane closes, or when its agent is released.
+
 ## API tokens
 
 `orbix token create --grants … [--workspace ID] [--team TEAM] [--ttl DURATION]` prints a token once and keeps only its digest. Send it as `ORBIX_TOKEN`; every request is checked against the token's grants, like a pane's, and against its workspace or team scope. Unknown, expired, or revoked tokens answer `invalid_token`; requests outside the grants or scope answer `permission_denied`. Creating or revoking tokens needs `manage`, so a token cannot mint tokens unless it holds it.

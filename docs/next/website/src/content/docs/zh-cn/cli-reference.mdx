@@ -533,6 +533,30 @@ orbix token revoke <id> [--json]
 
 通过导出 `ORBIX_TOKEN` 来使用令牌：每条 `orbix` 命令都会把它放进请求的 `auth` 字段，服务器在运行方法前检查令牌的权限和范围。未知、过期或已撤销的令牌返回 `invalid_token`；超出令牌权限或范围的请求返回 `permission_denied`；两者都以退出码 1 结束。令牌发出的每个请求都以 `actor: {kind: "token", token_id}` 写入审计日志。创建、列出和撤销令牌需要 `manage` 权限，因此不持有 `manage` 的令牌无法铸造令牌。CLI 在每条命令前都会用 `ping` 探测服务器，因此没有 `read` 的令牌或窗格只能通过原始套接字使用。`--machine` 运行不发送令牌：远端的 Orbix 读取它自己的环境。
 
+## 任务与预留
+
+多个智能体在同一个仓库中协作时，共用一份任务列表和一组文件预留。列表属于工作目录所在的仓库——即该仓库的 git 公共目录，因此同一仓库的每个 worktree 看到的都是同一份列表——不在仓库中时则属于该目录本身。它保存在状态目录下（`<state_dir>/tasks/<repo-key>.json`，权限 `0600`），重启后仍然保留。`task list` 和 `reserve list` 默认打印列，`--json` 打印完整信封；其余命令都打印 JSON 信封。
+
+```bash
+orbix task add <TITLE> [--notes TEXT] [--priority N]
+orbix task list [--status open|claimed|done|all] [--json]
+orbix task claim <ID> [--agent NAME]
+orbix task done <ID> [--summary TEXT]
+orbix task release <ID>
+orbix task show <ID>
+orbix reserve <FILE>... [--agent NAME] [--task ID] [--ttl DURATION] [--json]
+orbix reserve list [--json]
+orbix reserve release <FILE>... [--json] | --all
+```
+
+任务记录形如 `{"id", "status", "title", "notes"?, "priority", "created_at", "claimed_by"?: {"agent"?, "pane_id"?}, "claimed_at"?, "done_at"?, "summary"?}`：id 是短而稳定的字符串（`t1`、`t2`……），`status` 为 `open`、`claimed` 或 `done`，`priority` 越高在 `task list` 中越靠前，`notes` 和 `summary` 在存储前会被脱敏。`task add`、`task claim`、`task done` 和 `task release` 返回该记录（`result.type` 为 `task_record`）；`task list` 返回 `task_list`，带 `scope` 和 `tasks[]`；`task show` 以 `键: 值` 的形式逐行打印记录，id 不存在时以 `task_not_found` 退出 1。
+
+持有者由调用方推导，绝不信任请求体：在窗格内（`ORBIX_PANE_ID`）运行的命令以该窗格及其智能体名称作为持有者，无论 `--agent` 写的是什么；`--agent NAME`（遵循智能体名称语法，否则为 `invalid_agent_name`）只为不在任何窗格内的调用方命名持有者，这样的调用方不带 `--agent` 时就是 `user`。`task claim` 是原子的：第一个认领者获胜，第二个以 `task_already_claimed` 退出 1，其 `error.claimed_by` 指明持有者，且什么都不会改变；重复认领自己已持有的任务不会改变任何内容。只有持有者或窗格外的人类可以执行 `task done` 或 `task release`；其他窗格会以 `task_claimed_by_other` 退出 1。对 open 任务执行 `task done` 得到 `task_not_claimed`，对 done 任务执行则是幂等的，对 done 任务执行 `task release` 得到 `task_already_done`。空标题为 `invalid_task_title`。
+
+`orbix reserve` 登记调用方即将修改的仓库相对路径，让其他工作者得到冲突报告而不是被覆盖的文件。路径会被规范化（`src/./a.rs` 即 `src/a.rs`）；绝对路径必须位于仓库内，`..` 会被拒绝（`path_outside_repo`），空路径或仓库根目录本身为 `reservation_invalid_path`。当一个路径与另一个持有者的有效预留相等、位于其之下或其之上时即冲突——`src/` 与 `src/api.rs`，两个方向都算。冲突以 `reservation_conflict` 退出 1，`error.conflicts[]`（`path`、`holder`、`agent`?、`pane_id`?、`task`?、`since`、`expires_at`?）列出冲突项，且该次调用不会预留任何路径。重复预留自己已持有的路径会把它续期到新的过期时间。默认时长为 `[tasks] reservation_ttl`（24h）；`--ttl` 接受 `30m`、`24h`、`7d` 或毫秒，`0` 表示永不过期。预留也会在你释放它、你的窗格关闭或你的智能体被释放时结束。窗格内的调用方只能释放自己的预留；窗格外的人类可以释放任何人的。`reserve` 返回 `reservations_placed`，包含每个请求路径的预留；`reserve list` 返回 `reservation_list`；`reserve release` 返回 `reservations_released`，列出已释放的项；`reserve release` 需要路径或 `--all`（`invalid_params`）。
+
+这些只是 OS 用户边界内的协调提示，不是锁：无视列表的智能体仍然可以写入已预留的路径。除两个 `list` 读取外，每个方法都需要 `spawn` 权限，每次变更都会记入审计日志。
+
 ## 录制
 
 把窗格录制为 [asciinema v2 cast](https://docs.asciinema.org/manual/asciicast/v2/)，可用 `asciinema play` 或任何 asciicast 播放器回放:

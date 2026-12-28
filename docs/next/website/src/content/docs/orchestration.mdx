@@ -300,6 +300,36 @@ Each entry in `workers[]` also carries `terminal_id`, `task_delivery`, and `cwd`
 
 `errors` maps pane id to an error code for panes that could not be closed, such as `confirmation_required` when the server refuses to close a worktree worker's root pane. A worker pane the user already closed is skipped. Stopping a finished run only reports its status.
 
+## Claims and reservations
+
+Workers that share one checkout need to divide the work before anyone edits: `orbix task` is the shared task list with atomic claims, `orbix reserve` reports file conflicts without ever blocking. Both belong to the repository of the working directory (its git common directory, so every worktree of a repository sees the same list), live under `<state_dir>/tasks/`, and survive restarts.
+
+```bash
+orbix task add "Migrate the config loader" --notes "Keep the old keys as aliases" --priority 2
+orbix task list
+orbix task claim t1
+orbix reserve src/config.rs src/config/ --task t1
+orbix task done t1 --summary "Old keys still load with a diagnostic"
+orbix reserve release src/config.rs src/config/
+```
+
+A worker picks a task with `task list`, claims it with `task claim <id>`, and reserves the paths it will change with `reserve <paths> --task <id>` before editing. The first claimant wins: a second gets `task_already_claimed` naming the holder and nothing changes, and only the holder (or the human outside a pane) can `task done` or `task release` it. `reserve` answers `reservation_conflict` with the `conflicts[]` — path, holder, pane, task, since, expiry — when a requested path equals another holder's reservation, lies under it, or lies above it, and reserves nothing from that call; the worker picks another path or another task instead of waiting. Reservations end at `[tasks] reservation_ttl`, on release, when the holder's pane closes, or when its agent is released, so a worker that dies never wedges the list.
+
+The holder is derived from the caller, never trusted from the request: a command run inside a pane holds as that pane and its agent name, whatever `--agent` says. A lead that wants to hand out work writes the list from its own pane and tells each worker to claim; `agent send` and `agent broadcast` carry the instruction. The full command and socket reference is in [CLI reference](/docs/cli-reference#tasks-and-reservations) and [socket API](/docs/socket-api#raw-methods).
+
+| Code | Meaning |
+| --- | --- |
+| `task_not_found` | No task with that id in the repository's list. |
+| `task_already_claimed` | Another holder has the task; `error.claimed_by` names it. |
+| `task_claimed_by_other` | A pane that does not hold the task tried to finish or release it. |
+| `task_not_claimed` / `task_already_done` | `task done` or `task release` on a task in the wrong state. |
+| `invalid_task_title` / `invalid_cwd` | A blank or oversized title; a `cwd` that is not absolute. |
+| `reservation_conflict` | Another holder reserves an equal, lower, or higher path; `error.conflicts[]` lists them. |
+| `path_outside_repo` / `reservation_invalid_path` | `..`, an absolute path outside the repository, or an empty path. |
+| `invalid_params` / `tasks_unavailable` | `reserve release` without paths or `all`; the list's file could not be read or written. |
+
+Claims and reservations are coordination hints inside the OS-user boundary, not locks; see [security](/docs/security#claims-and-reservations-are-hints).
+
 ## Error codes
 
 All of these exit 1:

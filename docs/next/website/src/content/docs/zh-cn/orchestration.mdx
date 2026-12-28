@@ -300,6 +300,36 @@ Orbix 创建 worktree（每个工作进程获得自己的工作区，且不取�
 
 `errors` 把无法关闭的窗格 ID 映射到错误码，例如服务器拒绝关闭 worktree 工作进程的根窗格时为 `confirmation_required`。用户已经关闭的工作进程窗格会被跳过。停止一个已结束的运行只会报告其状态。
 
+## 认领与预留
+
+共享同一个检出的工作者在动手修改之前需要先分工：`orbix task` 是带原子认领的共享任务列表，`orbix reserve` 报告文件冲突而从不阻塞。两者都属于工作目录所在的仓库（其 git 公共目录，因此同一仓库的每个 worktree 看到的是同一份列表），保存在 `<state_dir>/tasks/` 下，重启后仍然保留。
+
+```bash
+orbix task add "Migrate the config loader" --notes "Keep the old keys as aliases" --priority 2
+orbix task list
+orbix task claim t1
+orbix reserve src/config.rs src/config/ --task t1
+orbix task done t1 --summary "Old keys still load with a diagnostic"
+orbix reserve release src/config.rs src/config/
+```
+
+工作者用 `task list` 挑选任务，用 `task claim <id>` 认领，并在修改前用 `reserve <paths> --task <id>` 预留将要改动的路径。第一个认领者获胜：第二个会得到指明持有者的 `task_already_claimed`，且什么都不会改变；只有持有者（或窗格外的人类）可以 `task done` 或 `task release`。当某个请求路径与另一个持有者的预留相等、位于其之下或其之上时，`reserve` 返回带 `conflicts[]`（路径、持有者、窗格、任务、开始时间、过期时间）的 `reservation_conflict`，且该次调用不会预留任何路径；工作者会改选其他路径或其他任务，而不是等待。预留会在 `[tasks] reservation_ttl` 到期、被释放、持有者的窗格关闭或其智能体被释放时结束，因此死掉的工作者永远不会卡住列表。
+
+持有者由调用方推导，绝不信任请求体：在窗格内运行的命令以该窗格及其智能体名称作为持有者，无论 `--agent` 写的是什么。想要分派工作的 lead 在自己的窗格内写入列表，然后告诉每个工作者去认领；`agent send` 和 `agent broadcast` 负责传递指令。完整的命令与套接字参考见 [CLI 参考](/docs/zh-cn/cli-reference#任务与预留) 和 [套接字 API](/docs/zh-cn/socket-api#原始方法)。
+
+| 错误码 | 含义 |
+| --- | --- |
+| `task_not_found` | 仓库列表中没有该 id 的任务。 |
+| `task_already_claimed` | 另一个持有者已认领该任务；`error.claimed_by` 指明它。 |
+| `task_claimed_by_other` | 不持有该任务的窗格试图完成或释放它。 |
+| `task_not_claimed` / `task_already_done` | 对处于错误状态的任务执行 `task done` 或 `task release`。 |
+| `invalid_task_title` / `invalid_cwd` | 标题为空或过长；`cwd` 不是绝对路径。 |
+| `reservation_conflict` | 另一个持有者预留了相等、更低或更高的路径；`error.conflicts[]` 列出它们。 |
+| `path_outside_repo` / `reservation_invalid_path` | `..`、仓库之外的绝对路径或空路径。 |
+| `invalid_params` / `tasks_unavailable` | `reserve release` 没有路径或 `all`；列表文件无法读取或写入。 |
+
+认领与预留只是 OS 用户边界内的协调提示，不是锁；见[安全](/docs/zh-cn/security#认领与预留只是提示)。
+
 ## 错误码
 
 以下全部以 1 退出：

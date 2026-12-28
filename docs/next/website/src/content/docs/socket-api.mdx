@@ -132,8 +132,8 @@ Raw socket method names use dot notation:
 | Token | `token.create`, `token.list`, `token.revoke` |
 | Ledger | `ledger.add`, `ledger.list`, `ledger.summary` |
 | OpenTelemetry | `otel.status` |
-| Ledger | `ledger.add`, `ledger.list`, `ledger.summary` |
-| OpenTelemetry | `otel.status` |
+| Tasks | `task.add`, `task.list`, `task.claim`, `task.done`, `task.release` |
+| Reservations | `reserve.create`, `reserve.list`, `reserve.release` |
 | Events | `events.subscribe`, `events.wait` |
 | Integrations | `integration.install`, `integration.uninstall` |
 | Plugins | `plugin.link`, `plugin.list`, `plugin.unlink`, `plugin.enable`, `plugin.disable`, `plugin.action.list`, `plugin.action.invoke`, `plugin.log.list`, `plugin.pane.open`, `plugin.pane.focus`, `plugin.pane.close` |
@@ -220,6 +220,10 @@ pane.
 ```
 
 Clients can treat `offset_from_bottom == 0` as at-bottom state.
+
+`task.*` and `reserve.*` share work between agents in one repository. Every method takes an absolute `cwd` and is scoped to its repository — the git common directory, so every worktree shares one list — else to that directory; the file lives under `<state_dir>/tasks/`. `task.add` (`cwd`, `title`, `notes?`, `priority?`) answers `task_record` with the new open task; `task.list` (`cwd`, `status?: open|claimed|done|all`) answers `task_list` (`scope`, `tasks[]` by priority); `task.claim` (`cwd`, `task_id`, `agent?`, `caller_pane_id?`) is atomic — the first claimant gets `task_record` with `status: claimed` and `claimed_by`, a second gets `task_already_claimed` with `error.claimed_by` and nothing changes; `task.done` (`cwd`, `task_id`, `summary?`) and `task.release` (`cwd`, `task_id`) answer `task_record` and are refused with `task_claimed_by_other` for a pane that does not hold the task. The holder is the authenticated caller — the request's pane and that pane's agent, or `agent` only for a caller without a pane, else `user` — never a name a pane caller states. A `TaskRecord` is `id`, `status`, `title`, `notes?`, `priority`, `created_at`, `claimed_by?: {agent?, pane_id?}`, `claimed_at?`, `done_at?`, `summary?`; notes and summaries are redacted. Other errors: `task_not_found`, `task_already_done`, `task_not_claimed`, `invalid_task_title`, `invalid_agent_name`, `invalid_cwd`, `tasks_unavailable`.
+
+`reserve.create` (`cwd`, `paths[]`, `agent?`, `task?`, `ttl_ms?`, `caller_pane_id?`) reserves every repo-relative path for the caller and answers `reservations_placed` (`scope`, `reservations[]`), or nothing with `reservation_conflict` and `error.conflicts[]` when one path equals, lies under, or lies above another holder's active reservation; `..` and an absolute path outside the repository are `path_outside_repo`, an empty path is `reservation_invalid_path`, and a `task` that does not exist is `task_not_found`. `reserve.list` (`cwd`) answers `reservation_list`; `reserve.release` (`cwd`, `paths?[]`, `all?`) answers `reservations_released` with what it released and needs paths or `all` (`invalid_params`). A `Reservation` is `path`, `holder`, `agent?`, `pane_id?`, `task?`, `since`, `expires_at?` (absent when `ttl_ms` is `0`; `[tasks] reservation_ttl` is the default). Reservations end at their expiry, when released, when the holder's pane closes, or when its agent is released. They are coordination hints inside the OS-user boundary, not locks: an agent that ignores them can still write a reserved path. The `list` methods need `read` and are not journaled; every other method needs `spawn` and is journaled.
 
 ### Pane graphics
 

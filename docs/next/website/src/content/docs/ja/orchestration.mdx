@@ -300,6 +300,36 @@ Orbix は worktree を作成し（各ワーカーは独自のワークスペー�
 
 `errors` は、閉じられなかったペインのペイン ID をエラーコードに対応づけます。サーバーが worktree ワーカーのルートペインのクローズを拒否した場合は `confirmation_required` です。ユーザーがすでに閉じたワーカーペインはスキップされます。終了済みの実行を停止しても、状態を報告するだけです。
 
+## クレームと予約
+
+同じチェックアウトを共有するワーカーは、編集を始める前に作業を分ける必要があります。`orbix task` はアトミックな取得を持つ共有タスクリストで、`orbix reserve` はファイルの競合を報告し、決して待機しません。どちらも作業ディレクトリのリポジトリ（その git 共通ディレクトリ。リポジトリのすべての worktree が同じリストを見ます）に属し、`<state_dir>/tasks/` の下に保存され、再起動後も残ります。
+
+```bash
+orbix task add "Migrate the config loader" --notes "Keep the old keys as aliases" --priority 2
+orbix task list
+orbix task claim t1
+orbix reserve src/config.rs src/config/ --task t1
+orbix task done t1 --summary "Old keys still load with a diagnostic"
+orbix reserve release src/config.rs src/config/
+```
+
+ワーカーは `task list` でタスクを選び、`task claim <id>` で取得し、編集の前に `reserve <paths> --task <id>` で変更するパスを予約します。最初の取得者が勝ちます。2 番目は所有者を示す `task_already_claimed` を受け取り、何も変わりません。`task done` と `task release` は所有者（またはペインの外の人間）だけが実行できます。要求したパスが別の所有者の予約と等しい、その下にある、その上にある場合、`reserve` は `conflicts[]`（パス、所有者、ペイン、タスク、開始、期限）付きの `reservation_conflict` を返し、その呼び出しでは何も予約しません。ワーカーは待つのではなく別のパスや別のタスクを選びます。予約は `[tasks] reservation_ttl`、解放、所有者のペインの終了、エージェントの解放で終わるため、死んだワーカーがリストを塞ぐことはありません。
+
+所有者は呼び出し元から導かれ、リクエスト本文は決して信頼されません。ペイン内で実行されたコマンドは、`--agent` に関係なくそのペインとそのエージェント名を所有者とします。作業を割り振りたいリードは自分のペインからリストを書き、各ワーカーに取得を伝えます。`agent send` と `agent broadcast` が指示を運びます。完全なコマンドとソケットのリファレンスは [CLI リファレンス](/docs/ja/cli-reference#タスクと予約) と [ソケット API](/docs/ja/socket-api#生のメソッド) にあります。
+
+| コード | 意味 |
+| --- | --- |
+| `task_not_found` | リポジトリのリストにその id のタスクがない。 |
+| `task_already_claimed` | 別の所有者がタスクを取得している。`error.claimed_by` がそれを示す。 |
+| `task_claimed_by_other` | タスクを所有していないペインが完了または解放しようとした。 |
+| `task_not_claimed` / `task_already_done` |誤った状態のタスクへの `task done` または `task release`。 |
+| `invalid_task_title` / `invalid_cwd` | 空または長すぎるタイトル。絶対パスでない `cwd`。 |
+| `reservation_conflict` | 別の所有者が等しい、下位、上位のパスを予約している。`error.conflicts[]` が列挙する。 |
+| `path_outside_repo` / `reservation_invalid_path` | `..`、リポジトリ外の絶対パス、または空のパス。 |
+| `invalid_params` / `tasks_unavailable` | パスも `all` もない `reserve release`。リストのファイルを読み書きできなかった。 |
+
+クレームと予約は OS ユーザー境界内の調整のヒントであってロックではありません。[セキュリティ](/docs/ja/security#クレームと予約はヒント) を参照してください。
+
 ## エラーコード
 
 いずれも終了コード 1 です。

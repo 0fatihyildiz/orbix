@@ -151,6 +151,15 @@ allow = ["trust-folder"]
 
 `auto_answer = false` (the default) leaves every blocked agent for the inbox. With `auto_answer = true`, Orbix answers a dialog as soon as the agent blocks on it when `[approvals.policy.<kind>]` gives a verdict: `allow` answers with the kind's own "yes" key, `deny` with its "no" key (deny wins when a class is in both), and `default` (`ask`, `allow`, or `deny`) decides a class neither list names. A rule is a class (`bash:git`) or a family (`bash`, `edit`); `orbix approvals classes` lists the classes and keys per kind. Only a dialog that the catalog recognizes with confidence, shaped as the kind's detection manifest describes it, is ever answered automatically; any other dialog stays blocked whatever the table says, and so does an agent blocked before the policy was loaded. Every automatic answer is one audit-journal line (`approvals.auto_answer`) naming the rule. A kind with no dialog classes yet or a rule that is not a class is reported by `orbix config check` and ignored. Policy changes apply on `orbix server reload-config`.
 
+## Tasks and reservations
+
+```toml
+[tasks]
+reservation_ttl = "24h"
+```
+
+`reservation_ttl` is how long `orbix reserve` keeps a path when `--ttl` is not given, as a duration such as `"30m"`, `"24h"`, or `"7d"`; `"0"` never expires. A reservation also ends when it is released, when the holder's pane closes, or when its agent is released. An unparsable value is reported as a config diagnostic and the default applies. The key is also listed in the [configuration reference](/docs/config-reference).
+
 ## Remote attach
 
 Remote attach manages its SSH connection with temporary keepalives and, where supported, connection reuse by default.

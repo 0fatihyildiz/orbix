@@ -151,6 +151,15 @@ allow = ["trust-folder"]
 
 `auto_answer = false`（默认）把所有阻塞的智能体留给收件箱。设为 `true` 后，只要 `[approvals.policy.<kind>]` 对某个对话框给出判定，Orbix 就在智能体阻塞时立即回答：`allow` 用该 kind 自身的“yes”键，`deny` 用其“no”键（同时出现在两个列表里的类别以 deny 为准），两个列表都未命中的类别由 `default`（`ask`、`allow` 或 `deny`）决定。规则是一个类别（`bash:git`）或一个族（`bash`、`edit`）；`orbix approvals classes` 列出每种 kind 的类别和按键。只有目录以高置信度识别出的对话框（形状与该 kind 的检测清单描述一致）才会被自动回答；其他对话框无论表格怎么写都保持阻塞，策略加载之前就已阻塞的智能体也一样。每次自动回答都是审计日志中的一行（`approvals.auto_answer`），并写明所用的规则。尚无对话框类别的 kind 或不是类别的规则会由 `orbix config check` 报告并忽略。策略变更通过 `orbix server reload-config` 生效。
 
+## 任务与预留
+
+```toml
+[tasks]
+reservation_ttl = "24h"
+```
+
+`reservation_ttl` 是不带 `--ttl` 时 `orbix reserve` 保留路径的时长，取值为 `"30m"`、`"24h"`、`"7d"` 之类的时长字符串；`"0"` 表示永不过期。预留也会在被释放、持有者的窗格关闭或其智能体被释放时结束。无法解析的值会作为配置诊断报告，并使用默认值。该键也列在[配置参考](/docs/zh-cn/config-reference)中。
+
 ## 远程连接
 
 远程连接默认使用临时保活设置，并在支持时复用连接，以管理 SSH 连接。

@@ -43,6 +43,10 @@ Out of scope:
 
 Orbix's security boundary is the operating-system user account. Everything that runs as that user is inside it. Within that boundary, these properties hold and are checked by the code:
 
+### Claims and reservations are coordination hints
+
+`orbix task` and `orbix reserve` record who said they are doing what in one repository: claims are atomic and a reservation reports a conflict instead of blocking. They are hints inside the OS-user boundary, not locks. Nothing enforces a reservation at the file system, and an agent that ignores the list can still write a reserved path. The holder is derived from the authenticated caller, never from a name the request states; every mutation needs the `spawn` grant and is journaled, and notes and summaries are redacted before they are stored.
+
 ### The API socket is keystroke access
 
 The local socket API can send input to every pane, including panes running an agent with approval prompts. A client that can open the socket can type into your terminals.

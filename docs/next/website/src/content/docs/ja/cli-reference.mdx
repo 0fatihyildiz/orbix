@@ -533,6 +533,30 @@ orbix token revoke <id> [--json]
 
 トークンを使うには `ORBIX_TOKEN` をエクスポートします。すべての `orbix` コマンドがリクエストの `auth` フィールドにそれを載せ、サーバーはメソッドを実行する前にトークンのグラントとスコープを確認します。不明・期限切れ・失効したトークンは `invalid_token`、トークンのグラントやスコープの外にあるリクエストは `permission_denied` を返し、どちらも終了コード 1 です。トークンが行うリクエストはすべて `actor: {kind: "token", token_id}` としてジャーナルに記録されます。トークンの作成・一覧・失効には `manage` グラントが必要なので、`manage` を持たないトークンはトークンを作れません。CLI はコマンドの前に必ず `ping` でサーバーを確認するため、`read` のないトークンやペインは生のソケットでのみ使えます。`--machine` 実行はトークンを送りません。リモートの Orbix は自分の環境を読みます。
 
+## タスクと予約
+
+同じリポジトリで作業する複数のエージェントは、1 つのタスクリストと 1 セットのファイル予約を共有します。リストは作業ディレクトリのリポジトリ（その git 共通ディレクトリ。リポジトリのすべての worktree が同じリストを見ます）に属し、リポジトリの外ではそのディレクトリ自体に属します。状態ディレクトリの下（`<state_dir>/tasks/<repo-key>.json`、モード `0600`）に保存され、再起動後も残ります。`task list` と `reserve list` は既定で列を出力し、`--json` でエンベロープを出力します。それ以外のコマンドは JSON エンベロープを出力します。
+
+```bash
+orbix task add <TITLE> [--notes TEXT] [--priority N]
+orbix task list [--status open|claimed|done|all] [--json]
+orbix task claim <ID> [--agent NAME]
+orbix task done <ID> [--summary TEXT]
+orbix task release <ID>
+orbix task show <ID>
+orbix reserve <FILE>... [--agent NAME] [--task ID] [--ttl DURATION] [--json]
+orbix reserve list [--json]
+orbix reserve release <FILE>... [--json] | --all
+```
+
+タスクレコードは `{"id", "status", "title", "notes"?, "priority", "created_at", "claimed_by"?: {"agent"?, "pane_id"?}, "claimed_at"?, "done_at"?, "summary"?}` です。id は短く安定した文字列（`t1`、`t2`、…）で、`status` は `open`、`claimed`、`done` のいずれか、`priority` が高いほど `task list` の前方に来ます。`notes` と `summary` は保存前にマスクされます。`task add`、`task claim`、`task done`、`task release` はレコードを返し（`result.type` は `task_record`）、`task list` は `scope` と `tasks[]` を持つ `task_list` を返します。`task show` はレコードのフィールドを `キー: 値` の行で出力し、不明な id には `task_not_found` で終了コード 1 を返します。
+
+所有者は呼び出し元から導かれ、リクエスト本文は決して信頼されません。ペイン内（`ORBIX_PANE_ID`）で実行されたコマンドは、`--agent` に関係なくそのペインとそのエージェント名を所有者とします。`--agent NAME`（エージェント名の文法、それ以外は `invalid_agent_name`）はペインの外の呼び出し元だけの所有者を指定し、`--agent` のないそのような呼び出し元は `user` です。`task claim` はアトミックです。最初の取得者が勝ち、2 番目は `task_already_claimed` で終了コード 1 になり、その `error.claimed_by` が所有者を示し、何も変わりません。既に所有しているタスクの再取得は何も変えません。`task done` と `task release` は所有者か、ペインの外の人間だけが実行でき、別のペインは `task_claimed_by_other` で終了コード 1 になります。open のタスクへの `task done` は `task_not_claimed`、done のタスクへの `task done` は冪等、done のタスクへの `task release` は `task_already_done` です。空のタイトルは `invalid_task_title` です。
+
+`orbix reserve` は、呼び出し元がこれから変更するリポジトリ相対パスを記録し、別のワーカーが上書きされたファイルではなく競合を受け取れるようにします。パスは正規化され（`src/./a.rs` は `src/a.rs`）、絶対パスはリポジトリ内になければならず、`..` は拒否されます（`path_outside_repo`）。空のパスやリポジトリルート自体は `reservation_invalid_path` です。別の所有者の有効な予約と等しい、その下にある、その上にあるパスは競合し、`src/` と `src/api.rs` はどちら向きでも競合です。競合すると `reservation_conflict` で終了コード 1 になり、`error.conflicts[]`（`path`、`holder`、`agent`?、`pane_id`?、`task`?、`since`、`expires_at`?）が競合を示し、その呼び出しでは何も予約されません。既に所有しているパスの予約は新しい期限まで更新されます。既定の有効期間は `[tasks] reservation_ttl`（24h）で、`--ttl` は `30m`、`24h`、`7d`、またはミリ秒を受け付け、`0` は無期限です。予約は、解放したとき、ペインが閉じたとき、エージェントが解放されたときにも終わります。ペイン内の呼び出し元は自分の予約だけを解放でき、ペインの外の人間は誰の予約でも解放できます。`reserve` は要求したすべてのパスの予約を含む `reservations_placed` を、`reserve list` は `reservation_list` を、`reserve release` は解放したものを含む `reservations_released` を返します。`reserve release` にはパスか `--all` が必要です（`invalid_params`）。
+
+これらは OS ユーザー境界内の調整のヒントであってロックではありません。リストを無視するエージェントは、予約されたパスにまだ書き込めます。2 つの `list` 読み取りを除くすべてのメソッドは `spawn` グラントを必要とし、すべての変更が監査ログに記録されます。
+
 ## 録画
 
 ペインを [asciinema v2 cast](https://docs.asciinema.org/manual/asciicast/v2/) として録画し、`asciinema play` や任意の asciicast プレーヤーで再生できます:
