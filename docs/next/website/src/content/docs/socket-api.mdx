@@ -689,7 +689,7 @@ A successful response includes the same `id`:
 {"id":"req_1","result":{"type":"pong"}}
 ```
 
-Three optional envelope fields travel beside `params`: `caller_pane_id`, the pane a request comes from (the CLI sends `ORBIX_PANE_ID`); `caller_pid`, the pid of the sending process (the CLI sends its own pid beside `caller_pane_id`; a pane that hosts no agent speaks as `user` only when that process is a command typed at the pane's prompt); and `auth`, an API token (the CLI sends `ORBIX_TOKEN`). Older servers ignore all three.
+Five optional envelope fields travel beside `params`: `caller_pane_id`, the pane a request comes from (the CLI sends `ORBIX_PANE_ID`); `caller_pid`, the pid of the sending process (the CLI sends its own pid beside `caller_pane_id`; a pane that hosts no agent speaks as `user` only when that process is a command typed at the pane's prompt); `auth`, an API token (the CLI sends `ORBIX_TOKEN`); and `caller_relay` with `caller_relay_device`, which `orbix relay serve` and `orbix relay link` send when they run a phone's command, so the journal records that request as `actor: {kind: "relay", relay, device}`. The relay fields are a label only: a request that names a pane or a token is journaled as that pane or token whatever they say. Older servers ignore all of them.
 
 ```json
 {"id":"req_2","method":"pane.split","params":{"direction":"right"},"caller_pane_id":"w1-1"}

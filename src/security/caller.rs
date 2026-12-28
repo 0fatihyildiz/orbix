@@ -17,6 +17,9 @@ use crate::security::Security;
 const ENVELOPE_PANE_KEY: &str = "\"caller_pane_id\"";
 const ENVELOPE_AUTH_KEY: &str = "\"auth\"";
 const ENVELOPE_PID_KEY: &str = "\"caller_pid\"";
+// `caller_relay_device` is read only beside `caller_relay`, so it needs no key
+// of its own: a line that states a device without a relay is the plain user.
+const ENVELOPE_RELAY_KEY: &str = "\"caller_relay\"";
 
 /// Envelope fields every request may carry besides `id`, `method`, and `params`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
@@ -30,6 +33,15 @@ pub struct RequestContext {
     pub caller_pid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth: Option<String>,
+    /// Set by `orbix relay serve` and `orbix relay link` when they run a
+    /// phone's command: the relay's id, so the journal records the request as
+    /// the `relay` actor. A label only: it grants nothing, and a pane or
+    /// token caller keeps its narrower identity whatever this says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caller_relay: Option<String>,
+    /// The paired device the relay acted for, beside `caller_relay`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caller_relay_device: Option<String>,
 }
 
 impl RequestContext {
@@ -40,12 +52,23 @@ impl RequestContext {
         if !line.contains(ENVELOPE_PANE_KEY)
             && !line.contains(ENVELOPE_PID_KEY)
             && !line.contains(ENVELOPE_AUTH_KEY)
+            && !line.contains(ENVELOPE_RELAY_KEY)
         {
             return Self::default();
         }
         serde_json::from_str::<Envelope>(line)
             .map(Into::into)
             .unwrap_or_default()
+    }
+
+    /// The `relay` actor a request with no pane and no token is journaled as,
+    /// when it states a relay; `None` for the plain user.
+    pub(crate) fn relay_actor(&self) -> Option<Actor> {
+        let relay = self.caller_relay.as_deref()?;
+        Some(Actor::Relay {
+            relay: relay.to_owned(),
+            device: self.caller_relay_device.clone().unwrap_or_default(),
+        })
     }
 }
 
@@ -57,6 +80,10 @@ struct Envelope {
     caller_pid: Option<u32>,
     #[serde(default)]
     auth: Option<String>,
+    #[serde(default)]
+    caller_relay: Option<String>,
+    #[serde(default)]
+    caller_relay_device: Option<String>,
 }
 
 impl From<Envelope> for RequestContext {
@@ -65,6 +92,8 @@ impl From<Envelope> for RequestContext {
             caller_pane_id: envelope.caller_pane_id,
             caller_pid: envelope.caller_pid,
             auth: envelope.auth,
+            caller_relay: envelope.caller_relay,
+            caller_relay_device: envelope.caller_relay_device,
         }
     }
 }
@@ -411,8 +440,7 @@ mod tests {
     fn context(caller_pane_id: Option<&str>) -> RequestContext {
         RequestContext {
             caller_pane_id: caller_pane_id.map(str::to_owned),
-            caller_pid: None,
-            auth: None,
+            ..Default::default()
         }
     }
 
@@ -423,6 +451,39 @@ mod tests {
             workspace_id: workspace_id.map(str::to_owned),
             team: team.map(str::to_owned),
         })
+    }
+
+    #[test]
+    fn a_stated_relay_names_the_actor_of_a_plain_user_request() {
+        let line = r#"{"id":"1","method":"approvals.answer","params":{"target":"w1:p1","answer":"yes"},"caller_relay":"r-1","caller_relay_device":"d-1"}"#;
+        let context = RequestContext::from_line(line);
+        assert_eq!(
+            context.relay_actor(),
+            Some(Actor::Relay {
+                relay: "r-1".into(),
+                device: "d-1".into()
+            })
+        );
+        // A relay without a device is still the relay; a device without a
+        // relay is nothing; the plain user has neither.
+        let context = RequestContext::from_line(
+            r#"{"id":"1","method":"ping","params":{},"caller_relay":"r-1"}"#,
+        );
+        assert_eq!(
+            context.relay_actor(),
+            Some(Actor::Relay {
+                relay: "r-1".into(),
+                device: String::new()
+            })
+        );
+        assert_eq!(
+            RequestContext::from_line(
+                r#"{"id":"1","method":"ping","params":{},"caller_relay_device":"d-1"}"#
+            )
+            .relay_actor(),
+            None
+        );
+        assert_eq!(RequestContext::default().relay_actor(), None);
     }
 
     #[test]
@@ -438,7 +499,8 @@ mod tests {
             RequestContext {
                 caller_pane_id: Some("w1-2".into()),
                 caller_pid: None,
-                auth: Some("orbix_t1_x".into())
+                auth: Some("orbix_t1_x".into()),
+                ..Default::default()
             }
         );
         // A parameter that merely mentions the key is not an envelope field.

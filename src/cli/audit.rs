@@ -289,6 +289,7 @@ fn format_record(record: &Record) -> String {
             None => format!("pane {pane_id}"),
         },
         audit::Actor::Token { token_id } => format!("token {token_id}"),
+        audit::Actor::Relay { relay, device } => format!("relay {relay}/{device}"),
         audit::Actor::System => "system".to_string(),
     };
     let outcome = match (&body.outcome, body.error.as_deref()) {

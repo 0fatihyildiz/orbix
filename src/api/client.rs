@@ -49,6 +49,10 @@ struct WireRequest<'a> {
     caller_pid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     auth: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caller_relay: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caller_relay_device: Option<&'a str>,
 }
 
 impl ApiClient {
@@ -222,6 +226,8 @@ fn write_request(
             caller_pane_id: context.caller_pane_id.as_deref(),
             caller_pid: context.caller_pid,
             auth: context.auth.as_deref(),
+            caller_relay: context.caller_relay.as_deref(),
+            caller_relay_device: context.caller_relay_device.as_deref(),
         })?
     };
     stream.write_all(line.as_bytes())?;

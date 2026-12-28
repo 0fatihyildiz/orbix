@@ -418,6 +418,9 @@ fn handle_connection_with_stop(
     // Who is asking, from the envelope or the method's own caller parameter; the
     // journal entry is prepared before dispatch consumes the request.
     let context = RequestContext::from_line(line);
+    // A request with no pane and no token that says it ran for a relay is
+    // journaled as that relay; panes and tokens keep their own identity.
+    let relay = context.relay_actor();
     let mut audit = security.audit().begin(&request.method);
     let mut request = request;
     // A token is checked first and names no pane; an unknown, expired, or
@@ -430,7 +433,10 @@ fn handle_connection_with_stop(
                     error_response_json(request.id.clone(), error.code(), error.message());
                 record_audit_actor(
                     audit.take(),
-                    token_id.map_or(Actor::User, |token_id| Actor::Token { token_id }),
+                    token_id.map_or_else(
+                        || user_actor(&context),
+                        |token_id| Actor::Token { token_id },
+                    ),
                     Some(&response),
                 );
                 return write_refusal(&mut stream, &response, &request_id, method, changes_ui);
@@ -443,7 +449,7 @@ fn handle_connection_with_stop(
     if let Some(caller) = &caller {
         if let Err(message) = caller::check(caller, &request.method) {
             let response = error_response_json(request.id.clone(), "permission_denied", message);
-            record_audit(security, audit.take(), Some(caller), Some(&response));
+            record_audit(security, audit.take(), Some(caller), relay, Some(&response));
             return write_refusal(&mut stream, &response, &request_id, method, changes_ui);
         }
     }
@@ -451,7 +457,13 @@ fn handle_connection_with_stop(
     // stored, or sent: the stamps below state the sender the api layer derived.
     if let Err(message) = caller::validate_message_origin(&request.method) {
         let response = error_response_json(request.id.clone(), "message_origin_invalid", message);
-        record_audit(security, audit.take(), caller.as_ref(), Some(&response));
+        record_audit(
+            security,
+            audit.take(),
+            caller.as_ref(),
+            relay,
+            Some(&response),
+        );
         return write_refusal(&mut stream, &response, &request_id, method, changes_ui);
     }
     if let Some(caller) = &caller {
@@ -548,7 +560,13 @@ fn handle_connection_with_stop(
                 event_hub,
                 running,
             )?;
-            record_audit(security, audit.take(), caller.as_ref(), response.as_deref());
+            record_audit(
+                security,
+                audit.take(),
+                caller.as_ref(),
+                relay,
+                response.as_deref(),
+            );
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
         Method::AgentWait(params) => {
@@ -571,7 +589,13 @@ fn handle_connection_with_stop(
                 event_hub,
                 running,
             )?;
-            record_audit(security, audit.take(), caller.as_ref(), response.as_deref());
+            record_audit(
+                security,
+                audit.take(),
+                caller.as_ref(),
+                relay,
+                response.as_deref(),
+            );
             finish_wait_response(&mut stream, response, &request_id, method, changes_ui)
         }
         Method::AgentInbox(params) if params.wait => {
@@ -613,7 +637,13 @@ fn handle_connection_with_stop(
             );
             // Before the write: `server.stop` can end the process as soon as the
             // client has its answer.
-            record_audit(security, audit.take(), caller.as_ref(), Some(&response));
+            record_audit(
+                security,
+                audit.take(),
+                caller.as_ref(),
+                relay,
+                Some(&response),
+            );
             let result = write_text_line_allow_disconnect(&mut stream, &response);
             let _ = response_write_tx.send(());
             match &result {
@@ -632,15 +662,27 @@ fn handle_connection_with_stop(
     }
 }
 
+/// The actor of a request that named neither a pane nor a token: the `relay`
+/// it says it acted for, or the user.
+fn user_actor(context: &RequestContext) -> Actor {
+    context.relay_actor().unwrap_or(Actor::User)
+}
+
 /// Writes the journal entry for a request whose `response` is known, or that
-/// ended without one because the client disconnected first.
+/// ended without one because the client disconnected first. A pane or token
+/// caller is journaled as itself whatever else the envelope states; otherwise
+/// a stated relay names the actor.
 fn record_audit(
     security: &Security,
     audit: Option<PendingRecord>,
     caller: Option<&Caller>,
+    relay: Option<Actor>,
     response: Option<&str>,
 ) {
-    let actor = caller.map_or(Actor::User, |caller| caller.actor(security));
+    let actor = caller.map_or_else(
+        || relay.unwrap_or(Actor::User),
+        |caller| caller.actor(security),
+    );
     record_audit_actor(audit, actor, response);
 }
 

@@ -244,6 +244,8 @@ pub(crate) fn request_context_from_env() -> io::Result<crate::security::caller::
         caller_pid: caller_pane_id.as_ref().map(|_| std::process::id()),
         caller_pane_id,
         auth,
+        // Only a relay states these; the CLI is the user, a pane, or a token.
+        ..Default::default()
     })
 }
 

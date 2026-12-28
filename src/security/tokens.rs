@@ -318,7 +318,7 @@ fn split_token(token: &str) -> Option<(&str, &str)> {
 }
 
 /// Compares two equal-length byte strings without leaking where they differ.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

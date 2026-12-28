@@ -51,6 +51,11 @@ pub enum Actor {
     },
     /// A request signed with an api token; the token's public id.
     Token { token_id: String },
+    /// A command a paired phone or linked machine sent through `orbix relay`,
+    /// run by the relay as the user: the relay's id and the device it acted
+    /// for. The relay is the user's own process; the label says where the
+    /// request came from and grants nothing.
+    Relay { relay: String, device: String },
     /// The server itself, for a line it writes without a request: a budget
     /// that stopped a task.
     System,
@@ -100,12 +105,14 @@ pub struct RecordBody {
 }
 
 impl Actor {
-    /// `user`, `pane`, `token`, or `system`, as a label an exporter can carry.
+    /// `user`, `pane`, `token`, `relay`, or `system`, as a label an exporter
+    /// can carry.
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::User => "user",
             Self::Pane { .. } => "pane",
             Self::Token { .. } => "token",
+            Self::Relay { .. } => "relay",
             Self::System => "system",
         }
     }
