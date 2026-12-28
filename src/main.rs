@@ -33,6 +33,7 @@ mod integration;
 mod ipc;
 mod kitty_graphics;
 mod layout;
+mod ledger;
 mod logging;
 mod metadata_tokens;
 mod night;

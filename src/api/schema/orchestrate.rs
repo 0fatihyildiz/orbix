@@ -97,6 +97,27 @@ cli_params! {
         /// Milliseconds allowed for readiness plus settling.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub timeout: Option<u64> => Field::new(None::<u64>),
+        /// Most the run's workers may spend in total, from the cost ledger,
+        /// before the run is stopped as `budget_exceeded`. Decimal dollars;
+        /// omitted, `[budgets] default_max_cost` applies.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub max_cost: Option<crate::ledger::Usd> => Field::new(None::<crate::ledger::Usd>).input(
+            crate::cli::projection::Input::value("max-cost", "USD", |slot, value| {
+                *slot = Some(crate::ledger::Usd::parse(value).map_err(crate::cli::projection::ParseError::Usage)?);
+                Ok(())
+            }).configure(|arg| arg.help("Stop the run once its workers have spent this many US dollars")),
+        ),
+        /// Longest a worker waits for a usage limit to reset before the run
+        /// gives up on it; the plan's `park_max_ms`, or four hours.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub park_max_ms: Option<u64> => Field::new(None::<u64>).input(
+            crate::cli::projection::Input::value("park-max", "DURATION", |slot, value| {
+                *slot = Some(crate::night::util::parse_park_max_ms(value).ok_or_else(|| {
+                    crate::cli::projection::ParseError::Usage(format!("invalid park-max duration: {value}"))
+                })?);
+                Ok(())
+            }).configure(|arg| arg.help("Longest a rate-limited worker is parked before the run moves on (default 4h, 0 parks never)")),
+        ),
         #[serde(default)]
         pub workers: Vec<OrchestrateWorkerSpec> => Field::new(Vec::<OrchestrateWorkerSpec>::new()),
         /// The pane the caller runs in; workers spawn beside it.
@@ -107,6 +128,11 @@ cli_params! {
         /// human; the run's tasks and reply reads speak and read as that caller.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pid: Option<u32> => Field::new(None::<u32>),
+        /// Set by the api layer when the run starts: `[budgets] default_max_cost`
+        /// in micro-dollars, which `max_cost` overrides. Never on the wire.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub(crate) default_max_cost_micros: i64 => Field::new(0_i64),
     }
 }
 
@@ -130,6 +156,9 @@ pub enum OrchestrateStatus {
     Done,
     TimedOut,
     Stopped,
+    /// The run's `--max-cost` was spent: its worker panes were closed and a
+    /// `budget.exceeded` line was journaled.
+    BudgetExceeded,
     Failed,
 }
 

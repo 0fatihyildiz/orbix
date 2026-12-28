@@ -29,7 +29,7 @@ const HELP: &str = "Usage:
   orbix night ideas [--json] [--limit N]
   orbix night pin <text> [--repo DIR]
   orbix night queue [--json]
-  orbix night run [\"prompt\"] [--until HH:MM|DURATION] [--max-tasks N] [--out DIR] [--agent NAME]... [--json]
+  orbix night run [\"prompt\"] [--until HH:MM|DURATION] [--max-tasks N] [--max-cost USD] [--out DIR] [--agent NAME]... [--json]
   orbix night report [<night>] [--json]
   orbix night replay [<night>] [--json]
   orbix night serve [--port N]
@@ -96,6 +96,7 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
                             | "repo"
                             | "until"
                             | "max-tasks"
+                            | "max-cost"
                             | "run-duration"
                             | "out"
                             | "agent"
@@ -315,10 +316,16 @@ fn queue(args: &[String]) -> io::Result<i32> {
 
 fn run_command(args: &[String]) -> io::Result<i32> {
     let parsed = parse(args).map_err(io::Error::other)?;
-    if let Some(bad) =
-        parsed.unknown(&["until", "max-tasks", "run-duration", "out", "agent", "json"])
-    {
-        eprintln!("orbix night run: unknown flag --{bad}\nusage: orbix night run [\"prompt\"] [--until HH:MM|DURATION] [--max-tasks N] [--out DIR] [--agent NAME]... [--json]");
+    if let Some(bad) = parsed.unknown(&[
+        "until",
+        "max-tasks",
+        "max-cost",
+        "run-duration",
+        "out",
+        "agent",
+        "json",
+    ]) {
+        eprintln!("orbix night run: unknown flag --{bad}\nusage: orbix night run [\"prompt\"] [--until HH:MM|DURATION] [--max-tasks N] [--max-cost USD] [--out DIR] [--agent NAME]... [--json]");
         return Ok(2);
     }
     let max_tasks = match parsed.value("max-tasks") {
@@ -331,6 +338,30 @@ fn run_command(args: &[String]) -> io::Result<i32> {
         },
         None => None,
     };
+    let max_cost = match parsed.value("max-cost") {
+        Some(raw) => match crate::ledger::Usd::parse(raw) {
+            Ok(cost) if !cost.is_negative() => Some(cost),
+            Ok(_) => {
+                eprintln!("orbix night run: --max-cost takes a positive dollar amount");
+                return Ok(2);
+            }
+            Err(_) => {
+                eprintln!("orbix night run: --max-cost takes a dollar amount like 0.42");
+                return Ok(2);
+            }
+        },
+        None => None,
+    };
+    // The config default applies when the flag names none; 0 means no budget.
+    let max_cost = crate::ledger::budget::effective_limit(
+        max_cost,
+        crate::ledger::Usd::from_micros(
+            crate::config::Config::load()
+                .config
+                .budgets
+                .default_max_cost_micros(),
+        ),
+    );
     let prompt = (!parsed.positional.is_empty()).then(|| parsed.positional.join(" "));
     let (until, duration) = match (parsed.value("until"), parsed.value("run-duration")) {
         (Some(_), Some(_)) => {
@@ -367,6 +398,7 @@ fn run_command(args: &[String]) -> io::Result<i32> {
             max_tasks,
             out: parsed.value("out").map(PathBuf::from),
             agents: (!parsed.values("agent").is_empty()).then(|| parsed.values("agent")),
+            max_cost,
         },
         &Env::system(),
         agents,

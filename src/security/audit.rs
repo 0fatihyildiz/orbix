@@ -51,6 +51,9 @@ pub enum Actor {
     },
     /// A request signed with an api token; the token's public id.
     Token { token_id: String },
+    /// The server itself, for a line it writes without a request: a budget
+    /// that stopped a task.
+    System,
 }
 
 /// `sha256(prev_hash || canonical_json(record without hash))`.
@@ -411,6 +414,27 @@ pub fn tail(path: &Path, limit: usize) -> io::Result<Vec<Record>> {
         .into_iter()
         .filter_map(|line| serde_json::from_str(&line).ok())
         .collect())
+}
+
+/// Every line of `path` that parses, oldest first. A line that does not parse
+/// is left out; [`verify_chain`] reports it.
+pub fn read_chain<R: DeserializeOwned>(path: &Path) -> io::Result<Vec<R>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+    };
+    let mut records = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Ok(record) = serde_json::from_str(&line) {
+            records.push(record);
+        }
+    }
+    Ok(records)
 }
 
 /// Summary for `orbix audit status`.

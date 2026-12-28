@@ -1,3 +1,5 @@
+use crate::cli::projection::{self, cli_projection, Field, Input, ParseError};
+pub(crate) use crate::cli::projection::{boolean, optional_text};
 use std::collections::HashMap;
 
 use clap::parser::ValueSource;
@@ -37,16 +39,16 @@ const STATES: &[Choice<PaneAgentState>] = &[
     Choice::new("unknown", PaneAgentState::Unknown),
 ];
 
-pub(crate) fn state() -> Input<PaneAgentState> {
+/// `--state` when a report may carry a cost instead of a state.
+pub(crate) fn optional_state() -> Input<Option<PaneAgentState>> {
     Input::value("state", "STATE", |slot, value| {
-        *slot = parse_choice(STATES, "agent state", value)?;
+        *slot = Some(parse_choice(STATES, "agent state", value)?);
         Ok(())
     })
-    .required()
-    .configure(|arg| choices(arg, STATES))
+    .configure(|arg| {
+        choices(arg, STATES).help("The agent's state; required unless the report carries a cost")
+    })
 }
-use crate::cli::projection::{self, cli_projection, Field, Input, ParseError};
-pub(crate) use crate::cli::projection::{boolean, optional_text};
 
 pub(crate) fn pane_id() -> Input<String> {
     Input::positional("pane_id", 0, |slot, value| {

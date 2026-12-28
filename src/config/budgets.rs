@@ -20,6 +20,15 @@ impl Default for BudgetsConfig {
 }
 
 impl BudgetsConfig {
+    /// The default limit in micro-dollars; `None` when there is none.
+    pub(crate) fn default_max_cost_micros(&self) -> i64 {
+        if self.default_max_cost.is_finite() && self.default_max_cost > 0.0 {
+            (self.default_max_cost * 1_000_000.0).round() as i64
+        } else {
+            0
+        }
+    }
+
     /// What is wrong with the `[budgets]` table, if anything.
     pub fn diagnostics(&self) -> Vec<String> {
         let mut problems = Vec::new();
@@ -35,5 +44,21 @@ impl BudgetsConfig {
             );
         }
         problems
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_max_cost_reads_a_number_and_zero_means_none() {
+        assert_eq!(BudgetsConfig::default().default_max_cost_micros(), 0);
+        let config: BudgetsConfig = toml::from_str("default_max_cost = 1.5\n").unwrap();
+        assert_eq!(config.default_max_cost_micros(), 1_500_000);
+        assert_eq!(config.diagnostics(), Vec::<String>::new());
+        let negative: BudgetsConfig = toml::from_str("default_max_cost = -1\n").unwrap();
+        assert_eq!(negative.default_max_cost_micros(), 0);
+        assert_eq!(negative.diagnostics().len(), 1);
     }
 }

@@ -1745,8 +1745,26 @@ impl App {
         let Some(agent_label) = normalize_reported_agent_label(&params.agent) else {
             return invalid_agent(id);
         };
+        if params.is_empty() {
+            return encode_error(
+                id,
+                "invalid_request",
+                "pane.report_agent needs a state, or a cost with cost_usd or session_cost_usd",
+            );
+        }
         if let Err(message) = validate_optional_resume_argv(params.resume_argv.as_deref()) {
             return encode_error(id, "invalid_resume_argv", message);
+        }
+        let cost_report = params.cost_report(&agent_label);
+        if cost_report
+            .as_ref()
+            .is_some_and(|report| report.session_total.is_some() && report.session.is_none())
+        {
+            return encode_error(
+                id,
+                "invalid_request",
+                "session_cost_usd needs agent_session_id, so the session's previous total is known",
+            );
         }
         let report_is_newer = self
             .pane_terminal(ws_idx, pane_id)
@@ -1757,18 +1775,21 @@ impl App {
             params.agent_session_id,
             params.agent_session_path,
         );
-        self.handle_internal_event(crate::events::AppEvent::HookStateReported {
-            pane_id,
-            session_ref: session_ref.clone(),
-            source: params.source.clone(),
-            agent_label: agent_label.clone(),
-            state: detect_state_from_api(params.state),
-            message: params.message,
-            seq: params.seq,
-        });
+        // A cost-only report changes no state: screen detection keeps its authority.
+        if let Some(state) = params.state {
+            self.handle_internal_event(crate::events::AppEvent::HookStateReported {
+                pane_id,
+                session_ref: session_ref.clone(),
+                source: params.source.clone(),
+                agent_label: agent_label.clone(),
+                state: detect_state_from_api(state),
+                message: params.message,
+                seq: params.seq,
+            });
+        }
         let applied =
             report_is_newer && self.session_report_applied(ws_idx, pane_id, session_ref.as_ref());
-        self.report_agent_resume(
+        let response = self.report_agent_resume(
             id,
             ws_idx,
             pane_id,
@@ -1776,7 +1797,67 @@ impl App {
             agent_label,
             params.seq.filter(|_| applied),
             applied.then_some(params.resume_argv).flatten(),
-        )
+        );
+        if let Some(report) = cost_report {
+            self.record_pane_cost(ws_idx, pane_id, report);
+        }
+        response
+    }
+
+    /// Writes what a pane's hook reported it spent to the cost ledger,
+    /// attributed to the run or night that budgets the pane, else to the
+    /// agent's team; then stops any budget the entry pushes past its limit.
+    fn record_pane_cost(
+        &mut self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        report: crate::ledger::Report,
+    ) {
+        let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) else {
+            return;
+        };
+        let team = self
+            .pane_terminal(ws_idx, pane_id)
+            .and_then(|terminal| terminal.agent_team.clone());
+        let task = crate::ledger::budget::task_for_pane(&public_pane_id).or(team);
+        let Some(draft) = self
+            .security
+            .ledger()
+            .hook_draft(&public_pane_id, &report, task, None)
+        else {
+            return;
+        };
+        if let Some(recorded) = self.security.record_cost(draft) {
+            self.stop_budgets(&recorded.breaches);
+        }
+    }
+
+    /// Stops every breached budget: a run is marked `budget_exceeded`, and each
+    /// pane it still owns, still showing the terminal it registered, is closed
+    /// the way `orchestrate stop` closes one. The breach itself was journaled
+    /// before this ran.
+    pub(crate) fn stop_budgets(&mut self, breaches: &[crate::ledger::budget::Breach]) {
+        crate::ledger::budget::stop(breaches, |pane_id, terminal_id| {
+            let Some((ws_idx, pane_id)) = self.parse_pane_id(pane_id) else {
+                return;
+            };
+            if self
+                .state
+                .terminal_id_for_pane(ws_idx, pane_id)
+                .is_none_or(|shown| shown.to_string() != terminal_id)
+            {
+                return;
+            }
+            let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) else {
+                return;
+            };
+            let _ = self.close_pane(
+                "budget".into(),
+                &PaneTarget {
+                    pane_id: public_pane_id,
+                },
+            );
+        });
     }
 
     pub(super) fn handle_pane_report_agent_session(

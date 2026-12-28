@@ -110,6 +110,14 @@ pub(crate) mod samples {
         if let Some(value) = schema.get("const") {
             return value.clone();
         }
+        // A schema may show a valid value; the first example is one.
+        if let Some(example) = schema
+            .get("examples")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|examples| examples.first())
+        {
+            return example.clone();
+        }
         if let Some(values) = schema.get("enum").and_then(serde_json::Value::as_array) {
             return values[0].clone();
         }
@@ -256,6 +264,7 @@ mod tests {
             "plugin.pane.open",
             "plugin.pane.focus",
             "plugin.pane.close",
+            "ledger.add",
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();

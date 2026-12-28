@@ -440,6 +440,7 @@ fn agent_spawn(params: AgentSpawnParams) -> std::io::Result<i32> {
             wait: wait_for_prompt.then(|| AgentPromptWaitOptions {
                 until: Vec::new(),
                 timeout_ms: None,
+                park_max_ms: None,
                 submission_deadline: None,
             }),
         }),

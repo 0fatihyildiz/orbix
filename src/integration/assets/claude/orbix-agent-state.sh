@@ -13,7 +13,7 @@ trap 'rm -f "$hook_input_file"' EXIT HUP INT TERM
 cat >"$hook_input_file" 2>/dev/null || true
 
 case "$action" in
-  session|mail) ;;
+  session|mail|cost) ;;
   *) exit 0 ;;
 esac
 
@@ -91,6 +91,90 @@ if action == "mail":
     }))
     sys.stdout.flush()
     mail_request({"ack": True})
+    raise SystemExit(0)
+if action == "cost":
+    # Claude Code's Stop and SubagentStop payloads carry `transcript_path` (and
+    # `agent_transcript_path` for a subagent) and `model`, but no cost or usage
+    # totals (https://code.claude.com/docs/en/hooks#stop-input). The session's
+    # cost so far is therefore summed from the transcript's assistant entries,
+    # which carry `costUSD` and `message.usage`; a payload that does carry
+    # `total_cost_usd` and `usage` wins. Orbix records the delta over the
+    # session's previous report, so a cumulative total is what it wants.
+    # https://code.claude.com/docs/en/hooks#stop-input
+    if hook_event_name not in ("Stop", "SubagentStop"):
+        raise SystemExit(0)
+    transcript_path = hook_input.get(
+        "agent_transcript_path" if hook_event_name == "SubagentStop" else "transcript_path"
+    )
+    cost_usd = 0.0
+    tokens_in = 0
+    tokens_out = 0
+    seen_message_ids = set()
+    try:
+        if isinstance(transcript_path, str) and transcript_path:
+            with open(transcript_path, encoding="utf-8") as handle:
+                for line in handle:
+                    try:
+                        record = json.loads(line)
+                    except Exception:
+                        continue
+                    if not isinstance(record, dict) or record.get("type") != "assistant":
+                        continue
+                    message = record.get("message") or {}
+                    message_id = message.get("id")
+                    # One assistant message is written once per content block;
+                    # its cost and usage count once.
+                    if message_id and message_id in seen_message_ids:
+                        continue
+                    if message_id:
+                        seen_message_ids.add(message_id)
+                    usage = message.get("usage") or {}
+                    tokens_in += sum(int(usage.get(key) or 0) for key in (
+                        "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+                    tokens_out += int(usage.get("output_tokens") or 0)
+                    cost_usd += float(record.get("costUSD") or 0)
+    except Exception:
+        pass
+    total = hook_input.get("total_cost_usd")
+    if isinstance(total, (int, float)) and not isinstance(total, bool):
+        cost_usd = float(total)
+    usage = hook_input.get("usage")
+    if isinstance(usage, dict) and usage:
+        tokens_in = sum(int(usage.get(key) or 0) for key in (
+            "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        tokens_out = int(usage.get("output_tokens") or 0)
+    if cost_usd <= 0 and tokens_in == 0 and tokens_out == 0:
+        raise SystemExit(0)
+    session_id = hook_input.get("agent_id") if hook_event_name == "SubagentStop" else None
+    session_id = session_id or hook_input.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        raise SystemExit(0)
+    cost_text = f"{cost_usd:.6f}".rstrip("0").rstrip(".") or "0"
+    params = {
+        "pane_id": pane_id,
+        "source": source,
+        "agent": "claude",
+        "session_cost_usd": cost_text,
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+        "agent_session_id": session_id,
+    }
+    model = hook_input.get("model")
+    if isinstance(model, str) and model:
+        params["model"] = model
+    request = {"id": request_id, "method": "pane.report_agent", "params": params}
+    try:
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.settimeout(0.5)
+        client.connect(socket_path)
+        client.sendall((json.dumps(request) + "\n").encode())
+        try:
+            client.recv(4096)
+        except Exception:
+            pass
+        client.close()
+    except Exception:
+        pass
     raise SystemExit(0)
 if hook_event_name != "SessionStart":
     raise SystemExit(0)

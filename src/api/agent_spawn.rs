@@ -48,6 +48,7 @@ pub(crate) fn spawn_agent(
         slot,
         env,
         driver,
+        max_cost,
         ..
     } = params;
     let direction = direction.unwrap_or(SplitDirection::Right);
@@ -150,6 +151,22 @@ pub(crate) fn spawn_agent(
             }
         }
     };
+    // The budget is this pane's alone; a cost entry in it beyond the limit closes it.
+    let default = crate::config::Config::load()
+        .config
+        .budgets
+        .default_max_cost_micros();
+    if let Some(max_cost) =
+        crate::ledger::budget::effective_limit(max_cost, crate::ledger::Usd::from_micros(default))
+    {
+        crate::ledger::budget::register(
+            &format!("agent:{}", pane.pane_id),
+            crate::ledger::budget::BudgetKind::Agent,
+            None,
+            [(pane.pane_id.clone(), pane.terminal_id.clone())],
+            max_cost,
+        );
+    }
     encode_success(
         request_id,
         ResponseResult::AgentSpawned {

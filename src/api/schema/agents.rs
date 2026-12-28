@@ -43,6 +43,10 @@ cli_params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub timeout_ms: Option<u64> => Field::new(None).input(bindings::timeout()
             .help("Fail after this many milliseconds")),
+        /// Longest a rate-limited agent is parked before the wait gives up on
+        /// it, in milliseconds; the flag's `--park-max`, or four hours.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub park_max_ms: Option<u64> => Field::new(None).input(bindings::park_max()),
     }
 }
 
@@ -55,6 +59,9 @@ cli_params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub timeout_ms: Option<u64> => Field::new(None).input(bindings::timeout()
             .help("Fail after this many milliseconds")),
+        /// As for `agent wait`: longest a rate-limited agent is parked first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub park_max_ms: Option<u64> => Field::new(None).input(bindings::park_max()),
         #[serde(skip)]
         #[schemars(skip)]
         pub(crate) submission_deadline: Option<std::time::Instant> => Field::new(None::<std::time::Instant>),
@@ -284,6 +291,15 @@ cli_params! {
         #[serde(default)]
         pub driver: crate::driver::DriverPreference => Field::new(crate::driver::DriverPreference::Auto)
             .input(bindings::driver()),
+        /// Most this agent may spend, from the cost ledger, before its pane is
+        /// closed. Decimal dollars; omitted, `[budgets] default_max_cost` applies.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub max_cost: Option<crate::ledger::Usd> => Field::new(None::<crate::ledger::Usd>).input(
+            crate::cli::projection::Input::value("max-cost", "USD", |slot, value| {
+                *slot = Some(crate::ledger::Usd::parse(value).map_err(crate::cli::projection::ParseError::Usage)?);
+                Ok(())
+            }).configure(|arg| arg.help("Close the agent's pane once it has spent this many US dollars")),
+        ),
         /// CLI-only: prompt submitted once the agent is ready.
         #[serde(skip)]
         #[schemars(skip)]

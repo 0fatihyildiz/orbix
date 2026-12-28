@@ -3,7 +3,7 @@
 //! second for the caller to checkpoint, read the budget, or stop the run. When
 //! the turn ends, everything the agent started is ended with it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -66,6 +66,15 @@ const TICK_EVERY: Duration = Duration::from_secs(1);
 /// Bytes of the reply's end read for a limit message.
 const TAIL_BYTES: u64 = 8192;
 
+/// Where the hooks of a headless run report what it spends, named to the
+/// agent in `ORBIX_NIGHT_COST_FILE`: one JSON object per line,
+/// `{"usd":"0.42","tokens_in":120,"tokens_out":30,"model":"…"}`. The runner
+/// reads it while the agent runs and records each line in the cost ledger
+/// under the night's task.
+pub(crate) fn cost_file(log: &Path) -> PathBuf {
+    log.with_extension("costs.jsonl")
+}
+
 /// Runs `agent` with `prompt` in `cwd`, appending what it prints to `log`,
 /// until it exits, `deadline` passes on `clock`, the night is stopped, or the
 /// tick says stop.
@@ -101,10 +110,15 @@ pub(crate) fn invoke(
     let Ok(err_file) = file.try_clone() else {
         return Outcome::Failed("cannot clone log handle".into());
     };
+    // This run's hooks start with an empty cost file, so an earlier run's
+    // reports are never counted twice.
+    let costs = cost_file(log);
+    let _ = std::fs::write(&costs, b"");
     let mut cmd = Command::new(bin);
     cmd.args(args)
         .current_dir(cwd)
         .env("ORBIX_NIGHT", "1")
+        .env("ORBIX_NIGHT_COST_FILE", &costs)
         .env("CI", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))

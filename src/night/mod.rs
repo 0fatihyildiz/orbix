@@ -26,9 +26,39 @@ pub(crate) mod tasks;
 pub(crate) mod usage;
 pub(crate) mod util;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use crate::config::NightConfig;
+
+/// The nights whose budget was breached, by night id, as `budget::stop` tells
+/// the night's workers to end their agents.
+static BUDGET_HITS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Records that `night_id` spent its `--max-cost`.
+pub(crate) fn budget_exceeded(night_id: &str) {
+    BUDGET_HITS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(night_id.to_owned());
+}
+
+/// Whether `night_id` has breached its budget since it started.
+pub(crate) fn budget_hit(night_id: &str) -> bool {
+    BUDGET_HITS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(night_id)
+}
+
+/// Forgets `night_id`'s breach, when its night ends.
+pub(crate) fn budget_hit_clear(night_id: &str) {
+    BUDGET_HITS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(night_id);
+}
 
 /// Where night mode keeps its own files: the pinned queue and the history of
 /// finished ideas, under Orbix's state folder.

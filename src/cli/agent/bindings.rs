@@ -52,6 +52,21 @@ pub(crate) fn until() -> Input<Vec<AgentStatus>> {
     .configure(|arg| choices(arg, STATUSES))
 }
 
+/// `--park-max DURATION`: longest a rate-limited agent is parked.
+pub(crate) fn park_max() -> Input<Option<u64>> {
+    Input::value("park-max", "DURATION", |slot, value| {
+        *slot = Some(crate::night::util::parse_park_max_ms(value).ok_or_else(|| {
+            crate::cli::projection::ParseError::Usage(format!("invalid park-max duration: {value}"))
+        })?);
+        Ok(())
+    })
+    .configure(|arg| {
+        arg.help(
+            "Longest a rate-limited agent is parked before the wait gives up on it (default 4h, 0 parks never)",
+        )
+    })
+}
+
 pub(crate) fn timeout() -> Input<Option<u64>> {
     Input::value("timeout", "MS", |slot, value| {
         *slot = Some(super::super::parse_u64_flag("--timeout", value)?);
@@ -262,6 +277,7 @@ pub(crate) fn wait_presence() -> Input<Option<crate::api::schema::AgentPromptWai
         *slot = Some(crate::api::schema::AgentPromptWaitOptions {
             until: Vec::new(),
             timeout_ms: None,
+            park_max_ms: None,
             submission_deadline: None,
         });
         Ok(())

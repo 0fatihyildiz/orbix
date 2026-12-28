@@ -494,7 +494,55 @@ crate::cli::projection::cli_params! {
         pub pane_id: String => Field::new(String::new()).input(binding::pane_id()),
         pub source: String => Field::new(String::new()).input(binding::source()),
         pub agent: String => Field::new(String::new()).input(binding::text("agent", "LABEL").required()),
-        pub state: PaneAgentState => Field::new(PaneAgentState::Unknown).input(binding::state()),
+        /// The agent's state. Absent only on a report that carries a cost
+        /// (`cost_usd` or `session_cost_usd`), which changes no state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub state: Option<PaneAgentState> => Field::new(None).input(binding::optional_state()),
+        /// What the turn that just ended spent, as a decimal dollar string;
+        /// recorded in the cost ledger as this pane's spend.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cost_usd: Option<crate::ledger::Usd> => Field::new(None).input(
+            crate::cli::projection::Input::value("cost-usd", "USD", |slot, value| {
+                *slot = Some(crate::ledger::Usd::parse(value).map_err(crate::cli::projection::ParseError::Usage)?);
+                Ok(())
+            })
+            .configure(|arg| {
+                arg.help("US dollars the turn that just ended spent, like 0.42")
+                    .conflicts_with("session-cost-usd")
+            }),
+        ),
+        /// The session's running cost so far, as a decimal dollar string; the
+        /// ledger records the delta over the session's previous report. Needs
+        /// `agent_session_id` so the session is known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub session_cost_usd: Option<crate::ledger::Usd> => Field::new(None).input(
+            crate::cli::projection::Input::value("session-cost-usd", "USD", |slot, value| {
+                *slot = Some(crate::ledger::Usd::parse(value).map_err(crate::cli::projection::ParseError::Usage)?);
+                Ok(())
+            })
+            .configure(|arg| {
+                arg.help("The session's running cost so far; the ledger records what is new")
+            }),
+        ),
+        /// Input tokens of the turn, or of the session so far with `session_cost_usd`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tokens_in: Option<u64> => Field::new(None).input(
+            crate::cli::projection::Input::value("tokens-in", "N", |slot, value| {
+                *slot = Some(value.parse::<u64>().map_err(|_| crate::cli::projection::ParseError::Usage(format!("invalid token count: {value}")))?);
+                Ok(())
+            }),
+        ),
+        /// Output tokens, as `tokens_in`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tokens_out: Option<u64> => Field::new(None).input(
+            crate::cli::projection::Input::value("tokens-out", "N", |slot, value| {
+                *slot = Some(value.parse::<u64>().map_err(|_| crate::cli::projection::ParseError::Usage(format!("invalid token count: {value}")))?);
+                Ok(())
+            }),
+        ),
+        /// The model the spend is priced on, when the hook knows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model: Option<String> => Field::new(None).input(crate::cli::projection::optional_text("model", "MODEL")),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub message: Option<String> => Field::new(None).input(binding::optional_text("message", "TEXT")),
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -507,6 +555,40 @@ crate::cli::projection::cli_params! {
         /// first element must be a plain command name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub resume_argv: Option<Vec<String>> => Field::new(None).input(binding::resume()),
+    }
+}
+
+impl PaneReportAgentParams {
+    /// The cost this report carries, if any: what the turn spent, or the
+    /// session's total so far. A total without a session id is not a report.
+    pub(crate) fn cost_report(&self, agent: &str) -> Option<crate::ledger::Report> {
+        let tokens = crate::ledger::CostSoFar {
+            cost: crate::ledger::Usd::ZERO,
+            tokens_in: self.tokens_in.unwrap_or_default(),
+            tokens_out: self.tokens_out.unwrap_or_default(),
+        };
+        if let Some(cost) = self.cost_usd {
+            return Some(crate::ledger::Report {
+                agent: agent.to_owned(),
+                model: self.model.clone(),
+                session: self.agent_session_id.clone(),
+                increment: Some(crate::ledger::CostSoFar { cost, ..tokens }),
+                session_total: None,
+            });
+        }
+        let cost = self.session_cost_usd?;
+        Some(crate::ledger::Report {
+            agent: agent.to_owned(),
+            model: self.model.clone(),
+            session: self.agent_session_id.clone(),
+            increment: None,
+            session_total: Some(crate::ledger::CostSoFar { cost, ..tokens }),
+        })
+    }
+
+    /// Whether the report says anything: a state or a cost.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.state.is_none() && self.cost_usd.is_none() && self.session_cost_usd.is_none()
     }
 }
 

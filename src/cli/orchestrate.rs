@@ -131,6 +131,13 @@ fn run_plan(flags: OrchestrateRunParams) -> std::io::Result<i32> {
     if flags.timeout_override_ms.is_some() {
         plan.timeout = flags.timeout_override_ms;
     }
+    // A flag on the command line wins over the plan's own budget and park bound.
+    if flags.max_cost.is_some() {
+        plan.max_cost = flags.max_cost;
+    }
+    if flags.park_max_ms.is_some() {
+        plan.park_max_ms = flags.park_max_ms;
+    }
     plan.caller_pane_id = crate::cli::target::caller_pane_id();
     send("cli:orchestrate:run", Method::OrchestrateRun(plan))
 }
@@ -166,6 +173,16 @@ mod tests {
         assert_eq!(run.timeout_override_ms, Some(5000));
         assert_eq!(run.plan_path, "plan.json");
         assert!(run.workers.is_empty(), "the plan is read at run time");
+        let Operation::Run(run) =
+            parse(&["run", "plan.json", "--max-cost", "0.5", "--park-max", "90s"]).unwrap()
+        else {
+            panic!("run")
+        };
+        assert_eq!(
+            run.max_cost.map(|cost| cost.to_decimal()),
+            Some("0.5".into())
+        );
+        assert_eq!(run.park_max_ms, Some(90_000));
         let Operation::Status(status) = parse(&["status", "r7"]).unwrap() else {
             panic!("status")
         };

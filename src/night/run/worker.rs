@@ -50,6 +50,17 @@ pub(super) fn worker(i: usize, shared: &Mutex<Shared>, night: &Night<'_>) {
         if retired {
             break;
         }
+        if night.budget_hit() {
+            // The breach is journaled already; every agent of the night stops here.
+            lock().agents[i].retired = true;
+            night.emit(
+                events::kind::IDLE,
+                &me,
+                "",
+                "the night spent its --max-cost, so it is done for tonight",
+            );
+            break;
+        }
         if let Some(until) = blocked {
             if until > now {
                 if until >= wake {
@@ -172,7 +183,15 @@ pub(super) fn worker(i: usize, shared: &Mutex<Shared>, night: &Night<'_>) {
         let mut low_saved = false;
         // Why the tick asked to stop (a reserve), with whether it was the weekly one.
         let mut reserve_stop: Option<(String, bool)> = None;
+        let mut budget_stop = false;
+        // What the run's hooks have reported so far, as a byte offset into its cost file.
+        let mut cost_offset = 0_u64;
         let mut tick = || -> TickAction {
+            night.record_costs(&me, &log_path, &mut cost_offset);
+            if night.budget_hit() {
+                budget_stop = true;
+                return TickAction::Stop;
+            }
             if last_check.elapsed() >= CHECK_EVERY {
                 last_check = Instant::now();
                 if live_usage {
@@ -258,12 +277,14 @@ pub(super) fn worker(i: usize, shared: &Mutex<Shared>, night: &Night<'_>) {
         let stop_reason = match &outcome {
             Outcome::Ok => None,
             Outcome::Limit(_) => Some("it hit its usage limit".to_string()),
-            Outcome::Stopped => Some(
+            Outcome::Stopped => Some(if budget_stop {
+                "the night spent its --max-cost".to_string()
+            } else {
                 reserve_stop
                     .as_ref()
                     .map(|(reason, _)| format!("it reached its reserve ({reason})"))
-                    .unwrap_or_else(|| "it was stopped".to_string()),
-            ),
+                    .unwrap_or_else(|| "it was stopped".to_string())
+            }),
             Outcome::Interrupted => Some("you stopped the night".to_string()),
             Outcome::Timeout(at) if *at >= wake => {
                 Some("the night ended at your wake time".to_string())

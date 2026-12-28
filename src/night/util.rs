@@ -373,6 +373,15 @@ pub(crate) fn parse_duration(text: &str) -> Option<u64> {
     (covered > 0 && only_spaces && seconds > 0.0).then(|| seconds.round() as u64)
 }
 
+/// A parking bound (`--park-max`): a duration, or `0` for no parking at all,
+/// as milliseconds.
+pub(crate) fn parse_park_max_ms(text: &str) -> Option<u64> {
+    if text.trim() == "0" {
+        return Some(0);
+    }
+    parse_duration(text).map(|seconds| seconds.saturating_mul(1000))
+}
+
 #[cfg(test)]
 mod tests;
 

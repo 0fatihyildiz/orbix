@@ -10,6 +10,7 @@ use super::events::EventEnvelope;
 use super::integrations::{
     IntegrationInstallResult, IntegrationTarget, IntegrationUninstallResult,
 };
+use super::ledger::LedgerSummary;
 use super::orchestrate::{OrchestrateReportWorkers, OrchestrateRun, OrchestrateStatus};
 use super::panes::{
     LayoutDescription, PaneEdgesResult, PaneFocusDirectionResult, PaneInfo, PaneLayoutSnapshot,
@@ -215,6 +216,15 @@ pub enum ResponseResult {
     },
     RecordStatus {
         recordings: Vec<RecordingInfo>,
+    },
+    LedgerAdded {
+        entry: crate::ledger::Entry,
+    },
+    LedgerList {
+        entries: Vec<crate::ledger::Entry>,
+    },
+    LedgerSummary {
+        summary: LedgerSummary,
     },
     AgentSlots {
         slots: Vec<AgentSlotInfo>,

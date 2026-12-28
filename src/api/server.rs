@@ -797,7 +797,16 @@ fn handle_request(
     if let Method::OrchestrateStop(target) = request.method {
         return super::orchestrate::stop(request.id, target, api_tx);
     }
-
+    // The cost ledger belongs to the api layer like the token store does.
+    if let Method::LedgerAdd(params) = request.method {
+        return super::ledger::add(request.id, params, security, api_tx);
+    }
+    if let Method::LedgerList(params) = request.method {
+        return super::ledger::list(request.id, params, security);
+    }
+    if let Method::LedgerSummary(params) = request.method {
+        return super::ledger::summary(request.id, params, security);
+    }
     if matches!(&request.method, Method::ClientShellSurfaceSet(_)) {
         return error_response_json(
             request.id,

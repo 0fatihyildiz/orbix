@@ -10,12 +10,16 @@ use crate::night::runner::Stop;
 use crate::night::util::testutil::TempDir;
 
 fn at(hour: u8, minute: u8) -> OffsetDateTime {
+    at_on(27, hour, minute)
+}
+
+fn at_on(day: u8, hour: u8, minute: u8) -> OffsetDateTime {
     OffsetDateTime::UNIX_EPOCH
         .replace_year(2026)
         .unwrap()
         .replace_month(Month::December)
         .unwrap()
-        .replace_day(27)
+        .replace_day(day)
         .unwrap()
         .replace_time(Time::from_hms(hour, minute, 0).unwrap())
 }
@@ -271,6 +275,115 @@ fn a_stopped_night_still_writes_the_report() {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
     assert!(left.is_empty(), "{left}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_night_stops_at_its_budget_when_its_agents_hooks_report_cost() {
+    let root = TempDir::new("night-budget");
+    // A build whose hooks keep reporting 0.6 dollars through the run's cost
+    // file while it works, the way a bundled Stop hook reports a session total.
+    let spending = r#"#!/bin/sh
+name="$(basename "$0")"
+prompt="$1"
+if printf '%s' "$prompt" | grep -q "grill this idea"; then
+  printf '# Grill\n\n1. Which stack?\nSvelte. Source: guess, ask what they know\n' > GRILL.md
+  printf '# Spec\n\nBuild it.\n' > SPEC.md
+  exit 0
+fi
+printf '# Notes\n\n- %s wrote step 1\n' "$name" >> NOTES.md
+while :; do
+  printf '%s\n' '{"usd":"0.6","tokens_in":100,"tokens_out":20,"model":"test-model"}' >> "$ORBIX_NIGHT_COST_FILE"
+  sleep 0.2
+done
+"#;
+    let mut agent = fake_agent(&root, "spender", spending);
+    agent.command = vec![
+        agent.path.clone().unwrap().display().to_string(),
+        "{prompt}".into(),
+    ];
+    // Its own date: budgets are registered process-wide under the night's
+    // task id, and another test's night ending on the same date would forget
+    // this one's budget before its agent is stopped.
+    let summary = run(
+        &config(None),
+        &Options {
+            prompt: Some("Build a tray icon".into()),
+            until: Some("07:30".into()),
+            out: Some(root.path().join("out")),
+            max_cost: Some(crate::ledger::Usd::parse("1").unwrap()),
+            ..Options::default()
+        },
+        &env(&root),
+        vec![agent],
+        Arc::new(ManualClock::new(at_on(28, 23, 41))),
+        Stop::default(),
+        Arc::new(|_: &str| {}),
+    )
+    .unwrap();
+    assert!(!summary.stopped, "the night was not stopped by hand");
+    assert!(
+        summary
+            .summary
+            .contains("the night spent its budget: 1.2 of 1"),
+        "{}",
+        summary.summary
+    );
+    assert_eq!(summary.tasks.len(), 1);
+    assert_eq!(
+        summary.tasks[0].status,
+        Status::Pending,
+        "the task goes back to the queue"
+    );
+    let log = kinds(&summary.night);
+    assert!(
+        log.iter().any(|(kind, _, _)| kind == events::kind::IDLE),
+        "{log:?}"
+    );
+    let lines = events::read(&summary.night.join("events.jsonl"));
+    assert!(
+        lines.iter().any(|event| event.kind == events::kind::END
+            && event.msg.contains("the night spent its budget: 1.2 of 1")),
+        "{lines:?}"
+    );
+    // The breach is journaled with the night's task, and the entries are the
+    // hooks' records under that task, chained like every ledger entry.
+    let journal = crate::security::audit::read_chain::<crate::security::audit::Record>(
+        &root.path().join("audit.jsonl"),
+    )
+    .unwrap();
+    let breach = journal
+        .iter()
+        .find(|record| record.body.method == "budget.exceeded")
+        .expect("the breach is journaled");
+    assert_eq!(breach.body.params["budget"], "night:2026-12-28");
+    assert_eq!(breach.body.params["kind"], "night");
+    assert_eq!(breach.body.params["limit_usd"], "1");
+    assert_eq!(breach.body.params["spent_usd"], "1.2");
+    assert_eq!(breach.body.actor, crate::security::audit::Actor::System);
+    let ledger_path = root.path().join("ledger.jsonl");
+    let entries = crate::ledger::read(&ledger_path).unwrap();
+    assert!(entries.len() >= 2);
+    for entry in &entries {
+        assert_eq!(entry.body.source, crate::ledger::Source::Hook);
+        assert_eq!(entry.body.task.as_deref(), Some("night:2026-12-28"));
+        assert_eq!(entry.body.agent.as_deref(), Some("spender"));
+        assert_eq!(entry.body.model.as_deref(), Some("test-model"));
+        assert_eq!(entry.body.tokens_in, Some(100));
+    }
+    assert!(crate::ledger::verify(&ledger_path)
+        .unwrap()
+        .broken
+        .is_none());
+    let notes = std::fs::read_to_string(summary.night.join("build-a-tray-icon/NOTES.md")).unwrap();
+    assert!(
+        notes.contains("stopped: the night spent its --max-cost"),
+        "{notes}"
+    );
+    assert!(
+        !super::super::budget_hit("night:2026-12-28"),
+        "cleared when the night ends"
+    );
 }
 
 #[cfg(unix)]

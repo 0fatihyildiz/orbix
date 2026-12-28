@@ -1368,6 +1368,13 @@ impl App {
                     "orchestrate methods are driven by the api server",
                 )
             }
+            Method::LedgerAdd(_) | Method::LedgerList(_) | Method::LedgerSummary(_) => {
+                return responses::encode_error(
+                    request.id,
+                    "invalid_request",
+                    "ledger methods are answered by the api server",
+                )
+            }
             Method::PopupClose(_) => {
                 return if self.close_popup_pane() {
                     responses::encode_success(request.id, ResponseResult::Ok {})

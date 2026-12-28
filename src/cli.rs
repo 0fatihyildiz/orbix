@@ -26,6 +26,7 @@ mod audit;
 mod completion;
 mod driver;
 mod integration;
+pub(crate) mod ledger;
 mod machine;
 mod mcp;
 pub(crate) mod night;
@@ -155,6 +156,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         }
         "api" => api::run_api_command(&args[2..])?,
         "audit" => audit::run_audit_command(&args[2..])?,
+        "ledger" => ledger::run_ledger_command(&args[2..])?,
         "token" => token::run_token_command(&args[2..])?,
         "record" => record::run_record_command(&args[2..])?,
         "status" => status::run_status_command(&args[2..])?,
@@ -200,6 +202,7 @@ fn api_group(name: &str) -> Option<clap::Command> {
         "orchestrate" => orchestrate::command(),
         "token" => token::command(),
         "record" => record::command(),
+        "ledger" => ledger::command(),
         _ => return None,
     })
 }

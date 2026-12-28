@@ -64,10 +64,21 @@ const HOOK_REMOVALS: &[HookRemoval] = &[
 
 /// Actions the install registers itself: an install never removes them, so
 /// only the uninstall does.
-const UNINSTALL_ONLY_REMOVALS: &[HookRemoval] = &[HookRemoval {
-    event: "UserPromptSubmit",
-    actions: &["mail"],
-}];
+const UNINSTALL_ONLY_REMOVALS: &[HookRemoval] = &[
+    HookRemoval {
+        event: "UserPromptSubmit",
+        actions: &["mail"],
+    },
+    HookRemoval {
+        event: "Stop",
+        actions: &["cost"],
+    },
+];
+
+/// The hooks the install registers beside `SessionStart`, as (event, action):
+/// mail is handed to the agent when it submits a prompt, and the cost of the
+/// session is reported when the main agent stops responding.
+const ACTION_HOOKS: &[(&str, &str)] = &[("UserPromptSubmit", "mail"), ("Stop", "cost")];
 
 pub(crate) fn install(content: &str, settings_path: &Path, hook_path: &Path) -> io::Result<String> {
     let original = parse_value(content, settings_path)?;
@@ -88,15 +99,18 @@ pub(crate) fn install(content: &str, settings_path: &Path, hook_path: &Path) -> 
         Some(SESSION_START_MATCHER),
     )?;
     // Mail spooled for the pane is handed to the agent as context the next
-    // time it submits a prompt.
+    // time it submits a prompt, and the session's cost is reported when the
+    // main agent stops responding.
     if !cfg!(windows) {
-        ensure_command_hook(
-            hooks,
-            "UserPromptSubmit",
-            hook_command(hook_path, Some("mail")),
-            10,
-            None,
-        )?;
+        for (event, action) in ACTION_HOOKS {
+            ensure_command_hook(
+                hooks,
+                event,
+                hook_command(hook_path, Some(action)),
+                10,
+                None,
+            )?;
+        }
     }
 
     if desired == original {
@@ -296,53 +310,13 @@ fn rewrite(
     }
 
     if kind == EditKind::Install && !cfg!(windows) {
-        // The text so far says whether the mail hook is registered; the edit only
+        // The text so far says whether each hook is registered; the edit only
         // has to add what it lacks, in the style of the file it is added to.
-        let mail = hook_command(hook_path, Some("mail"));
-        let current = parse_value(&root.to_string(), settings_path)?;
-        let installed = current
-            .get("hooks")
-            .and_then(|hooks| hooks.get("UserPromptSubmit"))
-            .and_then(Value::as_array)
-            .is_some_and(|entries| {
-                entries.iter().any(|entry| {
-                    entry
-                        .get("hooks")
-                        .and_then(Value::as_array)
-                        .is_some_and(|hooks| {
-                            hooks.iter().any(|hook| {
-                                hook.get("command").and_then(Value::as_str) == Some(mail.as_str())
-                            })
-                        })
-                })
-            });
-        if !installed {
-            match hooks.get("UserPromptSubmit") {
-                Some(property) => {
-                    let entries = property.array_value().ok_or_else(|| {
-                        io::Error::other("hook entries for UserPromptSubmit must be an array")
-                    })?;
-                    if direct_children_are_compact(&entries.children()) {
-                        let updated =
-                            append_mail_entry_compact(&root.to_string(), hook_path, settings_path)?;
-                        return rewrite(&updated, settings_path, hook_path, kind, desired);
-                    }
-                    entries.append(mail_hook_input(hook_path));
-                }
-                None if direct_children_are_compact(&hooks.children()) => {
-                    let updated =
-                        append_mail_property_compact(&root.to_string(), hook_path, settings_path)?;
-                    return rewrite(&updated, settings_path, hook_path, kind, desired);
-                }
-                None => {
-                    let entries = hooks
-                        .append("UserPromptSubmit", CstInputValue::Array(Vec::new()))
-                        .array_value()
-                        .ok_or_else(|| {
-                            io::Error::other("failed to create UserPromptSubmit hook array")
-                        })?;
-                    entries.append(mail_hook_input(hook_path));
-                }
+        for (event, action) in ACTION_HOOKS {
+            if let Some(updated) =
+                ensure_action_hook(&root, &hooks, hook_path, settings_path, event, action)?
+            {
+                return rewrite(&updated, settings_path, hook_path, kind, desired);
             }
         }
     }
@@ -438,9 +412,9 @@ fn canonical_hook_value(hook_path: &Path) -> Value {
     })
 }
 
-/// The mail entry as the CST writes it into a pretty-printed file.
-fn mail_hook_input(hook_path: &Path) -> CstInputValue {
-    let command = hook_command(hook_path, Some("mail"));
+/// A one-command hook entry as the CST writes it into a pretty-printed file.
+fn action_hook_input(hook_path: &Path, action: &str) -> CstInputValue {
+    let command = hook_command(hook_path, Some(action));
     json!({
         hooks: [{
             "type": "command",
@@ -609,17 +583,92 @@ fn append_to_container(
 }
 
 /// The mail entry as text for a compact file, in the shape `canonical_hook_json` uses.
+#[cfg(test)]
 fn mail_hook_json(hook_path: &Path) -> io::Result<String> {
-    let command = serde_json::to_string(&hook_command(hook_path, Some("mail")))?;
-    Ok(format!(
-        "{{\"hooks\":[{{\"type\":\"command\",\"command\":{command},\"timeout\":10}}]}}"
-    ))
+    action_hook_json(hook_path, "mail")
 }
 
-fn append_mail_property_compact(
+#[cfg(test)]
+fn cost_hook_json(hook_path: &Path) -> io::Result<String> {
+    action_hook_json(hook_path, "cost")
+}
+
+/// Adds the `action` hook to `event` unless the current text already registers
+/// it: in place for a pretty-printed file, or as new text for a compact one,
+/// which the caller rewrites from so the next hook sees it.
+fn ensure_action_hook(
+    root: &CstRootNode,
+    hooks: &CstObject,
+    hook_path: &Path,
+    settings_path: &Path,
+    event: &str,
+    action: &str,
+) -> io::Result<Option<String>> {
+    let command = hook_command(hook_path, Some(action));
+    let current = parse_value(&root.to_string(), settings_path)?;
+    let installed = current
+        .get("hooks")
+        .and_then(|hooks| hooks.get(event))
+        .and_then(Value::as_array)
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry
+                    .get("hooks")
+                    .and_then(Value::as_array)
+                    .is_some_and(|hooks| {
+                        hooks.iter().any(|hook| {
+                            hook.get("command").and_then(Value::as_str) == Some(command.as_str())
+                        })
+                    })
+            })
+        });
+    if installed {
+        return Ok(None);
+    }
+    match hooks.get(event) {
+        Some(property) => {
+            let entries = property.array_value().ok_or_else(|| {
+                io::Error::other(format!("hook entries for {event} must be an array"))
+            })?;
+            if direct_children_are_compact(&entries.children()) {
+                let updated = append_action_entry_compact(
+                    &root.to_string(),
+                    hook_path,
+                    settings_path,
+                    event,
+                    action,
+                )?;
+                return Ok(Some(updated));
+            }
+            entries.append(action_hook_input(hook_path, action));
+        }
+        None if direct_children_are_compact(&hooks.children()) => {
+            let updated = append_action_property_compact(
+                &root.to_string(),
+                hook_path,
+                settings_path,
+                event,
+                action,
+            )?;
+            return Ok(Some(updated));
+        }
+        None => {
+            let entries = hooks
+                .append(event, CstInputValue::Array(Vec::new()))
+                .array_value()
+                .ok_or_else(|| io::Error::other(format!("failed to create {event} hook array")))?;
+            entries.append(action_hook_input(hook_path, action));
+        }
+    }
+    Ok(None)
+}
+
+fn append_action_property_compact(
     content: &str,
     hook_path: &Path,
     settings_path: &Path,
+    event: &str,
+    action: &str,
 ) -> io::Result<String> {
     let root = parse_ast_root_object(content, settings_path)?;
     let hooks = root.get_object("hooks").ok_or_else(|| {
@@ -628,29 +677,26 @@ fn append_mail_property_compact(
             settings_path.display()
         ))
     })?;
-    let value = format!("[{}]", mail_hook_json(hook_path)?);
-    Ok(append_object_property(
-        content,
-        hooks,
-        "UserPromptSubmit",
-        &value,
-    ))
+    let value = format!("[{}]", action_hook_json(hook_path, action)?);
+    Ok(append_object_property(content, hooks, event, &value))
 }
 
-fn append_mail_entry_compact(
+fn append_action_entry_compact(
     content: &str,
     hook_path: &Path,
     settings_path: &Path,
+    event: &str,
+    action: &str,
 ) -> io::Result<String> {
     let root = parse_ast_root_object(content, settings_path)?;
     let entries = root
         .get_object("hooks")
-        .and_then(|hooks| hooks.get_array("UserPromptSubmit"))
-        .ok_or_else(|| io::Error::other("hook entries for UserPromptSubmit must be an array"))?;
+        .and_then(|hooks| hooks.get_array(event))
+        .ok_or_else(|| io::Error::other(format!("hook entries for {event} must be an array")))?;
     Ok(append_array_element(
         content,
         entries,
-        &mail_hook_json(hook_path)?,
+        &action_hook_json(hook_path, action)?,
     ))
 }
 
@@ -658,6 +704,14 @@ fn canonical_hook_json(hook_path: &Path) -> io::Result<String> {
     let command = serde_json::to_string(&hook_command(hook_path, Some("session")))?;
     Ok(format!(
         "{{\"matcher\":\"{SESSION_START_MATCHER}\",\"hooks\":[{{\"type\":\"command\",\"command\":{command},\"timeout\":10}}]}}"
+    ))
+}
+
+/// A one-command hook entry, as a compact file spells it.
+fn action_hook_json(hook_path: &Path, action: &str) -> io::Result<String> {
+    let command = serde_json::to_string(&hook_command(hook_path, Some(action)))?;
+    Ok(format!(
+        "{{\"hooks\":[{{\"type\":\"command\",\"command\":{command},\"timeout\":10}}]}}"
     ))
 }
 
@@ -775,41 +829,42 @@ mod tests {
         let canonical = canonical_hook_json(hook_path).unwrap();
         // The mail hook follows the SessionStart hook in the file's own style.
         let mail = mail_hook_json(hook_path).unwrap();
+        let cost = cost_hook_json(hook_path).unwrap();
         let cases = [
             (
                 "{\"zeta\":{\"escaped\":\"\\u0061\",\"n\":1e+02},\"alpha\":1}\r\n",
                 format!(
-                    "{{\"zeta\":{{\"escaped\":\"\\u0061\",\"n\":1e+02}},\"alpha\":1,\"hooks\":{{\"SessionStart\":[{canonical}],\"UserPromptSubmit\":[{mail}]}}}}\r\n"
+                    "{{\"zeta\":{{\"escaped\":\"\\u0061\",\"n\":1e+02}},\"alpha\":1,\"hooks\":{{\"SessionStart\":[{canonical}],\"UserPromptSubmit\":[{mail}],\"Stop\":[{cost}]}}}}\r\n"
                 ),
             ),
             (
                 "{\"hooks\":{\"Notification\":[{\"matcher\":\"keep\",\"hooks\":[]}]}, \"alpha\":1}",
                 format!(
-                    "{{\"hooks\":{{\"Notification\":[{{\"matcher\":\"keep\",\"hooks\":[]}}],\"SessionStart\":[{canonical}],\"UserPromptSubmit\":[{mail}]}}, \"alpha\":1}}"
+                    "{{\"hooks\":{{\"Notification\":[{{\"matcher\":\"keep\",\"hooks\":[]}}],\"SessionStart\":[{canonical}],\"UserPromptSubmit\":[{mail}],\"Stop\":[{cost}]}}, \"alpha\":1}}"
                 ),
             ),
             (
                 "{\"hooks\":{\"SessionStart\":[{\"matcher\":\"keep\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo keep\"}]}]}}",
                 format!(
-                    "{{\"hooks\":{{\"SessionStart\":[{{\"matcher\":\"keep\",\"hooks\":[{{\"type\":\"command\",\"command\":\"echo keep\"}}]}},{canonical}],\"UserPromptSubmit\":[{mail}]}}}}"
+                    "{{\"hooks\":{{\"SessionStart\":[{{\"matcher\":\"keep\",\"hooks\":[{{\"type\":\"command\",\"command\":\"echo keep\"}}]}},{canonical}],\"UserPromptSubmit\":[{mail}],\"Stop\":[{cost}]}}}}"
                 ),
             ),
             (
                 "{\"zeta\":{\n  \"x\":1\n},\"alpha\":1}",
                 format!(
-                    "{{\"zeta\":{{\n  \"x\":1\n}},\"alpha\":1,\"hooks\":{{\"SessionStart\":[{canonical}],\"UserPromptSubmit\":[{mail}]}}}}"
+                    "{{\"zeta\":{{\n  \"x\":1\n}},\"alpha\":1,\"hooks\":{{\"SessionStart\":[{canonical}],\"UserPromptSubmit\":[{mail}],\"Stop\":[{cost}]}}}}"
                 ),
             ),
             (
                 "{\"hooks\":{\"Notification\":[\n  {\"matcher\":\"keep\",\"hooks\":[]}\n]},\"alpha\":1}",
                 format!(
-                    "{{\"hooks\":{{\"Notification\":[\n  {{\"matcher\":\"keep\",\"hooks\":[]}}\n],\"SessionStart\":[{canonical}],\"UserPromptSubmit\":[{mail}]}},\"alpha\":1}}"
+                    "{{\"hooks\":{{\"Notification\":[\n  {{\"matcher\":\"keep\",\"hooks\":[]}}\n],\"SessionStart\":[{canonical}],\"UserPromptSubmit\":[{mail}],\"Stop\":[{cost}]}},\"alpha\":1}}"
                 ),
             ),
             (
                 "{\"hooks\":{\"SessionStart\":[{\n  \"matcher\":\"keep\",\n  \"hooks\":[{\"type\":\"command\",\"command\":\"echo keep\"}]\n}]}}",
                 format!(
-                    "{{\"hooks\":{{\"SessionStart\":[{{\n  \"matcher\":\"keep\",\n  \"hooks\":[{{\"type\":\"command\",\"command\":\"echo keep\"}}]\n}},{canonical}],\"UserPromptSubmit\":[{mail}]}}}}"
+                    "{{\"hooks\":{{\"SessionStart\":[{{\n  \"matcher\":\"keep\",\n  \"hooks\":[{{\"type\":\"command\",\"command\":\"echo keep\"}}]\n}},{canonical}],\"UserPromptSubmit\":[{mail}],\"Stop\":[{cost}]}}}}"
                 ),
             ),
         ];
@@ -842,13 +897,14 @@ mod tests {
         let (settings_path, hook_path) = paths();
         let command = serde_json::to_string(&hook_command(hook_path, Some("session"))).unwrap();
         let mail = serde_json::to_string(&hook_command(hook_path, Some("mail"))).unwrap();
+        let cost = serde_json::to_string(&hook_command(hook_path, Some("cost"))).unwrap();
         let input = format!(
-            "{{\"hooks\":{{\"SessionStart\":[{{\"hooks\":[{{\"timeout\":10,\"command\":{command},\"type\":\"command\"}}],\"matcher\":\"{SESSION_START_MATCHER}\"}}],\"UserPromptSubmit\":[{{\"hooks\":[{{\"timeout\":10,\"command\":{mail},\"type\":\"command\"}}]}}]}},\"escaped\":\"\\u0061\"}}  \r\n\r\n"
+            "{{\"hooks\":{{\"SessionStart\":[{{\"hooks\":[{{\"timeout\":10,\"command\":{command},\"type\":\"command\"}}],\"matcher\":\"{SESSION_START_MATCHER}\"}}],\"UserPromptSubmit\":[{{\"hooks\":[{{\"timeout\":10,\"command\":{mail},\"type\":\"command\"}}]}}],\"Stop\":[{{\"hooks\":[{{\"timeout\":10,\"command\":{cost},\"type\":\"command\"}}]}}]}},\"escaped\":\"\\u0061\"}}  \r\n\r\n"
         );
 
         let updated = install(&input, settings_path, hook_path).unwrap();
 
-        assert_eq!(updated, input);
+        assert_eq!(updated, input, "session, mail, and cost are all registered");
     }
 
     #[test]
@@ -900,11 +956,14 @@ mod tests {
         .concat();
         let input = ["{\"hooks\":{", &session_start, ",", &old_event, "}}"].concat();
         let mail = mail_hook_json(hook_path).unwrap();
+        let cost = cost_hook_json(hook_path).unwrap();
         let expected = [
             "{\"hooks\":{",
             &session_start,
             ",\"UserPromptSubmit\":[",
             &mail,
+            "],\"Stop\":[",
+            &cost,
             "]}}",
         ]
         .concat();

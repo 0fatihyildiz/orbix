@@ -6,6 +6,7 @@ pub mod commands;
 pub mod common;
 pub mod events;
 pub mod integrations;
+pub mod ledger;
 pub(crate) mod operations;
 pub mod orchestrate;
 pub mod panes;
@@ -25,6 +26,7 @@ pub use commands::*;
 pub use common::*;
 pub use events::*;
 pub use integrations::*;
+pub use ledger::*;
 pub use orchestrate::*;
 pub use panes::*;
 pub use plugins::*;
@@ -181,6 +183,9 @@ operations::define_operations! {
     RecordStart(RecordStartParams) => "record.start", false, false;
     RecordStop(RecordStopParams) => "record.stop", false, false;
     RecordStatus(EmptyParams) => "record.status", false, false;
+    LedgerAdd(LedgerAddParams) => "ledger.add", true, false;
+    LedgerList(LedgerListParams) => "ledger.list", false, false;
+    LedgerSummary(LedgerSummaryParams) => "ledger.summary", false, false;
 }
 
 #[cfg(test)]

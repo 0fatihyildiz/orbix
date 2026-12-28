@@ -18,13 +18,14 @@ use crate::api::schema::{
 };
 use crate::api::ApiRequestSender;
 use crate::app::agents::valid_agent_team;
+use crate::ledger::budget::{self, BudgetKind};
+use crate::ledger::Usd;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// A worker that shows no turn within this window after injection counts as settled.
 const ACTIVITY_WINDOW: Duration = Duration::from_secs(5);
 const DEFAULT_STARTUP_TIMEOUT_MS: u64 = 30_000;
 const READ_TAIL_LINES: u32 = 40;
-
 static RUNS: Mutex<BTreeMap<String, OrchestrateRun>> = Mutex::new(BTreeMap::new());
 static NEXT_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -148,6 +149,14 @@ fn validate_plan(params: &OrchestrateRunParams) -> Result<(), ErrorBody> {
 
 fn register(params: &OrchestrateRunParams) -> String {
     let run_id = format!("r{}", NEXT_RUN_ID.fetch_add(1, Ordering::Relaxed));
+    // The budget covers the worker panes as they appear; entries in them are
+    // attributed to the run from here on.
+    if let Some(max_cost) = budget::effective_limit(
+        params.max_cost,
+        Usd::from_micros(params.default_max_cost_micros),
+    ) {
+        budget::register(&run_id, BudgetKind::Run, Some(run_id.clone()), [], max_cost);
+    }
     let run = OrchestrateRun {
         run_id: run_id.clone(),
         team: params.team.clone(),
@@ -182,6 +191,16 @@ fn register(params: &OrchestrateRunParams) -> String {
     run_id
 }
 
+/// Marks a run as stopped by its budget: only a running run changes, so a run
+/// that already finished keeps its status while its breach is still journaled.
+pub(crate) fn mark_budget_exceeded(run_id: &str) {
+    with_run(run_id, |run| {
+        if run.status == OrchestrateStatus::Running {
+            run.status = OrchestrateStatus::BudgetExceeded;
+        }
+    });
+}
+
 pub(crate) fn run_orchestration(
     request_id: String,
     mut params: OrchestrateRunParams,
@@ -190,6 +209,12 @@ pub(crate) fn run_orchestration(
     if let Err(error) = validate_plan(&params) {
         return encode_error_body(&request_id, error);
     }
+    // The config default is resolved here, once, so a later reload does not
+    // change a running run's budget.
+    params.default_max_cost_micros = crate::config::Config::load()
+        .config
+        .budgets
+        .default_max_cost_micros();
     let speaker = settle_speaker(&mut params, &request_id, api_tx);
     let run_id = register(&params);
     if params.wait {
@@ -322,25 +347,7 @@ fn execute(
         }
         match wait_ready(request_id, &worker.name, deadline, api_tx) {
             Ok(()) => {
-                let sent = dispatch(
-                    request_id,
-                    "task",
-                    Method::AgentSend(AgentSendParams {
-                        caller_pid: None,
-                        to: worker.name.clone(),
-                        text: worker.task.clone(),
-                        from_pane_id: speaker.clone(),
-                        team: false,
-                        inject: true,
-                        interrupt: false,
-                        wait: false,
-                        timeout_ms: None,
-                        mode: AgentMessageMode::Queue,
-                        from_user: None,
-                        sender_kind: None,
-                    }),
-                    api_tx,
-                );
+                let sent = send_task(request_id, worker, speaker, api_tx);
                 match sent {
                     Ok(ResponseResult::AgentMessageSent {
                         message, delivery, ..
@@ -463,6 +470,34 @@ fn execute(
             status,
             workers,
         },
+    )
+}
+
+/// Hands the worker its task as a message from the caller, injected.
+fn send_task(
+    request_id: &str,
+    worker: &OrchestrateWorkerSpec,
+    speaker: &Option<String>,
+    api_tx: &ApiRequestSender,
+) -> crate::api::agent_spawn::Dispatched {
+    dispatch(
+        request_id,
+        "task",
+        Method::AgentSend(AgentSendParams {
+            caller_pid: None,
+            to: worker.name.clone(),
+            text: worker.task.clone(),
+            from_pane_id: speaker.clone(),
+            team: false,
+            inject: true,
+            interrupt: false,
+            wait: false,
+            timeout_ms: None,
+            mode: AgentMessageMode::Queue,
+            from_user: None,
+            sender_kind: None,
+        }),
+        api_tx,
     )
 }
 
@@ -593,6 +628,7 @@ fn spawn_worker(
                     slot: None,
                     env: Default::default(),
                     driver: crate::driver::DriverPreference::Pty,
+                    max_cost: None,
                     prompt: None,
                     wait: false,
                 },
@@ -618,6 +654,7 @@ fn spawn_worker(
             record.worktree_path = worktree_path;
         }
     });
+    budget::add_panes(run_id, [(pane_id.clone(), pane.terminal_id.clone())]);
     // A worktree worker starts in its new workspace's root pane instead of a split.
     if worker.worktree.is_some() {
         if let Err(response) = start_agent_in_pane(request_id, &pane, start, team, api_tx) {
@@ -813,7 +850,10 @@ fn collect_reply(
 
 fn snapshot(run_id: &str, api_tx: &ApiRequestSender) -> Option<OrchestrateRun> {
     let mut run = with_run(run_id, |run| run.clone())?;
-    if run.status == OrchestrateStatus::Stopped {
+    if matches!(
+        run.status,
+        OrchestrateStatus::Stopped | OrchestrateStatus::BudgetExceeded
+    ) {
         // Every worker pane the run still owned was closed; a name that still resolves
         // for a moment must not make one worker look alive.
         for worker in &mut run.workers {
@@ -955,6 +995,9 @@ mod tests {
             layout: OrchestrateLayout::Auto,
             wait: true,
             timeout: None,
+            max_cost: None,
+            park_max_ms: None,
+            default_max_cost_micros: 0,
             workers,
             caller_pane_id: None,
             caller_pid: None,
@@ -1020,6 +1063,51 @@ mod tests {
         );
         assert_eq!(parsed.workers[1].args, ["--x"]);
         assert_eq!((parsed.plan_path, parsed.no_wait), (String::new(), false));
+        assert_eq!(parsed.max_cost, None);
+        let budgeted: OrchestrateRunParams = serde_json::from_str(
+            r#"{"max_cost":"0.5","park_max_ms":60000,"workers":[{"name":"w","kind":"pi","task":"go"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            budgeted.max_cost.map(|c| c.to_decimal()),
+            Some("0.5".into())
+        );
+        assert_eq!(budgeted.park_max_ms, Some(60_000));
+    }
+
+    #[test]
+    fn budget_exceeded_is_terminal_and_keeps_a_finished_run_as_it_was() {
+        assert!(OrchestrateStatus::BudgetExceeded.is_terminal());
+        let run = OrchestrateRun {
+            run_id: "budget-mark-test".into(),
+            team: None,
+            layout: OrchestrateLayout::Auto,
+            status: OrchestrateStatus::Running,
+            created_at: 0,
+            workers: vec![],
+            report: None,
+        };
+        RUNS.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(run.run_id.clone(), run.clone());
+        mark_budget_exceeded("budget-mark-test");
+        assert_eq!(
+            run_status("budget-mark-test"),
+            Some(OrchestrateStatus::BudgetExceeded)
+        );
+        let mut finished = run;
+        finished.status = OrchestrateStatus::Done;
+        RUNS.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(finished.run_id.clone(), finished);
+        mark_budget_exceeded("budget-mark-test");
+        assert_eq!(
+            run_status("budget-mark-test"),
+            Some(OrchestrateStatus::Done)
+        );
+        RUNS.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove("budget-mark-test");
     }
 
     #[test]

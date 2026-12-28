@@ -1,9 +1,10 @@
 //! Server-wide security state shared by the api socket layer and the app: the
-//! audit journal, the per-pane grant registry, and the scoped api tokens. One
-//! `Security` value is created when the headless server starts and cloned into
-//! every api connection; the app holds the same value so panes it creates can
-//! inherit grants. A `detached()` value keeps everything in memory and writes
-//! nothing, which is what the TUI's own `App` and unit tests get.
+//! audit journal, the cost ledger, the per-pane grant registry, and the scoped
+//! api tokens. One `Security` value is created when the headless server starts
+//! and cloned into every api connection; the app holds the same value so panes
+//! it creates can inherit grants. A `detached()` value keeps everything in
+//! memory and writes nothing, which is what the TUI's own `App` and unit
+//! tests get.
 
 pub(crate) mod audit;
 pub(crate) mod caller;
@@ -57,6 +58,7 @@ impl Clock {
 #[derive(Clone)]
 pub struct Security {
     audit: audit::AuditJournal,
+    ledger: crate::ledger::Ledger,
     registry: grants::GrantRegistry,
     tokens: tokens::TokenStore,
 }
@@ -67,6 +69,7 @@ impl Security {
     pub(crate) fn detached() -> Self {
         Self {
             audit: audit::AuditJournal::disabled(),
+            ledger: crate::ledger::Ledger::disabled(),
             registry: grants::GrantRegistry::default(),
             tokens: tokens::TokenStore::disabled(),
         }
@@ -78,6 +81,7 @@ impl Security {
     pub(crate) fn open(state_dir: PathBuf) -> Self {
         Self {
             audit: audit::AuditJournal::open(state_dir.join(audit::JOURNAL_FILE_NAME)),
+            ledger: crate::ledger::Ledger::open(state_dir.join(crate::ledger::LEDGER_FILE_NAME)),
             registry: grants::GrantRegistry::default(),
             tokens: tokens::TokenStore::open(state_dir.join("tokens.json"), Clock::new()),
         }
@@ -85,6 +89,32 @@ impl Security {
 
     pub(crate) fn audit(&self) -> &audit::AuditJournal {
         &self.audit
+    }
+
+    pub(crate) fn ledger(&self) -> &crate::ledger::Ledger {
+        &self.ledger
+    }
+
+    /// Writes a cost report to the ledger and charges the budgets it belongs
+    /// to; every budget the entry pushes past its limit is journaled here and
+    /// returned, still to be stopped by the caller.
+    pub(crate) fn record_cost(
+        &self,
+        draft: crate::ledger::Draft,
+    ) -> Option<crate::ledger::budget::Recorded> {
+        crate::ledger::budget::record(&self.ledger, &self.audit, draft)
+    }
+
+    /// A structured driver's cost report for `pane_id`: the `driver` ledger
+    /// source. Charges budgets like any other entry.
+    // No producer until the structured drivers land; tests are the only caller now.
+    #[allow(dead_code)]
+    pub(crate) fn record_driver_cost(
+        &self,
+        pane_id: Option<String>,
+        cost: &crate::ledger::DriverCost,
+    ) -> Option<crate::ledger::budget::Recorded> {
+        self.record_cost(crate::ledger::budget::driver_draft(pane_id, cost))
     }
 
     pub(crate) fn registry(&self) -> &grants::GrantRegistry {

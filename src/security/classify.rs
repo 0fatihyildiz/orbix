@@ -174,6 +174,9 @@ impl Method {
             Method::TokenCreate(_) => audited(MANAGE),
             Method::TokenList(_) => READ,
             Method::TokenRevoke(_) => audited(MANAGE),
+            Method::LedgerAdd(_) => audited(WRITE),
+            Method::LedgerList(_) => READ,
+            Method::LedgerSummary(_) => READ,
         }
     }
 
@@ -316,6 +319,9 @@ mod tests {
         ("token.create", Grant::Manage, true),
         ("token.list", Grant::Read, false),
         ("token.revoke", Grant::Manage, true),
+        ("ledger.add", Grant::Write, true),
+        ("ledger.list", Grant::Read, false),
+        ("ledger.summary", Grant::Read, false),
     ];
 
     #[test]

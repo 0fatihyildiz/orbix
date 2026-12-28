@@ -267,6 +267,11 @@ fn timestamp(unix_ms: u64) -> String {
         .unwrap_or_else(|| unix_ms.to_string())
 }
 
+/// The first and last record times of a verification, for a status line.
+pub(super) fn span_text(verification: &Verification) -> String {
+    span(verification)
+}
+
 fn span(verification: &Verification) -> String {
     match (verification.first_ts, verification.last_ts) {
         (Some(first), Some(last)) if first == last => timestamp(first),
@@ -284,6 +289,7 @@ fn format_record(record: &Record) -> String {
             None => format!("pane {pane_id}"),
         },
         audit::Actor::Token { token_id } => format!("token {token_id}"),
+        audit::Actor::System => "system".to_string(),
     };
     let outcome = match (&body.outcome, body.error.as_deref()) {
         (audit::Outcome::Error, Some(code)) => format!("error {code}"),

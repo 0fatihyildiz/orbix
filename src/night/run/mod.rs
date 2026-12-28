@@ -43,6 +43,9 @@ pub(crate) struct Options {
     pub out: Option<PathBuf>,
     /// `--agent NAME`, several times: only these agents.
     pub agents: Option<Vec<String>>,
+    /// Most the night may spend, from the cost ledger entries that name it;
+    /// `None` for no budget.
+    pub max_cost: Option<crate::ledger::Usd>,
 }
 
 /// Where a night reads its own state and the user's files: the night state
@@ -269,11 +272,83 @@ pub(super) struct Night<'a> {
     schedule: &'a Schedule,
     state: &'a Path,
     save_at: f64,
+    /// `night:<folder>`, the task id its ledger entries name.
+    night_id: String,
+    /// The night's budget: the limit, when it has one.
+    budget: Option<crate::ledger::Usd>,
+    /// The shared cost ledger and audit journal; a night writes both directly,
+    /// under the chain's file lock, as the server would.
+    ledger: crate::ledger::Ledger,
+    audit: crate::security::audit::AuditJournal,
+}
+
+/// One cost report from a headless run's hooks.
+#[derive(serde::Deserialize)]
+struct HookCost {
+    usd: crate::ledger::Usd,
+    #[serde(default)]
+    tokens_in: Option<u64>,
+    #[serde(default)]
+    tokens_out: Option<u64>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 impl Night<'_> {
     fn now(&self) -> OffsetDateTime {
         self.clock.now()
+    }
+
+    /// Whether the night's budget was breached: the ledger journals the breach
+    /// the moment an entry crosses the limit; the workers read this to stop.
+    fn budget_hit(&self) -> bool {
+        self.budget.is_some() && super::budget_hit(&self.night_id)
+    }
+
+    fn budget_spent(&self) -> Option<(crate::ledger::Usd, crate::ledger::Usd)> {
+        let spent = crate::ledger::budget::spent(&self.night_id)?;
+        let max = self.budget?;
+        Some((spent, max))
+    }
+
+    /// Records what a run's hooks reported spending since the last look: the
+    /// complete lines of the run's cost file past `offset`. Each becomes a
+    /// hook entry under the night's task, so the night's budget is charged
+    /// and a breach is journaled and marks the night.
+    fn record_costs(&self, agent: &str, log: &Path, offset: &mut u64) {
+        let Ok(bytes) = std::fs::read(runner::cost_file(log)) else {
+            return;
+        };
+        let start = (*offset).min(bytes.len() as u64) as usize;
+        let rest = &bytes[start..];
+        let Some(end) = rest.iter().rposition(|byte| *byte == b'\n').map(|i| i + 1) else {
+            return;
+        };
+        *offset += end as u64;
+        for line in String::from_utf8_lossy(&rest[..end]).lines() {
+            let Ok(cost) = serde_json::from_str::<HookCost>(line.trim()) else {
+                continue;
+            };
+            let draft = crate::ledger::Draft {
+                source: crate::ledger::Source::Hook,
+                pane_id: None,
+                agent: Some(agent.to_owned()),
+                kind: Some(agent.to_owned()),
+                model: cost.model,
+                task: Some(self.night_id.clone()),
+                cost: cost.usd,
+                tokens_in: cost.tokens_in.unwrap_or_default(),
+                tokens_out: cost.tokens_out.unwrap_or_default(),
+                session: None,
+                session_cost: None,
+                note: None,
+            };
+            if let Some(recorded) = crate::ledger::budget::record(&self.ledger, &self.audit, draft)
+            {
+                // No panes to close: the stop only marks the night for its workers.
+                crate::ledger::budget::stop(&recorded.breaches, |_, _| {});
+            }
+        }
     }
 
     fn emit(&self, kind: &str, agent: &str, task: &str, msg: &str) {
@@ -464,6 +539,23 @@ pub(crate) fn run(
     let log = Log::open(&dir.join("events.jsonl"), move |event: &events::Event| {
         progress(&events::line(event));
     });
+    // The night's costs are ledger entries naming its task id; a budget stops
+    // every agent of the night the moment one crosses the limit.
+    let night_id = crate::ledger::budget::night_task_id(
+        &dir.file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default(),
+    );
+    crate::night::budget_hit_clear(&night_id);
+    if let Some(max_cost) = opts.max_cost {
+        crate::ledger::budget::register(
+            &night_id,
+            crate::ledger::budget::BudgetKind::Night,
+            Some(night_id.clone()),
+            [],
+            max_cost,
+        );
+    }
     let night = Night {
         dir: &dir,
         log: &log,
@@ -472,6 +564,15 @@ pub(crate) fn run(
         schedule: &schedule,
         state: &env.state,
         save_at: cfg.save_at_percent,
+        night_id: night_id.clone(),
+        budget: opts.max_cost,
+        ledger: crate::ledger::Ledger::open(
+            env.state.with_file_name(crate::ledger::LEDGER_FILE_NAME),
+        ),
+        audit: crate::security::audit::AuditJournal::open(
+            env.state
+                .with_file_name(crate::security::audit::JOURNAL_FILE_NAME),
+        ),
     };
     log.emit(
         events::kind::START,
@@ -484,6 +585,18 @@ pub(crate) fn run(
         ),
         now,
     );
+    if let Some(max_cost) = &night.budget {
+        night.emit(
+            events::kind::NOTE,
+            "",
+            "",
+            &format!("budget {max_cost} for the night, from the cost ledger"),
+        );
+    }
+    let night_done = |_status: &'static str| {
+        crate::ledger::budget::forget(&night_id);
+        crate::night::budget_hit_clear(&night_id);
+    };
 
     let mut states: Vec<AgentState> = Vec::with_capacity(runnable.len());
     for agent in runnable {
@@ -681,6 +794,7 @@ pub(crate) fn run(
             ));
         }
         night.emit(events::kind::END, "", "", &message);
+        night_done("error");
         return Ok(make_summary(
             dir.clone(),
             summary,
@@ -716,6 +830,7 @@ pub(crate) fn run(
             "",
             "nothing to work on tonight. Pin something with `orbix night pin \"...\"`.",
         );
+        night_done("ok");
         return Ok(make_summary(
             dir.clone(),
             summary,
@@ -748,11 +863,19 @@ pub(crate) fn run(
     let end = night.now();
     let summary = report::write(&dir, &shared.tasks, &shared.agents, now, end)
         .map_err(|e| format!("could not write the report: {e}"))?;
+    let budget_hit = night.budget_hit();
     let summary = if stop.stopped() {
         format!("you stopped the night · {summary}")
+    } else if let Some((spent, max_cost)) = night.budget_spent().filter(|_| budget_hit) {
+        format!("the night spent its budget: {spent} of {max_cost} · {summary}")
     } else {
         summary
     };
+    night_done(if stop.stopped() || budget_hit {
+        "error"
+    } else {
+        "ok"
+    });
     if let Ok(text) = serde_json::to_string_pretty(&shared.tasks) {
         let _ = std::fs::write(dir.join("tasks.json"), text);
     }
