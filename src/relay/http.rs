@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 
 pub(crate) const MAX_HEAD_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_BODY_BYTES: usize = 256 * 1024;
-/// The body bound of `/api/link/state`: a fleet snapshot with many blocked agents,
-/// each carrying its dialog excerpt, sealed and base64-encoded.
+/// The body bound of `/api/link/state` once its head names a link bearer: a fleet
+/// snapshot with many blocked agents, each carrying its dialog excerpt, sealed
+/// and base64-encoded. A request that names none is held to the envelope bound
+/// before any of its body is read.
 pub(crate) const MAX_STATE_BODY_BYTES: usize = 4 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a whole request, head and body together, may take to arrive. Per-read
@@ -172,7 +174,7 @@ pub(crate) fn read_request_within(
         .transpose()
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad content-length"))?
         .unwrap_or(0);
-    if length > body_bound(path.as_str()) {
+    if length > body_bound(path.as_str(), &headers) {
         return Err(oversized("the request body is too large"));
     }
     let mut body = vec![0_u8; length];
@@ -200,9 +202,19 @@ pub(crate) fn read_request_within(
 }
 
 /// The most body bytes a request to `path` may carry: a linked machine's state
-/// push is a whole fleet snapshot, everything else is an envelope or a proof.
-fn body_bound(path: &str) -> usize {
-    if path == "/api/link/state" {
+/// push is a whole fleet snapshot, everything else is an envelope or a proof. The
+/// snapshot bound is for a request that already names a bearer: the session check
+/// that follows reads the body, so an unnamed request is cut to the envelope bound
+/// first.
+fn body_bound(path: &str, headers: &[(String, String)]) -> usize {
+    let names_bearer = headers.iter().any(|(key, value)| {
+        key.eq_ignore_ascii_case("authorization")
+            && value
+                .trim()
+                .strip_prefix("Bearer ")
+                .is_some_and(|token| !token.trim().is_empty())
+    });
+    if path == "/api/link/state" && names_bearer {
         MAX_STATE_BODY_BYTES
     } else {
         MAX_BODY_BYTES
@@ -447,10 +459,14 @@ mod tests {
     #[test]
     fn a_state_push_may_carry_more_than_a_command() {
         let oversized = MAX_BODY_BYTES + 64 * 1024;
-        for (path, bound, accepted) in [
-            ("/api/link/state", oversized, true),
-            ("/api/command", oversized, false),
-            ("/api/command", MAX_BODY_BYTES, true),
+        // The snapshot bound is for a request that names a bearer; one that
+        // names none is held to the envelope bound before its body is read.
+        for (path, bound, bearer, accepted) in [
+            ("/api/link/state", oversized, true, true),
+            ("/api/link/state", oversized, false, false),
+            ("/api/link/state", MAX_BODY_BYTES, false, true),
+            ("/api/command", oversized, true, false),
+            ("/api/command", MAX_BODY_BYTES, false, true),
         ] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
@@ -459,9 +475,14 @@ mod tests {
                 read_request_within(&mut stream, peer, REQUEST_DEADLINE)
             });
             let mut client = TcpStream::connect(addr).unwrap();
+            let authorization = if bearer {
+                "Authorization: Bearer t\r\n"
+            } else {
+                ""
+            };
             write!(
                 client,
-                "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {bound}\r\n\r\n"
+                "POST {path} HTTP/1.1\r\nHost: x\r\n{authorization}Content-Length: {bound}\r\n\r\n"
             )
             .unwrap();
             if accepted {
