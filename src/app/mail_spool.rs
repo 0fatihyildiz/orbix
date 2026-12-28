@@ -37,12 +37,50 @@ pub(crate) fn session_dir_name(session: Option<&str>, socket_override: Option<&s
     match (session, socket_override) {
         (Some(name), _) => name.to_owned(),
         (None, Some(path)) => {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            path.hash(&mut hasher);
-            format!("socket-{:016x}", hasher.finish())
+            // A digest every build computes alike, so the state keyed by it (a
+            // spool directory, a container label) is still found after an upgrade.
+            use sha2::{Digest, Sha256};
+            let digest = Sha256::digest(path.as_bytes());
+            let mut first = [0_u8; 8];
+            first.copy_from_slice(&digest[..8]);
+            format!("socket-{:016x}", u64::from_be_bytes(first))
         }
         (None, None) => "default".to_owned(),
+    }
+}
+
+/// The name a build before the digest was stable gave a socket override:
+/// `DefaultHasher`, which Rust may change between releases. Known only to find
+/// what such a build left behind.
+fn legacy_session_dir_name(socket_override: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    socket_override.hash(&mut hasher);
+    format!("socket-{:016x}", hasher.finish())
+}
+
+/// The running server's session name under `state_dir`: the digest of the socket
+/// override, unless a spool directory from before the digest was stable is there
+/// and the digest's is not, in which case that name is kept, so the mail and the
+/// containers the earlier build keyed by it are still found.
+pub(crate) fn session_name_under(
+    state_dir: &std::path::Path,
+    session: Option<&str>,
+    socket_override: Option<&str>,
+) -> String {
+    let name = session_dir_name(session, socket_override);
+    let (None, Some(path)) = (session, socket_override) else {
+        return name;
+    };
+    let legacy = legacy_session_dir_name(path);
+    if legacy == name {
+        return name;
+    }
+    let spool = |name: &str| state_dir.join("mail").join(name);
+    if spool(&legacy).is_dir() && !spool(&name).exists() {
+        legacy
+    } else {
+        name
     }
 }
 
@@ -54,7 +92,11 @@ pub(crate) fn session_name() -> String {
         .then(crate::session::active_name)
         .flatten();
     let socket_override = std::env::var(crate::api::SOCKET_PATH_ENV_VAR).ok();
-    session_dir_name(session.as_deref(), socket_override.as_deref())
+    session_name_under(
+        &crate::config::state_dir(),
+        session.as_deref(),
+        socket_override.as_deref(),
+    )
 }
 
 /// `<state_dir>/mail/<session>` of the running server.
@@ -225,6 +267,54 @@ mod tests {
             "orbix-mail-spool-{tag}-{}-{nanos}",
             std::process::id()
         ))
+    }
+
+    /// The digest is the same in every build, so what a previous build keyed by
+    /// it is found after an upgrade.
+    #[test]
+    fn a_socket_override_digests_to_the_same_name_in_every_build() {
+        assert_eq!(
+            session_dir_name(None, Some("/run/a/orbix.sock")),
+            "socket-b7351421c88f0b3f"
+        );
+        assert_eq!(
+            session_dir_name(None, Some("/run/b/orbix.sock")),
+            "socket-c7447ba96a2d8922"
+        );
+        assert_eq!(
+            session_dir_name(Some("work"), Some("/run/a/orbix.sock")),
+            "work"
+        );
+        assert_eq!(session_dir_name(None, None), "default");
+    }
+
+    /// A spool directory an earlier build keyed by its own digest keeps its name
+    /// until it is gone, so nothing it holds is orphaned by the new digest.
+    #[test]
+    fn a_spool_from_before_the_digest_was_stable_keeps_its_name() {
+        let state = std::env::temp_dir().join(format!(
+            "orbix-session-name-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let path = "/run/a/orbix.sock";
+        let stable = session_dir_name(None, Some(path));
+        let legacy = legacy_session_dir_name(path);
+        assert_ne!(stable, legacy);
+        // Nothing left behind: the stable name.
+        assert_eq!(session_name_under(&state, None, Some(path)), stable);
+        std::fs::create_dir_all(state.join("mail").join(&legacy)).unwrap();
+        // Only the earlier build's directory: its name is kept.
+        assert_eq!(session_name_under(&state, None, Some(path)), legacy);
+        // Both: the stable one is the server's own.
+        std::fs::create_dir_all(state.join("mail").join(&stable)).unwrap();
+        assert_eq!(session_name_under(&state, None, Some(path)), stable);
+        std::fs::remove_dir_all(&state).unwrap();
+        // A named session never digests, so nothing to keep.
+        assert_eq!(session_name_under(&state, Some("work"), Some(path)), "work");
     }
 
     #[test]

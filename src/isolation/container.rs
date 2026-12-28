@@ -259,11 +259,7 @@ fn first_line(bytes: &[u8]) -> String {
 /// explicitly selected session, else a digest of the socket path override, else the
 /// default session, the same key the mail spool lives under.
 pub(crate) fn session_key() -> String {
-    let session = crate::session::explicit_session_requested()
-        .then(crate::session::active_name)
-        .flatten();
-    let socket_override = std::env::var(crate::api::SOCKET_PATH_ENV_VAR).ok();
-    crate::app::mail_spool::session_dir_name(session.as_deref(), socket_override.as_deref())
+    crate::app::mail_spool::session_name()
 }
 
 /// A nonce unique to one launch: the server pid, the time, and a counter.
