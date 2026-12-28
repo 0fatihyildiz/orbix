@@ -162,6 +162,11 @@ pub struct TerminalState {
     /// session so a restored agent resumes at the same level or not at all, and
     /// cleared with the agent name.
     pub agent_isolation: Option<crate::api::schema::IsolationInfo>,
+    /// The strongest isolation above `none` a launch of this pane's shell ran at.
+    /// It outlives the agent's name and any later plain launch: the shell keeps the
+    /// resume hints of every program it ran and none carries a wrapper, so
+    /// `pane resume` refuses the pane until the shell respawns or the pane is gone.
+    pub isolated_launch_level: Option<crate::api::schema::IsolationLevel>,
     /// The container Orbix wrapped this pane's launch in. It outlives the agent name:
     /// the pane owns the container until the pane itself is gone.
     pub isolation_container: Option<crate::isolation::container::ContainerHandle>,
@@ -242,6 +247,7 @@ impl TerminalState {
             agent_blocked_reason: None,
             agent_rate_limit_reset_ms: None,
             agent_isolation: None,
+            isolated_launch_level: None,
             isolation_container: None,
             codex_prompt_ready: false,
             managed_agent_launch_session: None,
@@ -2696,6 +2702,7 @@ impl TerminalState {
         let previous_presentation = self.effective_presentation_for_state_at(previous_state, now);
         let previous_session = self.current_session_identity_for_persistence();
         self.driver = None;
+        self.clear_launch_isolation();
         self.clear_agent_name();
         Some(TerminalStateMutation {
             effective_state_change: self.recompute_effective_state(
@@ -2723,9 +2730,28 @@ impl TerminalState {
         }
     }
 
-    /// Records the isolation of the managed agent, when it was started with one.
+    /// Records the isolation of the managed agent, when it was started with one. A
+    /// launch above `none` raises the level the pane's shell remembers, so a later
+    /// exit and a plain launch on the same shell never make `pane resume` type an
+    /// unwrapped line.
     pub fn set_agent_isolation(&mut self, isolation: Option<crate::api::schema::IsolationInfo>) {
+        if let Some(level) = isolation
+            .as_ref()
+            .map(|info| info.level)
+            .filter(|level| *level > crate::api::schema::IsolationLevel::None)
+        {
+            self.isolated_launch_level = self.isolated_launch_level.max(Some(level));
+        }
         self.agent_isolation = isolation;
+    }
+
+    /// Forgets the isolation of a launch that did not happen: its line was never
+    /// typed or its bridge never came up, so no program runs isolated, no container
+    /// exists, and no resume needs refusing.
+    pub fn clear_launch_isolation(&mut self) {
+        self.agent_isolation = None;
+        self.isolated_launch_level = None;
+        self.isolation_container = None;
     }
 
     /// Restores the isolation saved for a managed agent; ignored without one. A restored
@@ -2783,6 +2809,9 @@ impl TerminalState {
         self.launch_argv = None;
         self.respawn_shell_on_exit = false;
         self.pending_agent_resume_plan = None;
+        // The shell came back: whatever ran isolated in it, and its container,
+        // is gone, and the next program's hints are its own.
+        self.clear_launch_isolation();
         self.clear_agent_name();
     }
 

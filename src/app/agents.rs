@@ -477,6 +477,9 @@ impl App {
             terminal.set_managed_agent_launch_session(session);
         }
         if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
+            // The line was never typed: no program runs isolated and no
+            // container exists, so the pane keeps no record of either.
+            terminal.clear_launch_isolation();
             terminal.clear_agent_name();
             terminal.clear_driver();
             return Err(AgentStartError::InputFailed(err.to_string()));
@@ -600,6 +603,9 @@ impl App {
         });
         if let Err(err) = launched {
             if let Some(terminal) = self.state.terminals.get_mut(&terminal_id) {
+                // No bridge will come up for the line that was typed: the launch
+                // left nothing isolated behind.
+                terminal.clear_launch_isolation();
                 terminal.clear_agent_name();
                 terminal.clear_driver();
             }
@@ -999,12 +1005,13 @@ fn rate_limit_reset_at(
 
 #[cfg(test)]
 mod tests {
-    use super::{valid_agent_name, valid_agent_team, App};
+    use super::{valid_agent_name, valid_agent_team, AgentStartError, App};
     use crate::api::schema::{AgentStartParams, Method, PaneResumeParams};
     use crate::app::terminal_targets::TerminalTargetError;
     use crate::app::AppPolicy;
     use crate::config::Config;
     use crate::workspace::Workspace;
+    use std::time::Instant;
 
     fn app_with_shell_pane() -> (App, String, tokio::sync::mpsc::Receiver<bytes::Bytes>) {
         let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1596,16 +1603,163 @@ mod tests {
         // The pane's shell saw no resume line.
         assert!(app.pane_info(0, root).unwrap().resume_hint.is_some());
 
-        // A pane that ran plain is answered as before, never with the refusal.
+        // The shell coming back is what unlocks the pane: a plain launch on the
+        // same shell is not, since the isolated program's hint outlives it.
         app.state
             .terminals
             .get_mut(&terminal_id)
             .unwrap()
             .set_agent_isolation(None);
         let response: serde_json::Value = serde_json::from_str(&resume(&mut app)).unwrap();
+        assert_eq!(
+            response["error"]["code"], "isolation_required",
+            "{response}"
+        );
+        app.state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .clear_agent_runtime_identity_after_respawn();
+        let response: serde_json::Value = serde_json::from_str(&resume(&mut app)).unwrap();
         assert_ne!(
             response["error"]["code"], "isolation_required",
             "{response}"
         );
+    }
+
+    /// `pane resume` is only asked for once the program has exited, and exiting
+    /// is what clears the agent's name and its isolation record. The refusal must
+    /// not depend on that record: the pane remembers the level its shell ran at.
+    #[tokio::test]
+    async fn pane_resume_still_refuses_once_the_isolated_program_has_exited() {
+        use crate::api::schema::IsolationLevel;
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
+        let mut params = start_params(&pane_id, "codex", None, &["resume", "sess-1"]);
+        params.isolation = crate::api::schema::IsolationRequest::AgentSandbox;
+        let _ = app.start_agent(params).unwrap_or_else(|err| {
+            panic!(
+                "codex documents a sandbox: {}",
+                app.agent_start_error_body(err).message
+            )
+        });
+        let root = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = app.state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        {
+            let terminal = app.state.terminals.get(&terminal_id).unwrap();
+            assert_eq!(
+                terminal.agent_isolation.as_ref().map(|info| info.level),
+                Some(IsolationLevel::AgentSandbox)
+            );
+        }
+        // The program reports its resume hint and exits; the reconcile that sees
+        // the exit clears the agent's name, and with it its isolation record.
+        let token = "unit-test-osc7577-token-exited";
+        let runtime = app.terminal_runtimes.get(&terminal_id).unwrap();
+        runtime.test_set_resume_token(Some(token.into()));
+        runtime.test_process_pty_bytes(&osc_7577(&["codex", "--resume", "sess-1"], token, 4242));
+        assert!(app
+            .state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .reconcile_managed_agent_at(Instant::now(), true));
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        assert!(terminal.agent_name.is_none());
+        assert!(
+            terminal.agent_isolation.is_none(),
+            "the record went with the name"
+        );
+        assert_eq!(
+            terminal.isolated_launch_level,
+            Some(IsolationLevel::AgentSandbox)
+        );
+
+        let target = app.public_pane_id(0, root).unwrap();
+        let resume = |app: &mut App| {
+            app.handle_api_request(crate::api::schema::Request {
+                id: "resume".into(),
+                method: crate::api::schema::Method::PaneResume(
+                    crate::api::schema::PaneResumeParams {
+                        pane_id: target.clone(),
+                        dry_run: true,
+                        trust_program: true,
+                        json: false,
+                    },
+                ),
+            })
+        };
+        let response: serde_json::Value = serde_json::from_str(&resume(&mut app)).unwrap();
+        assert_eq!(
+            response["error"]["code"], "isolation_required",
+            "the bare line must never be typed: {response}"
+        );
+        assert_eq!(response["error"]["level"], "agent-sandbox");
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("ran isolated"),
+            "{response}"
+        );
+        // A plain launch on the same shell leaves the earlier program's hint in
+        // place, so the pane stays refused.
+        app.state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .set_agent_isolation(Some(crate::api::schema::IsolationInfo {
+                level: IsolationLevel::None,
+                source: crate::api::schema::IsolationSource::Explicit,
+                runtime: None,
+                image: None,
+                workdir: None,
+                network: None,
+                read_only: None,
+            }));
+        let response: serde_json::Value = serde_json::from_str(&resume(&mut app)).unwrap();
+        assert_eq!(
+            response["error"]["code"], "isolation_required",
+            "{response}"
+        );
+        // The shell coming back is what unlocks the pane.
+        app.state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .clear_agent_runtime_identity_after_respawn();
+        let response: serde_json::Value = serde_json::from_str(&resume(&mut app)).unwrap();
+        assert_ne!(
+            response["error"]["code"], "isolation_required",
+            "{response}"
+        );
+    }
+
+    /// A launch whose line was never typed leaves no isolation behind on a pane
+    /// that stays a shell: nothing runs wrapped, so nothing is refused or removed.
+    #[tokio::test]
+    async fn a_launch_whose_line_was_never_typed_leaves_no_isolation_on_the_pane() {
+        let (mut app, pane_id, pane_writer) = app_with_shell_pane();
+        // The pane's writer is gone, as for a runtime that just shut down: the
+        // launch is refused after its record was written, and takes it back.
+        drop(pane_writer);
+        let mut params = start_params(&pane_id, "codex", None, &[]);
+        params.isolation = crate::api::schema::IsolationRequest::AgentSandbox;
+        assert!(
+            matches!(
+                app.start_agent(params),
+                Err(AgentStartError::InputFailed(_))
+            ),
+            "the line could not be typed"
+        );
+        let root = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = app.state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        assert!(terminal.agent_isolation.is_none());
+        assert_eq!(terminal.isolated_launch_level, None, "nothing ran isolated");
+        assert!(terminal.isolation_container.is_none());
     }
 }

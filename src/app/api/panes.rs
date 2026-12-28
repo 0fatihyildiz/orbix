@@ -231,6 +231,9 @@ impl App {
         // A pane whose program ran isolated never gets its bare resume line: the
         // hint carries the agent's own argv, not the wrapper it ran inside, so
         // typing it would start the agent unwrapped. It starts again at its level.
+        // The level is the one the pane's shell remembers, not the agent's record:
+        // the agent's name, and with it its record, went when the program exited,
+        // which is exactly when a resume is asked for.
         let saved_level = self
             .state
             .workspaces
@@ -238,14 +241,10 @@ impl App {
             .and_then(|workspace| workspace.terminal_id(pane_id))
             .and_then(|terminal_id| self.state.terminals.get(terminal_id))
             .and_then(|terminal| {
-                terminal
-                    .agent_isolation
+                terminal.isolated_launch_level.or(terminal
+                    .isolation_container
                     .as_ref()
-                    .map(|info| info.level)
-                    .or(terminal
-                        .isolation_container
-                        .as_ref()
-                        .map(|_| crate::api::schema::IsolationLevel::Container))
+                    .map(|_| crate::api::schema::IsolationLevel::Container))
             })
             .filter(|level| *level > crate::api::schema::IsolationLevel::None);
         if let Some(level) = saved_level {

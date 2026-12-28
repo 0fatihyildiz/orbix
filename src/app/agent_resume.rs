@@ -607,9 +607,9 @@ impl App {
         let mut name = None;
         if let Some(terminal) = self.state.terminals.get_mut(terminal_id) {
             name = terminal.agent_name.clone();
+            terminal.clear_launch_isolation();
             terminal.clear_agent_name();
             terminal.pending_agent_resume_plan = None;
-            terminal.set_isolation_container(None);
             terminal.restore_error = Some(format!(
                 "isolation_restore_failed: the agent was saved at isolation {} and this host can no longer provide it: {}. Start it again with orbix agent start --isolation {}.",
                 refusal.level.as_str(),
