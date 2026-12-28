@@ -319,9 +319,31 @@ impl App {
         let public_pane_id = self
             .public_pane_id(ws_idx, pane_id)
             .ok_or_else(|| AgentStartError::TargetUnavailable(params.pane_id.clone()))?;
+        // A runtime profile wraps the pane's program, and a structured driver's
+        // bridge is that program while it must reach this server's socket: such a
+        // level runs the terminal UI, and an explicit structured tier is refused
+        // rather than wrapped or quietly downgraded.
+        let wrapped = crate::app::isolation::is_wrapped(isolation.info.level);
+        let preference = match params.driver {
+            crate::driver::DriverPreference::Auto if wrapped => {
+                crate::driver::DriverPreference::Pty
+            }
+            crate::driver::DriverPreference::Acp | crate::driver::DriverPreference::Native
+                if wrapped =>
+            {
+                return Err(AgentStartError::Driver {
+                    code: "driver_unavailable".into(),
+                    message: format!(
+                        "container isolation wraps the pane's program and a structured driver's bridge must reach this server; pass --driver pty for isolation {}",
+                        isolation.info.level.as_str()
+                    ),
+                });
+            }
+            preference => preference,
+        };
         // The tier the launch runs through: the agent's own terminal, or the
         // bridge of a structured driver that speaks to it over a protocol.
-        let negotiated = self.negotiate_driver(kind, params.driver, params.model.is_some())?;
+        let negotiated = self.negotiate_driver(kind, preference, params.model.is_some())?;
         let tier = negotiated.tier;
         let mut assignments = Vec::new();
         let mut passthrough = Vec::new();
