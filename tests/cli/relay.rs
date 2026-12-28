@@ -340,7 +340,11 @@ fn a_phone_approves_a_blocked_agent_and_the_journal_names_the_relay() {
     assert_eq!(devices[0]["online"], true);
     let id = devices[0]["id"].as_str().unwrap().to_owned();
     let revoked = machine.relay_cli(&["relay", "revoke", &id]);
-    assert!(revoked.status.success());
+    assert!(
+        revoked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&revoked.stderr)
+    );
     let refused =
         relay_client::request(&relay.url, "GET", "/api/state", Some(&session.bearer), &[]).unwrap();
     assert_eq!(refused.status, 401);
