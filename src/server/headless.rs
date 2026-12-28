@@ -198,7 +198,9 @@ pub struct HeadlessServer {
     // Kept on every platform so dropping HeadlessServer owns API server shutdown.
     #[cfg_attr(windows, allow(dead_code))]
     api_server: Option<api::ServerHandle>,
-    /// The journal, grant registry, and token store the api layer and the app share.
+    /// The journal, grant registry, and token store the api layer and the app
+    /// share; kept on every platform so the server owns its reference.
+    #[cfg_attr(windows, allow(dead_code))]
     security: api::Security,
     #[cfg(unix)]
     client_listener: LocalListener,
