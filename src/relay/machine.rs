@@ -13,7 +13,7 @@ use crate::api::schema::{
     EmptyParams, Method, Request, WorkspaceInfo,
 };
 use crate::relay::protocol::{
-    Action, AgentView, BlockedView, MachineState, Origin, RelayError, WorkspaceView,
+    Action, AgentView, BlockedView, MachineState, Origin, RelayError, RunView, WorkspaceView,
     MAX_EXCERPT_BYTES,
 };
 use crate::security::caller::RequestContext;
@@ -21,6 +21,8 @@ use crate::security::caller::RequestContext;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How coarsely a blocked agent's age is stated.
 const AGE_BUCKET_MS: u64 = 10_000;
+/// Finished runs kept in a snapshot, beside every active one.
+const MAX_FINISHED_RUNS: usize = 20;
 
 pub(crate) struct Machine {
     id: String,
@@ -90,6 +92,7 @@ impl Machine {
             error: None,
             workspaces: Vec::new(),
             agents: Vec::new(),
+            runs: Vec::new(),
         };
         let agents: Vec<AgentInfo> = match self.list(
             Request {
@@ -181,6 +184,20 @@ impl Machine {
                 .cmp(&status_rank(right.status))
                 .then_with(|| left.pane_id.cmp(&right.pane_id))
         });
+        machine.runs = self
+            .list::<RunView>(
+                Request {
+                    id: "relay:orchestrate.list".into(),
+                    method: Method::OrchestrateList(EmptyParams::default()),
+                },
+                "runs",
+            )
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .filter(|(index, run)| run.status == "running" || *index < MAX_FINISHED_RUNS)
+            .map(|(_, run)| run)
+            .collect();
         machine
     }
 

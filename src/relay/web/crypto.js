@@ -1,10 +1,13 @@
-// The relay's construction in the browser, through WebCrypto, byte for byte
-// what src/relay/crypto.rs does: a device key, HKDF-SHA-256 per session,
-// HMAC-SHA-256 proofs, and AES-256-GCM envelopes whose nonce is the direction
-// and a sequence number. tests/fixtures/relay/vectors.json pins both sides.
+// The relay's construction in the browser, byte for byte what
+// src/relay/crypto.rs does: a device key, HKDF-SHA-256 per session, HMAC-SHA-256
+// proofs, and AES-256-GCM envelopes whose nonce is the direction and a
+// sequence number. tests/fixtures/relay/vectors.json pins both sides.
 //
-// WebCrypto exists only in a secure context (https:, or http://localhost); the
-// page says so when `crypto.subtle` is missing instead of guessing.
+// WebCrypto is the primary path, but browsers expose it only on a secure
+// context (https:, or http://localhost). A phone opening the relay over plain
+// LAN HTTP falls back to fallback.js, a dependency-free implementation of the
+// same four primitives, so the page works there too; `webCryptoAvailable()`
+// lets the page say which one it is using.
 
 export const DIR_CLIENT_TO_SERVER = 1;
 export const DIR_SERVER_TO_CLIENT = 2;
@@ -39,9 +42,20 @@ export function randomBytes(length) {
   return bytes;
 }
 
+// `globalThis.orbixRelayFallback` is set by fallback.js, which the page loads
+// first; a module that imports this file alone loads that one too.
+function fallback(name) {
+  const impl = globalThis.orbixRelayFallback;
+  if (!impl || !impl.available) throw new Error("no cryptography available on this page");
+  return impl[name];
+}
+
 async function hmac(keyBytes, text) {
-  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return new Uint8Array(await crypto.subtle.sign("HMAC", key, text));
+  if (webCryptoAvailable()) {
+    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return new Uint8Array(await crypto.subtle.sign("HMAC", key, text));
+  }
+  return fallback("hmacSha256")(keyBytes, text);
 }
 
 // What `Authorization` carries to start pairing: a one-way function of the key.
@@ -56,9 +70,12 @@ export async function proof(keyBytes, nonce) {
 
 // HKDF-SHA-256(ikm = key, salt, info = "orbix relay session v1"), 32 bytes.
 export async function sessionKey(keyBytes, salt) {
-  const material = await crypto.subtle.importKey("raw", keyBytes, "HKDF", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info: HKDF_INFO }, material, 256);
-  return new Uint8Array(bits);
+  if (webCryptoAvailable()) {
+    const material = await crypto.subtle.importKey("raw", keyBytes, "HKDF", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info: HKDF_INFO }, material, 256);
+    return new Uint8Array(bits);
+  }
+  return fallback("hkdfSha256")(keyBytes, salt, HKDF_INFO, 32);
 }
 
 function nonce(direction, seq) {
@@ -82,34 +99,39 @@ export function createSession(keyBytes, salt, sidBytes) {
   const ready = sessionKey(keyBytes, salt).then((derived) => {
     key = derived;
   });
+  const iv = (direction, seq) => ({ name: "AES-GCM", iv: nonce(direction, seq), additionalData: aad(sidBytes, direction), tagLength: 128 });
   const aesKey = async (usages) => {
     await ready;
     return crypto.subtle.importKey("raw", key, { name: "AES-GCM" }, false, usages);
+  };
+  const rawKey = async () => {
+    await ready;
+    return key;
   };
   // Opens an envelope to its raw bytes: the rotation that hands a new
   // device its key carries 32 bytes, not text.
   async function openRaw(direction, seq, envelope) {
     if (!envelope || envelope.v !== RELAY_PROTOCOL || envelope.seq !== seq) throw new Error("malformed envelope");
-    const aes = await aesKey(["decrypt"]);
-    return new Uint8Array(
-      await crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: nonce(direction, seq), additionalData: aad(sidBytes, direction), tagLength: 128 },
-        aes,
-        unb64(envelope.ct),
-      ),
-    );
+    const sealed = unb64(envelope.ct);
+    if (webCryptoAvailable()) {
+      const aes = await aesKey(["decrypt"]);
+      return new Uint8Array(await crypto.subtle.decrypt(iv(direction, seq), aes, sealed));
+    }
+    return fallback("aesGcmOpen")(await rawKey(), nonce(direction, seq), aad(sidBytes, direction), sealed);
   }
   return {
     sid: b64(sidBytes),
     openRaw,
     async seal(direction, seq, plaintext) {
-      const aes = await aesKey(["encrypt"]);
-      const sealed = await crypto.subtle.encrypt(
-        { name: "AES-GCM", iv: nonce(direction, seq), additionalData: aad(sidBytes, direction), tagLength: 128 },
-        aes,
-        ENCODER.encode(plaintext),
-      );
-      return { v: RELAY_PROTOCOL, seq, ct: b64(new Uint8Array(sealed)) };
+      const bytes = ENCODER.encode(plaintext);
+      let sealed;
+      if (webCryptoAvailable()) {
+        const aes = await aesKey(["encrypt"]);
+        sealed = new Uint8Array(await crypto.subtle.encrypt(iv(direction, seq), aes, bytes));
+      } else {
+        sealed = fallback("aesGcmSeal")(await rawKey(), nonce(direction, seq), aad(sidBytes, direction), bytes);
+      }
+      return { v: RELAY_PROTOCOL, seq, ct: b64(sealed) };
     },
     async open(direction, seq, envelope) {
       return DECODER.decode(await openRaw(direction, seq, envelope));
@@ -226,5 +248,5 @@ async function fetchJson(url, init) {
 }
 
 export function webCryptoAvailable() {
-  return typeof crypto !== "undefined" && crypto.subtle !== undefined;
+  return typeof crypto !== "undefined" && crypto.subtle !== undefined && crypto.subtle !== null;
 }

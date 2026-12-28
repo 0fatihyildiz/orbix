@@ -588,6 +588,92 @@ fn a_linked_machine_joins_the_fleet_and_answers_through_the_relay() {
     cleanup_spawned_orbix(host.orbix, host.base.clone());
 }
 
+/// One raw newline-delimited request over the api socket, as a script sends it.
+fn socket_json(socket_path: &Path, request: &str) -> serde_json::Value {
+    let mut stream = UnixStream::connect(socket_path).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    stream.write_all(b"\n").unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+#[test]
+fn the_fleet_state_carries_orchestrate_runs() {
+    let machine = Machine::start("runs");
+    let relay = machine.serve();
+    let plan = machine.base.join("plan.json");
+    fs::write(
+        &plan,
+        r#"{"team":"backend","workers":[{"name":"worker-a","kind":"pi","task":"hold the line"}]}"#,
+    )
+    .unwrap();
+    let caller = [("ORBIX_PANE_ID", machine.lead_pane.as_str())];
+    let run = run_cli_json_with_env(
+        &machine.socket_path,
+        &["orchestrate", "run", plan.to_str().unwrap(), "--no-wait"],
+        &caller,
+    );
+    let run_id = run["result"]["run"]["run_id"].as_str().unwrap().to_owned();
+
+    // The method over the socket: newest first, summaries only, not journaled.
+    let listed = socket_json(
+        &machine.socket_path,
+        r#"{"id":"t","method":"orchestrate.list","params":{}}"#,
+    );
+    assert_eq!(listed["result"]["type"], "orchestrate_list");
+    let summary = &listed["result"]["runs"][0];
+    assert_eq!(summary["run_id"], run_id);
+    assert_eq!(summary["status"], "running");
+    assert_eq!(summary["team"], "backend");
+    assert_eq!(summary["worker_count"], 1);
+    assert!(summary["started_at"].is_u64());
+    assert!(summary.get("workers").is_none());
+    assert!(machine.journal_lines("orchestrate.list").is_empty());
+
+    // Through the relay: the same run in the machine's encrypted state.
+    let (key, _) = machine.pair("127.0.0.1");
+    let key: [u8; 32] = relay_client::unb64(&key).try_into().unwrap();
+    let (mut session, _) = Session::pair(&relay.url, &key, "phone").unwrap();
+    let carried = wait_until(Duration::from_secs(15), Duration::from_millis(300), || {
+        session
+            .state(&relay.url)
+            .map(|(fleet, _)| {
+                fleet["machines"][0]["runs"]
+                    .as_array()
+                    .is_some_and(|runs| runs.iter().any(|run| run["run_id"] == run_id))
+            })
+            .unwrap_or(false)
+    });
+    assert!(carried, "the relay never reported the run");
+    let (fleet, _) = session.state(&relay.url).unwrap();
+    let run = fleet["machines"][0]["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|run| run["run_id"] == run_id)
+        .unwrap();
+    assert_eq!(run["status"], "running");
+    assert_eq!(run["worker_count"], 1);
+    assert_eq!(run["team"], "backend");
+
+    let stopped = run_cli_json(&machine.socket_path, &["orchestrate", "stop", &run_id]);
+    assert_eq!(stopped["result"]["status"], "stopped");
+    let settled = wait_until(Duration::from_secs(15), Duration::from_millis(300), || {
+        session
+            .state(&relay.url)
+            .map(|(fleet, _)| {
+                fleet["machines"][0]["runs"].as_array().is_some_and(|runs| {
+                    runs.iter()
+                        .any(|run| run["run_id"] == run_id && run["status"] == "stopped")
+                })
+            })
+            .unwrap_or(false)
+    });
+    assert!(settled, "the relay never reported the run stopped");
+    cleanup_spawned_orbix(machine.orbix, machine.base.clone());
+}
+
 #[test]
 fn serve_refuses_when_the_relay_is_disabled() {
     let machine = Machine::start("disabled");

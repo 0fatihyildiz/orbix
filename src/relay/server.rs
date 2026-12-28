@@ -161,6 +161,7 @@ pub(crate) fn serve(
                 error: Some("not read yet".to_owned()),
                 workspaces: Vec::new(),
                 agents: Vec::new(),
+                runs: Vec::new(),
             },
             links: BTreeMap::new(),
             pending: HashMap::new(),
@@ -1172,9 +1173,10 @@ fn throttled() -> Response {
 /// CSP that admits exactly those by hash.
 fn page() -> Page {
     const TEMPLATE: &str = include_str!("web/index.html");
+    const FALLBACK: &str = include_str!("web/fallback.js");
     const CRYPTO: &str = include_str!("web/crypto.js");
     const APP: &str = include_str!("web/app.js");
-    let script = format!("{CRYPTO}\n{APP}");
+    let script = format!("{FALLBACK}\n{CRYPTO}\n{APP}");
     let html = TEMPLATE.replace(
         "<!--__RELAY_SCRIPT__-->",
         &format!("<script type=\"module\">{script}</script>"),
@@ -1244,6 +1246,7 @@ mod tests {
                 error: None,
                 workspaces: vec![],
                 agents: vec![],
+                runs: vec![],
             },
             links: BTreeMap::new(),
             pending: HashMap::new(),
@@ -1257,6 +1260,7 @@ mod tests {
                 error: None,
                 workspaces: vec![],
                 agents: vec![],
+                runs: vec![],
             }),
             queue: Arc::new((Mutex::new(VecDeque::new()), Condvar::new())),
         };

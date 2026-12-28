@@ -189,13 +189,21 @@ function machineDetails(machine) {
   const summary = element("summary");
   const counts = { blocked: 0, working: 0, idle: 0, done: 0, unknown: 0 };
   for (const agent of machine.agents) counts[agent.status] = (counts[agent.status] || 0) + 1;
+  const active = (machine.runs || []).filter((run) => run.status === "running").length;
   summary.append(
     element("span", `dot ${machine.online ? "live" : "off"}`),
     element("span", "title", machine.name),
-    element("span", "counts", machine.online ? `${counts.blocked} blocked · ${counts.working} working · ${counts.idle + counts.done} idle` : "offline"),
+    element(
+      "span",
+      "counts",
+      machine.online
+        ? `${counts.blocked} blocked · ${counts.working} working · ${counts.idle + counts.done} idle${active ? ` · ${active} run${active > 1 ? "s" : ""}` : ""}`
+        : "offline",
+    ),
   );
   details.append(summary);
   if (machine.error) details.append(element("div", "empty", machine.error));
+  if (machine.runs && machine.runs.length) details.append(runsBlock(machine.runs));
   const byWorkspace = new Map();
   for (const agent of machine.agents) {
     if (!byWorkspace.has(agent.workspace_id)) byWorkspace.set(agent.workspace_id, []);
@@ -209,6 +217,34 @@ function machineDetails(machine) {
   for (const [id, agents] of byWorkspace) details.append(workspaceBlock(id, agents));
   if (!machine.agents.length) details.append(element("div", "empty", "no agents"));
   return details;
+}
+
+const RUN_STATUS = {
+  running: "working",
+  done: "done",
+  timed_out: "unknown",
+  stopped: "unknown",
+  budget_exceeded: "blocked",
+  failed: "blocked",
+};
+
+// Active runs first, then the most recent finished ones.
+function runsBlock(runs) {
+  const block = element("div", "ws");
+  block.append(element("div", "label", "Runs"));
+  const ordered = [...runs].sort((left, right) => {
+    const rank = (run) => (run.status === "running" ? 0 : 1);
+    return rank(left) - rank(right) || right.started_at - left.started_at;
+  });
+  for (const run of ordered) {
+    const row = element("div", "row");
+    const name = element("div", "name", run.run_id);
+    const meta = element("span", "meta", `${run.worker_count} worker${run.worker_count === 1 ? "" : "s"} · ${run.started_at ? formatAge(run.started_at) : ""}`);
+    name.append(document.createTextNode(run.team ? `  ${run.team}` : ""));
+    row.append(statusPill(RUN_STATUS[run.status] || "unknown"), name, meta);
+    block.append(row);
+  }
+  return block;
 }
 
 function workspaceBlock(label, agents) {
@@ -237,6 +273,15 @@ function render() {
   const online = machines.filter((m) => m.online).length;
   setStatus(`${blocked.length ? `${blocked.length} blocked · ` : ""}${online}/${machines.length} machines`, "live");
   const nodes = [];
+  if (withoutWebCrypto) {
+    nodes.push(
+      element(
+        "div",
+        "notice",
+        "Opened over plain HTTP: decrypting with the page's own cryptography, the same wire format, a little slower. HTTPS is still recommended; see the relay page.",
+      ),
+    );
+  }
   if (blocked.length) {
     nodes.push(element("h2", "", "Needs an answer"));
     for (const [agent, machine] of blocked) nodes.push(blockedCard(agent, machine));
@@ -337,13 +382,17 @@ async function keepStream() {
   }
 }
 
+// Shown once the page knows it is decrypting without WebCrypto.
+let withoutWebCrypto = false;
+
 async function start(first) {
   if (!webCryptoAvailable()) {
-    notice(
-      "This page needs WebCrypto, which browsers offer only on https:// (or http://localhost). Put a TLS reverse proxy such as Caddy in front of the relay, or reach it through an https name such as Tailscale's. A plain http:// LAN address cannot decrypt, so the relay shows nothing on it.",
-      true,
-    );
-    return;
+    const fallback = globalThis.orbixRelayFallback;
+    if (!fallback || !fallback.available) {
+      notice("This browser offers no cryptography the page can use: it has neither WebCrypto (which browsers provide only on https:// or http://localhost) nor BigInt. Update the browser, or open the relay over https.", true);
+      return;
+    }
+    withoutWebCrypto = true;
   }
   const fromFragment = pairingKeyFromFragment(location.hash);
   let key = fromFragment;

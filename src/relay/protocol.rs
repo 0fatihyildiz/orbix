@@ -178,6 +178,22 @@ pub struct MachineState {
     pub error: Option<String>,
     pub workspaces: Vec<WorkspaceView>,
     pub agents: Vec<AgentView>,
+    /// Orchestrate runs, newest first: every active one and the most
+    /// recent finished ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<RunView>,
+}
+
+/// One orchestrate run as `orchestrate.list` reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunView {
+    pub run_id: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    pub worker_count: usize,
+    /// Unix milliseconds.
+    pub started_at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -33,10 +33,10 @@ the blocked ones with no Orbix credential on it. Everything after pairing is
 end-to-end encrypted (HKDF-SHA-256 session keys, AES-256-GCM envelopes); the
 relay host runs in your own OS-user trust domain, so it can answer approvals
 exactly as you could. `listen` is 127.0.0.1:8787 unless `[relay] listen` or
---listen says otherwise; 0.0.0.0 reaches a LAN or VPN. Browsers offer the
-page's WebCrypto only on https:// (or localhost): put a TLS reverse proxy in
-front for a LAN, or reach the relay through an https name. Links speak plain
-http: use a VPN or an SSH tunnel across the internet. See docs/relay.";
+--listen says otherwise; 0.0.0.0 reaches a LAN or VPN. Over plain HTTP the
+page uses its own built-in AES-256-GCM; https makes it use WebCrypto and is
+still recommended for a LAN. Links speak plain http: use a VPN or an SSH
+tunnel across the internet. See docs/relay.";
 
 fn flag(name: &'static str) -> Arg {
     Arg::new(name).long(name).action(ArgAction::SetTrue)
@@ -259,7 +259,7 @@ fn serve(relay: &RelayConfig, listen: Option<String>, json: bool) -> io::Result<
         } else {
             println!("relay {relay_id} listening on http://{announce_host}:{port} · Ctrl-C stops");
             if !address.loopback {
-                println!("reachable from the LAN; pair a phone with `orbix relay pair` (https is needed for the page's crypto)");
+                println!("reachable from the LAN; pair a phone with `orbix relay pair` (https recommended, plain http works)");
             } else {
                 println!("pair a phone with `orbix relay pair`");
             }
