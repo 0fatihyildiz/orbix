@@ -248,6 +248,7 @@ pub(crate) fn is_relay_process(_pid: u32) -> bool {
 
 /// `orbix relay serve|link`, behind `--session`, the one global flag that may
 /// precede the command. Any other command is not the relay, whatever follows.
+#[cfg(unix)]
 fn is_relay_command(argv: &[String]) -> bool {
     let command = match argv.get(1).map(String::as_str) {
         Some("relay") => argv.get(2..).unwrap_or(&[]),
@@ -288,7 +289,7 @@ fn process_image(pid: u32) -> Option<(std::path::PathBuf, Vec<String>)> {
     Some((exe, process_argv(pid)?))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 fn process_image(_pid: u32) -> Option<(std::path::PathBuf, Vec<String>)> {
     None
 }
@@ -359,10 +360,11 @@ pub(crate) fn lock_exclusive(file: &std::fs::File) -> std::io::Result<impl Drop 
 pub(crate) fn lock_exclusive(file: &std::fs::File) -> std::io::Result<impl Drop + use<'_>> {
     use std::os::windows::io::AsRawHandle;
 
-    use windows_sys::Win32::Foundation::{HANDLE, OVERLAPPED};
+    use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::Storage::FileSystem::{
         LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK,
     };
+    use windows_sys::Win32::System::IO::OVERLAPPED;
 
     const LENGTH: u64 = u64::MAX;
     struct Guard(HANDLE);
@@ -513,6 +515,7 @@ pub(crate) fn configure_background_command(command: &mut std::process::Command) 
 
 /// Starts `command` in a process group of its own, so a timeout can end it
 /// together with everything it spawned. A Windows child is ended alone.
+#[cfg_attr(not(unix), allow(unused_variables))]
 pub(crate) fn isolate_process_group(command: &mut std::process::Command) {
     #[cfg(unix)]
     {
@@ -888,6 +891,7 @@ pub(crate) fn interactive_unix_shell_command(
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn join_shell_command(argv: &[String], quote: fn(&str) -> String) -> Option<String> {
     let mut parts = argv.iter();
     let mut command = quote(parts.next()?);
