@@ -270,8 +270,16 @@ impl App {
             }
             None => None,
         };
-        let Some(resume_command) = self.state.terminals.get(&terminal_id).and_then(|terminal| {
-            self.agent_resume_command(&plan, terminal, driver.as_ref(), driver_socket.as_deref())
+        // Isolation is resolved before anything is spawned: an agent saved at a level
+        // this host can no longer provide stays unstarted rather than unwrapped.
+        let Some(resume) = self.state.terminals.get(&terminal_id).and_then(|terminal| {
+            self.resume_launch(
+                &plan,
+                terminal,
+                pane_id,
+                driver.as_ref(),
+                driver_socket.as_deref(),
+            )
         }) else {
             tracing::warn!(
                 pane = pane_id.raw(),
@@ -329,7 +337,21 @@ impl App {
             }
         };
 
-        let mut input = resume_command;
+        let (input, isolation, container) = match resume {
+            ResumeLaunch::Plain(command) => (command, None, None),
+            ResumeLaunch::Isolated {
+                command,
+                isolation,
+                container,
+            } => (command, Some(isolation), container),
+            ResumeLaunch::Refused { notice, refusal } => {
+                // The shell comes up plain, with the one-line notice in its scrollback;
+                // the agent's name answers to nothing and the refusal is journaled.
+                self.refuse_isolated_resume(pane_id, &terminal_id, &plan, &refusal);
+                (notice, None, None)
+            }
+        };
+        let mut input = input;
         input.push('\r');
         if let Err(err) = runtime.try_send_bytes(Bytes::from(input)) {
             tracing::warn!(
@@ -347,6 +369,10 @@ impl App {
         if let Some(terminal) = self.state.terminals.get_mut(&terminal_id) {
             terminal.pending_agent_resume_plan = None;
             terminal.respawn_shell_on_exit = false;
+            if let Some(isolation) = isolation {
+                terminal.set_agent_isolation(Some(isolation));
+                terminal.set_isolation_container(container);
+            }
         }
         if let (Some(driver), Some(socket), Some(ws_idx)) = (driver, driver_socket, ws_idx) {
             let _ = self.launch_driver_link(
@@ -361,16 +387,14 @@ impl App {
         true
     }
 
-    /// The line typed into the restored pane's fresh shell. It goes through the same
-    /// environment allow-list as `agent start`, in the identity slot the agent was saved
-    /// with, so a resumed agent never sees more of the environment than it was started with.
-    fn agent_resume_command(
+    /// The agent's own resume argv and the environment Orbix types ahead of it: the
+    /// same allow-list as `agent start`, in the identity slot the agent was saved with,
+    /// so a resumed agent never sees more of the environment than it was started with.
+    fn resume_parts(
         &self,
         plan: &crate::agent_resume::AgentResumePlan,
         terminal: &crate::terminal::TerminalState,
-        driver: Option<&crate::terminal::DriverState>,
-        driver_socket: Option<&std::path::Path>,
-    ) -> Option<String> {
+    ) -> Option<(Vec<String>, crate::agent_env::LaunchEnv)> {
         let kind = crate::detect::parse_agent_label(&plan.agent)?;
         let envs = crate::detect::agent_config_dir_envs(kind).unwrap_or(&[]);
         let assignments = match terminal.agent_slot.as_deref() {
@@ -387,53 +411,253 @@ impl App {
             }
             None => Vec::new(),
         };
-        let argv = match (driver, driver_socket) {
-            (Some(driver), Some(socket)) => {
-                let label = crate::detect::agent_label(driver.kind);
-                let mut assignments = assignments;
-                assignments.extend([
-                    (
-                        crate::driver::SOCKET_ENV_VAR.to_owned(),
-                        socket.display().to_string(),
-                    ),
-                    (
-                        crate::driver::SERVER_PID_ENV_VAR.to_owned(),
-                        std::process::id().to_string(),
-                    ),
-                    ("ORBIX_AGENT".to_owned(), label.to_owned()),
-                ]);
-                let env = self
-                    .state
-                    .agent_env_policy
-                    .launch_env(envs, assignments, &[]);
-                return crate::platform::interactive_shell_command(
-                    &[
-                        std::env::current_exe().ok()?.display().to_string(),
-                        "driver".to_owned(),
-                        "run".to_owned(),
-                        "--kind".to_owned(),
-                        label.to_owned(),
-                        "--tier".to_owned(),
-                        driver.tier.as_str().to_owned(),
-                        "--resume".to_owned(),
-                        driver.session_id.clone()?,
-                    ],
-                    &crate::pane::pane_shell(&self.state.default_shell),
-                    Some(&env),
-                );
-            }
-            _ => plan.argv.clone(),
-        };
         let env = self
             .state
             .agent_env_policy
             .launch_env(envs, assignments, &[]);
+        Some((plan.argv.clone(), env))
+    }
+
+    /// The line typed into the restored pane's fresh shell when the agent carries no
+    /// isolation beyond a checkout: over the bridge of its structured driver when it
+    /// ran through one, else the saved argv in the identity slot it was saved with.
+    fn agent_resume_command(
+        &self,
+        plan: &crate::agent_resume::AgentResumePlan,
+        terminal: &crate::terminal::TerminalState,
+        driver: Option<&crate::terminal::DriverState>,
+        driver_socket: Option<&std::path::Path>,
+    ) -> Option<String> {
+        let (argv, mut env) = self.resume_parts(plan, terminal)?;
+        let shell_name = crate::pane::pane_shell(&self.state.default_shell);
+        let Some((driver, socket)) = driver.zip(driver_socket) else {
+            return crate::platform::interactive_shell_command(&argv, &shell_name, Some(&env));
+        };
+        // A pane that ran through a structured driver resumes over the bridge,
+        // with a control socket of this server; the link thread starts once the
+        // line is typed.
+        let label = crate::detect::agent_label(driver.kind);
+        env.assignments.extend([
+            (
+                crate::driver::SOCKET_ENV_VAR.to_owned(),
+                socket.display().to_string(),
+            ),
+            (
+                crate::driver::SERVER_PID_ENV_VAR.to_owned(),
+                std::process::id().to_string(),
+            ),
+            ("ORBIX_AGENT".to_owned(), label.to_owned()),
+        ]);
         crate::platform::interactive_shell_command(
-            &argv,
-            &crate::pane::pane_shell(&self.state.default_shell),
+            &[
+                std::env::current_exe().ok()?.display().to_string(),
+                "driver".to_owned(),
+                "run".to_owned(),
+                "--kind".to_owned(),
+                label.to_owned(),
+                "--tier".to_owned(),
+                driver.tier.as_str().to_owned(),
+                "--resume".to_owned(),
+                driver.session_id.clone()?,
+            ],
+            &shell_name,
             Some(&env),
         )
     }
+
+    /// The resume line under the isolation saved with the agent. An agent saved at
+    /// `agent-sandbox`, `container`, or `microvm` is resumed through the same wrapper,
+    /// rebuilt from the saved inputs and checked against this host first; a level this
+    /// host can no longer provide is refused, and the refusal comes back as the notice
+    /// the plain shell prints instead of the agent.
+    fn resume_launch(
+        &self,
+        plan: &crate::agent_resume::AgentResumePlan,
+        terminal: &crate::terminal::TerminalState,
+        pane_id: crate::layout::PaneId,
+        driver: Option<&crate::terminal::DriverState>,
+        driver_socket: Option<&std::path::Path>,
+    ) -> Option<ResumeLaunch> {
+        let Some(saved) = terminal
+            .agent_isolation
+            .clone()
+            .filter(|saved| saved.level > crate::api::schema::IsolationLevel::Worktree)
+        else {
+            return Some(ResumeLaunch::Plain(self.agent_resume_command(
+                plan,
+                terminal,
+                driver,
+                driver_socket,
+            )?));
+        };
+        // A structured driver's bridge is the pane's program and speaks to this
+        // server over its socket: it cannot run inside a container profile, so a
+        // pane saved that way is refused like an unavailable level rather than
+        // started unwrapped. Launches refuse the combination before it exists.
+        if driver.is_some() {
+            let kind = crate::detect::parse_agent_label(&plan.agent)?;
+            let shell_name = crate::pane::pane_shell(&self.state.default_shell);
+            let refusal = crate::api::schema::IsolationRefusal::new(
+                saved.level,
+                "the agent ran through a structured driver, whose bridge cannot be wrapped in a container profile",
+                &["start it again with --driver pty at this isolation level"],
+            );
+            let notice = format!(
+                "orbix: isolation_restore_failed: {} {}. Start it again with: orbix agent start <name> --kind {} --isolation {} --driver pty",
+                refusal.reason,
+                refusal.remedies.join("; "),
+                crate::detect::agent_label(kind),
+                refusal.level.as_str()
+            );
+            let notice: String = notice
+                .chars()
+                .map(|ch| if ch.is_control() { ' ' } else { ch })
+                .take(600)
+                .collect();
+            let command = crate::platform::interactive_shell_command(
+                &["echo".to_string(), notice],
+                &shell_name,
+                None,
+            )?;
+            return Some(ResumeLaunch::Refused {
+                notice: command,
+                refusal,
+            });
+        }
+        let (argv, env) = self.resume_parts(plan, terminal)?;
+        let shell_name = crate::pane::pane_shell(&self.state.default_shell);
+        let kind = crate::detect::parse_agent_label(&plan.agent)?;
+        let cwd = terminal.cwd.clone();
+        let args = plan.argv.iter().skip(1).cloned().collect::<Vec<_>>();
+        let public_pane_id = self
+            .find_pane(pane_id)
+            .and_then(|(ws_idx, _)| self.public_pane_id(ws_idx, pane_id))?;
+        match self.resolve_restored_isolation(&saved, kind, Some(&cwd), &args) {
+            Ok(isolation) => {
+                let slot_dir = terminal.agent_slot.as_deref().and_then(|slot| {
+                    crate::agent_env::prepare_slot(
+                        crate::detect::agent_label(kind),
+                        slot,
+                        &self.state.slots_directory,
+                    )
+                    .ok()
+                    .map(|prepared| prepared.dir)
+                });
+                let launch = self.isolate_launch(
+                    &isolation,
+                    kind,
+                    argv,
+                    env,
+                    &[],
+                    &public_pane_id,
+                    slot_dir.as_deref(),
+                    &cwd,
+                );
+                let command = crate::platform::interactive_shell_command(
+                    &launch.argv,
+                    &shell_name,
+                    Some(&launch.env),
+                )?;
+                Some(ResumeLaunch::Isolated {
+                    command,
+                    isolation: isolation.info,
+                    container: launch.container,
+                })
+            }
+            Err(failure) => {
+                let refusal = failure.refusal();
+                let notice = format!(
+                    "orbix: isolation_restore_failed: {} {}. Start it again with: orbix agent start <name> --kind {} --isolation {}",
+                    refusal.reason,
+                    refusal.remedies.join("; "),
+                    crate::detect::agent_label(kind),
+                    refusal.level.as_str()
+                );
+                let notice: String = notice
+                    .chars()
+                    .map(|ch| if ch.is_control() { ' ' } else { ch })
+                    .take(600)
+                    .collect();
+                let command = crate::platform::interactive_shell_command(
+                    &["echo".to_string(), notice],
+                    &shell_name,
+                    None,
+                )?;
+                Some(ResumeLaunch::Refused {
+                    notice: command,
+                    refusal,
+                })
+            }
+        }
+    }
+
+    /// A saved isolation this host cannot provide: the agent is not started, its name
+    /// answers to nothing, the pane keeps a one-line notice, and the refusal is journaled.
+    fn refuse_isolated_resume(
+        &mut self,
+        pane_id: crate::layout::PaneId,
+        terminal_id: &crate::terminal::TerminalId,
+        plan: &crate::agent_resume::AgentResumePlan,
+        refusal: &crate::api::schema::IsolationRefusal,
+    ) {
+        let public_pane_id = self
+            .find_pane(pane_id)
+            .and_then(|(ws_idx, _)| self.public_pane_id(ws_idx, pane_id));
+        let mut name = None;
+        if let Some(terminal) = self.state.terminals.get_mut(terminal_id) {
+            name = terminal.agent_name.clone();
+            terminal.clear_agent_name();
+            terminal.pending_agent_resume_plan = None;
+            terminal.set_isolation_container(None);
+            terminal.restore_error = Some(format!(
+                "isolation_restore_failed: the agent was saved at isolation {} and this host can no longer provide it: {}. Start it again with orbix agent start --isolation {}.",
+                refusal.level.as_str(),
+                refusal.reason,
+                refusal.level.as_str()
+            ));
+            terminal.revision = terminal.revision.saturating_add(1);
+        }
+        tracing::warn!(
+            pane = pane_id.raw(),
+            terminal = %terminal_id,
+            agent = %plan.agent,
+            level = refusal.level.as_str(),
+            reason = %refusal.reason,
+            "restored agent not resumed: its saved isolation is unavailable"
+        );
+        self.security.audit().append(
+            crate::security::audit::Actor::User,
+            RESTORE_FAILED_EVENT,
+            serde_json::json!({
+                "pane_id": public_pane_id,
+                "agent": plan.agent,
+                "name": name,
+                "level": refusal.level,
+                "reason": refusal.reason,
+                "remedies": refusal.remedies,
+            }),
+            crate::security::audit::Outcome::Error,
+            Some(RESTORE_FAILED_EVENT),
+        );
+    }
+}
+
+/// The journal method and error code of a refused restore.
+pub(crate) const RESTORE_FAILED_EVENT: &str = "isolation_restore_failed";
+
+/// What a restored agent's resume becomes under the isolation it was saved with.
+enum ResumeLaunch {
+    Plain(String),
+    Isolated {
+        command: String,
+        isolation: crate::api::schema::IsolationInfo,
+        container: Option<crate::isolation::container::ContainerHandle>,
+    },
+    Refused {
+        /// The one-line notice typed into the plain shell in place of the agent.
+        notice: String,
+        refusal: crate::api::schema::IsolationRefusal,
+    },
 }
 
 fn derived_pending_agent_resume_pane_infos(
@@ -1045,6 +1269,274 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// A private state directory for one test's journal; removed when the test ends.
+    struct StateDir(std::path::PathBuf);
+
+    impl Drop for StateDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn private_state_dir(tag: &str) -> StateDir {
+        let dir = std::env::temp_dir().join(format!(
+            "orbix-resume-isolation-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        StateDir(dir)
+    }
+
+    fn saved_isolation(
+        level: crate::api::schema::IsolationLevel,
+        runtime: Option<&str>,
+    ) -> crate::api::schema::IsolationInfo {
+        crate::api::schema::IsolationInfo {
+            level,
+            source: crate::api::schema::IsolationSource::Explicit,
+            runtime: runtime.map(str::to_string),
+            image: runtime.map(|_| "orbix-agent:test".to_string()),
+            workdir: None,
+            network: Some(crate::api::schema::IsolationNetwork::None),
+            read_only: Some(false),
+        }
+    }
+
+    fn codex_resume_plan() -> crate::agent_resume::AgentResumePlan {
+        crate::agent_resume::AgentResumePlan {
+            agent: "codex".into(),
+            argv: vec!["codex".into(), "resume".into(), "sess-1".into()],
+            dedupe_key: "codex\0sess-1".into(),
+        }
+    }
+
+    /// A restored, named `codex` worker saved at `saved`, with a resume plan pending.
+    fn app_with_isolated_restore(
+        saved: crate::api::schema::IsolationInfo,
+        state_dir: &std::path::Path,
+    ) -> (App, crate::layout::PaneId, crate::terminal::TerminalId) {
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &crate::config::Config::default(),
+            crate::app::AppPolicy::TEST,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        app.security = crate::security::Security::open(state_dir.to_path_buf());
+        let workspace = crate::workspace::Workspace::test_new("restored");
+        let pane_id = workspace.tabs[0].root_pane;
+        let terminal_id = workspace.terminal_id(pane_id).cloned().unwrap();
+        let pane_infos = workspace.tabs[0]
+            .layout
+            .panes(ratatui::layout::Rect::new(0, 0, 100, 30));
+        app.state.workspaces = vec![workspace];
+        app.state.active = Some(0);
+        app.state.ensure_test_terminals();
+        app.state.view.terminal_area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        app.state.view.pane_infos = pane_infos;
+        app.state.host_terminal_theme = crate::terminal_theme::TerminalTheme {
+            foreground: Some(crate::terminal_theme::RgbColor {
+                r: 220,
+                g: 220,
+                b: 220,
+            }),
+            background: Some(crate::terminal_theme::RgbColor {
+                r: 20,
+                g: 20,
+                b: 20,
+            }),
+            ..Default::default()
+        };
+        let terminal = app.state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.cwd = std::env::temp_dir();
+        terminal.restore_managed_agent("worker".into(), crate::detect::Agent::Codex);
+        terminal.restore_agent_isolation(Some(saved));
+        terminal.pending_agent_resume_plan = Some(codex_resume_plan());
+        (app, pane_id, terminal_id)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resume_rewraps_a_container_isolated_agent_from_its_saved_inputs() {
+        let state = private_state_dir("rewrap");
+        let saved = saved_isolation(crate::api::schema::IsolationLevel::Microvm, Some("sh"));
+        let (app, pane_id, terminal_id) = app_with_isolated_restore(saved, &state.0);
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        let ResumeLaunch::Isolated {
+            command,
+            isolation,
+            container,
+        } = app
+            .resume_launch(&codex_resume_plan(), terminal, pane_id, None, None)
+            .expect("a resume line")
+        else {
+            panic!("a microvm-isolated agent resumes through its wrapper");
+        };
+        let public_pane_id = app.public_pane_id(0, pane_id).unwrap();
+        assert_eq!(isolation.level, crate::api::schema::IsolationLevel::Microvm);
+        assert_eq!(isolation.runtime.as_deref(), Some("sh"));
+        assert!(
+            command.contains(&format!(
+                "\"sh\" \"run\" \"--rm\" \"-it\" \"--label\" \"dev.orbix.isolation={public_pane_id}\" \"--label\" \"dev.orbix.session="
+            )),
+            "pane {public_pane_id}: {command}"
+        );
+        assert!(
+            command.contains("\"--label\" \"dev.orbix.launch=")
+                && command.ends_with(
+                    "\"-w\" \"/work\" \"--network\" \"none\" \"orbix-agent:test\" \"codex\" \"resume\" \"sess-1\"'"
+                ),
+            "{command}"
+        );
+        let container = container.expect("the pane owns the restored container");
+        assert_eq!(container.launcher, ["sh"]);
+        assert_eq!(container.pane_id, public_pane_id);
+        assert!(!container.launch.is_empty());
+        // The saved network and read-only flags survive the rebuild.
+        let mut read_only =
+            saved_isolation(crate::api::schema::IsolationLevel::Microvm, Some("sh"));
+        read_only.read_only = Some(true);
+        read_only.network = Some(crate::api::schema::IsolationNetwork::Default);
+        read_only.workdir = Some(std::env::temp_dir().display().to_string());
+        let (app, pane_id, terminal_id) = app_with_isolated_restore(read_only, &state.0);
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        let ResumeLaunch::Isolated { command, .. } = app
+            .resume_launch(&codex_resume_plan(), terminal, pane_id, None, None)
+            .expect("a resume line")
+        else {
+            panic!("still wrapped");
+        };
+        assert!(
+            command.contains(&format!(
+                "\"-v\" \"{}:/work:ro\"",
+                std::env::temp_dir().display()
+            )),
+            "{command}"
+        );
+        assert!(!command.contains("\"--network\""), "{command}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resume_reapplies_the_vendor_sandbox_flags() {
+        let state = private_state_dir("sandbox");
+        let saved = saved_isolation(crate::api::schema::IsolationLevel::AgentSandbox, None);
+        let (app, pane_id, terminal_id) = app_with_isolated_restore(saved, &state.0);
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        let ResumeLaunch::Isolated {
+            command,
+            isolation,
+            container,
+        } = app
+            .resume_launch(&codex_resume_plan(), terminal, pane_id, None, None)
+            .expect("a resume line")
+        else {
+            panic!("a sandboxed agent resumes with its sandbox flags");
+        };
+        assert_eq!(
+            isolation.level,
+            crate::api::schema::IsolationLevel::AgentSandbox
+        );
+        assert!(container.is_none());
+        assert!(
+            command.ends_with(
+                "\"codex\" \"--sandbox\" \"workspace-write\" \"--ask-for-approval\" \"never\" \"resume\" \"sess-1\"'"
+            ),
+            "{command}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resume_without_isolation_is_the_plain_line() {
+        let state = private_state_dir("plain");
+        let saved = saved_isolation(crate::api::schema::IsolationLevel::Worktree, None);
+        let (app, pane_id, terminal_id) = app_with_isolated_restore(saved, &state.0);
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        assert!(matches!(
+            app.resume_launch(&codex_resume_plan(), terminal, pane_id, None, None),
+            Some(ResumeLaunch::Plain(command)) if command.ends_with("\"codex\" \"resume\" \"sess-1\"'")
+        ));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn restore_refuses_to_resume_unwrapped_when_the_saved_level_is_unavailable() {
+        let state = private_state_dir("refused");
+        let saved = saved_isolation(
+            crate::api::schema::IsolationLevel::Microvm,
+            Some("orbix-missing-microvm-launcher"),
+        );
+        let (mut app, _pane_id, terminal_id) = app_with_isolated_restore(saved, &state.0);
+        assert!(app.start_pending_agent_resumes(Instant::now(), true));
+        assert!(
+            app.terminal_runtimes.get(&terminal_id).is_some(),
+            "the pane still comes up, as a plain shell"
+        );
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        // The agent's name answers to nothing and nothing claims an isolation it lacks.
+        assert!(terminal.agent_name.is_none());
+        assert!(terminal.managed_agent_kind().is_none());
+        assert!(terminal.agent_isolation.is_none());
+        assert!(terminal.isolation_container.is_none());
+        assert!(terminal.pending_agent_resume_plan.is_none());
+        assert!(!terminal.respawn_shell_on_exit);
+        let notice = terminal.restore_error.clone().expect("a one-line notice");
+        assert!(notice.starts_with("isolation_restore_failed: "), "{notice}");
+        assert!(notice.contains("microvm"), "{notice}");
+        assert!(
+            notice.contains("orbix-missing-microvm-launcher is not on PATH"),
+            "{notice}"
+        );
+        assert!(app.terminal_runtimes.get(&terminal_id).is_some());
+        // The refusal is journaled before the shell prints the notice.
+        let journal = std::fs::read_to_string(state.0.join("audit.jsonl")).unwrap();
+        let line = journal
+            .lines()
+            .find(|line| line.contains(RESTORE_FAILED_EVENT))
+            .expect("journaled refusal");
+        assert!(line.contains("\"outcome\":\"error\""), "{line}");
+        assert!(
+            line.contains("\"error\":\"isolation_restore_failed\""),
+            "{line}"
+        );
+        assert!(line.contains("\"name\":\"worker\""), "{line}");
+        assert!(
+            line.contains("orbix-missing-microvm-launcher is not on PATH"),
+            "{line}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn restore_types_the_rewrapped_resume_and_records_the_container() {
+        let state = private_state_dir("typed");
+        let saved = saved_isolation(crate::api::schema::IsolationLevel::Microvm, Some("sh"));
+        let (mut app, pane_id, terminal_id) = app_with_isolated_restore(saved, &state.0);
+        let public_pane_id = app.public_pane_id(0, pane_id).unwrap();
+        assert!(app.start_pending_agent_resumes(Instant::now(), true));
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        assert_eq!(
+            terminal.agent_isolation.as_ref().map(|info| info.level),
+            Some(crate::api::schema::IsolationLevel::Microvm),
+            "the resumed agent keeps its saved isolation"
+        );
+        assert_eq!(terminal.agent_name.as_deref(), Some("worker"));
+        assert!(terminal.restore_error.is_none());
+        let container = terminal
+            .isolation_container
+            .as_ref()
+            .expect("the restored pane owns the rebuilt container");
+        assert_eq!(container.launcher, ["sh"]);
+        assert_eq!(container.pane_id, public_pane_id);
+        assert!(terminal.pending_agent_resume_plan.is_none());
+    }
+
     fn app_with_restored_slot(
         shell: &str,
         slot: Option<&str>,

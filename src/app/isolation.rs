@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 
 use super::App;
 use crate::agent_env::LaunchEnv;
-use crate::api::schema::{IsolationInfo, IsolationLevel, IsolationRefusal, IsolationRequest};
-use crate::config::{ContainerNetwork, IsolationConfig};
+use crate::api::schema::{
+    IsolationInfo, IsolationLevel, IsolationNetwork, IsolationRefusal, IsolationRequest,
+};
+use crate::config::IsolationConfig;
 use crate::detect::Agent;
 use crate::isolation::container::{self, ContainerHandle};
 use crate::isolation::{trust, HostCapabilities};
@@ -131,14 +133,75 @@ impl App {
             info: IsolationInfo {
                 level,
                 source,
-                runtime: is_wrapped(level).then(|| launcher_name(level, config)),
+                runtime: is_wrapped(level).then(|| launcher_command(level, config)),
                 image: is_wrapped(level)
                     .then(|| config.container.image.trim().to_string())
                     .filter(|image| !image.is_empty()),
                 workdir: is_wrapped(level).then(|| workdir.display().to_string()),
+                network: is_wrapped(level).then(|| config.container.network.into()),
+                read_only: is_wrapped(level).then_some(config.container.mount_read_only),
             },
             repository,
         })
+    }
+
+    /// The level a restored agent resumes at: the stronger of what it was started
+    /// with and what its repository requires now, checked against this host. A level
+    /// this host can no longer provide is refused, never lowered: the caller must not
+    /// start the agent unwrapped.
+    pub(super) fn resolve_restored_isolation(
+        &self,
+        saved: &IsolationInfo,
+        kind: Agent,
+        cwd: Option<&Path>,
+        args: &[String],
+    ) -> Result<ResolvedIsolation, IsolationFailure> {
+        let config = &self.state.isolation;
+        let repository = cwd.and_then(trust::repository_at);
+        let required =
+            crate::isolation::required_level(repository.as_ref(), config, self.security.trust());
+        let level = saved.level.max(required);
+        if level == IsolationLevel::AgentSandbox {
+            if let Some(arg) = args
+                .iter()
+                .find(|arg| crate::isolation::sandbox_conflicting_arg(kind, arg))
+            {
+                return Err(IsolationFailure::SandboxConflict(arg.clone()));
+            }
+        }
+        if level > IsolationLevel::Worktree {
+            // The saved wrapper inputs decide what the restore rebuilds; the config
+            // fills in what was never saved.
+            let effective = effective_config(config, saved);
+            let host = HostCapabilities::probe(&effective, is_wrapped(level));
+            crate::isolation::check_level(level, kind, &effective, &host)
+                .map_err(IsolationFailure::Unavailable)?;
+        }
+        let mut info = saved.clone();
+        info.level = level;
+        if is_wrapped(level) {
+            if info.runtime.is_none() {
+                info.runtime = Some(launcher_command(level, config));
+            }
+            if info.image.is_none() {
+                info.image = Some(config.container.image.trim().to_string())
+                    .filter(|image| !image.is_empty());
+            }
+            if info.network.is_none() {
+                info.network = Some(config.container.network.into());
+            }
+            info.read_only = Some(info.read_only.unwrap_or(config.container.mount_read_only));
+            let workdir = workdir_of(repository.as_ref(), cwd);
+            let still_there = info
+                .workdir
+                .as_deref()
+                .map(Path::new)
+                .is_some_and(|saved| saved.is_dir());
+            if !still_there {
+                info.workdir = Some(workdir.display().to_string());
+            }
+        }
+        Ok(ResolvedIsolation { info, repository })
     }
 
     /// The vendor's sandbox flags for the level, placed before the agent's own arguments.
@@ -176,8 +239,11 @@ impl App {
                 container: None,
             },
             IsolationLevel::AgentSandbox => {
-                let mut sandboxed = Self::isolation_sandbox_args(level, kind);
-                sandboxed.extend(argv);
+                // The vendor's flags follow the executable: `codex --sandbox … resume <id>`.
+                let mut argv = argv;
+                let mut sandboxed = vec![argv.first().cloned().unwrap_or_default()];
+                sandboxed.extend(Self::isolation_sandbox_args(level, kind));
+                sandboxed.extend(argv.drain(1..));
                 IsolatedLaunch {
                     argv: sandboxed,
                     env,
@@ -185,7 +251,10 @@ impl App {
                 }
             }
             IsolationLevel::Container | IsolationLevel::Microvm => {
-                let launcher = crate::isolation::container_launcher(config, level);
+                // The wrapper comes from the resolved info, so a restore rebuilds the
+                // launch it was saved with rather than whatever the config says now.
+                let effective = effective_config(config, &isolation.info);
+                let launcher = crate::isolation::container_launcher(&effective, level);
                 let handle = ContainerHandle {
                     launcher,
                     pane_id: pane_id.to_string(),
@@ -194,15 +263,22 @@ impl App {
                 };
                 let passthrough = passthrough_for(config, passthrough);
                 let env_pairs = env.assignments.clone();
+                let fallback_repo = workdir_of(isolation.repository.as_ref(), Some(cwd));
+                let repo = isolation
+                    .info
+                    .workdir
+                    .as_deref()
+                    .map(Path::new)
+                    .unwrap_or(&fallback_repo);
                 let argv = container::wrap_argv(&container::WrapSpec {
                     launcher: &handle.launcher,
                     pane_id: &handle.pane_id,
                     session: &handle.session,
                     launch: &handle.launch,
-                    repo: &workdir_of(isolation.repository.as_ref(), Some(cwd)),
-                    image: config.container.image.trim(),
-                    network_none: config.container.network == ContainerNetwork::None,
-                    read_only: config.container.mount_read_only,
+                    repo,
+                    image: isolation.info.image.as_deref().unwrap_or_default().trim(),
+                    network_none: isolation.info.network != Some(IsolationNetwork::Default),
+                    read_only: isolation.info.read_only.unwrap_or(false),
                     env: &env_pairs,
                     passthrough: &passthrough,
                     slot_dir,
@@ -377,11 +453,28 @@ fn workdir_of(repository: Option<&trust::Repository>, cwd: Option<&Path>) -> Pat
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn launcher_name(level: IsolationLevel, config: &IsolationConfig) -> String {
-    crate::isolation::container_launcher(config, level)
-        .first()
-        .cloned()
-        .unwrap_or_default()
+/// The launcher command as `IsolationInfo.runtime` saves it: its words joined by spaces.
+fn launcher_command(level: IsolationLevel, config: &IsolationConfig) -> String {
+    crate::isolation::container_launcher(config, level).join(" ")
+}
+
+/// The config a restored launch rebuilds from: the saved image and, for a microVM, the
+/// saved launcher replace what the config says now.
+fn effective_config(config: &IsolationConfig, saved: &IsolationInfo) -> IsolationConfig {
+    let mut effective = config.clone();
+    if let Some(image) = saved.image.as_deref().filter(|image| !image.is_empty()) {
+        effective.container.image = image.to_string();
+    }
+    if saved.level == IsolationLevel::Microvm {
+        if let Some(runtime) = saved
+            .runtime
+            .as_deref()
+            .filter(|runtime| !runtime.is_empty())
+        {
+            effective.microvm.command = runtime.to_string();
+        }
+    }
+    effective
 }
 
 /// Removes one launch's containers (`<launcher> rm -f <ids>`) and journals the outcome.
@@ -513,7 +606,7 @@ mod tests {
         assert!(is_wrapped(IsolationLevel::Microvm));
         assert!(!is_wrapped(IsolationLevel::AgentSandbox));
         assert_eq!(
-            launcher_name(
+            launcher_command(
                 IsolationLevel::Microvm,
                 &IsolationConfig {
                     microvm: MicrovmConfig {
@@ -522,7 +615,7 @@ mod tests {
                     ..Default::default()
                 }
             ),
-            "kata"
+            "kata run"
         );
     }
 

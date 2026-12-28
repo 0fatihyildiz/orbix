@@ -788,13 +788,15 @@ fn handle_request(
     }
 
     if let Method::AgentSpawn(params) = request.method {
-        return super::agent_spawn::spawn_agent(request.id, params, api_tx, drivers);
+        return super::agent_spawn::spawn_agent(request.id, params, api_tx, drivers, security);
     }
     if let Method::OrchestrateRun(params) = request.method {
-        return super::orchestrate::run_orchestration(request.id, params, api_tx, drivers);
+        return super::orchestrate::run_orchestration(
+            request.id, params, api_tx, drivers, security,
+        );
     }
     if let Method::OrchestrateFanout(params) = request.method {
-        return super::orchestrate::fanout(request.id, params, api_tx, drivers);
+        return super::orchestrate::fanout(request.id, params, api_tx, drivers, security);
     }
     if let Method::OrchestrateStatus(target) = request.method {
         return super::orchestrate::status(request.id, target, api_tx);

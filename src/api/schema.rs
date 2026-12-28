@@ -184,8 +184,8 @@ operations::define_operations! {
     AgentSlots(AgentSlotsParams) => "agent.slots", false, false;
     IsolationStatus(IsolationStatusParams) => "isolation.status", false, false;
     RepoStatus(RepoTargetParams) => "repo.status", false, false;
-    RepoTrust(RepoTargetParams) => "repo.trust", true, true;
-    RepoUntrust(RepoTargetParams) => "repo.untrust", true, true;
+    RepoTrust(RepoTargetParams) => "repo.trust", false, false;
+    RepoUntrust(RepoTargetParams) => "repo.untrust", false, false;
     WorktreePrune(WorktreePruneParams) => "worktree.prune", false, true;
     PaneResume(PaneResumeParams) => "pane.resume", false, false;
     ApprovalsList(ApprovalsListParams) => "approvals.list", false, true;

@@ -117,13 +117,14 @@ pub enum IsolationSource {
 }
 
 /// The isolation a pane's agent was started with, as `agent get` and `pane list`
-/// report it.
+/// report it and as it is saved with the session: everything a restore needs to
+/// rebuild the same launch wrapper.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct IsolationInfo {
     pub level: IsolationLevel,
     pub source: IsolationSource,
-    /// The launcher that wraps the launch: `docker`, `podman`, or the configured
-    /// microVM command, for `container` and `microvm`.
+    /// The launcher command that wraps the launch, space-separated: `docker`,
+    /// `podman`, or the configured microVM command, for `container` and `microvm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
     /// The image the agent runs in, for `container` and `microvm`.
@@ -132,6 +133,34 @@ pub struct IsolationInfo {
     /// The host path mounted at `/work`, for `container` and `microvm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workdir: Option<String>,
+    /// Whether the wrapper cuts the network, for `container` and `microvm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<IsolationNetwork>,
+    /// Whether the mounted repository is read-only, for `container` and `microvm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
+}
+
+/// Whether a wrapped launch may reach the network.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum IsolationNetwork {
+    /// `--network none`.
+    #[default]
+    None,
+    /// The runtime's own network.
+    Default,
+}
+
+impl From<crate::config::ContainerNetwork> for IsolationNetwork {
+    fn from(network: crate::config::ContainerNetwork) -> Self {
+        match network {
+            crate::config::ContainerNetwork::None => Self::None,
+            crate::config::ContainerNetwork::Default => Self::Default,
+        }
+    }
 }
 
 /// Why a level cannot be provided, and what would change that.

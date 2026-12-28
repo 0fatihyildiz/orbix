@@ -18,6 +18,7 @@ use crate::driver::{DriverPreference, DriverTier, HANDSHAKE_TIMEOUT};
 
 /// The error a structured launch answers when its bridge failed or never came up.
 const BRIDGE_HANDSHAKE_FAILED: &str = "driver_handshake_failed";
+use crate::security::Security;
 
 /// Matches the CLI's `agent start` window for a pane shell that is still initializing.
 const PANE_SHELL_READINESS_RETRY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -31,6 +32,7 @@ pub(crate) fn spawn_agent(
     params: AgentSpawnParams,
     api_tx: &ApiRequestSender,
     drivers: &crate::driver::DriverHub,
+    security: &Security,
 ) -> String {
     let AgentSpawnParams {
         name,
@@ -101,6 +103,7 @@ pub(crate) fn spawn_agent(
                 driver,
             },
             api_tx,
+            security,
         );
     }
 
@@ -232,10 +235,19 @@ struct WorktreeSpawn {
     driver: DriverPreference,
 }
 
+/// The journal method of a worktree removed after the agent meant to run in it failed
+/// to start.
+pub(crate) const WORKTREE_REMOVED_EVENT: &str = "agent.spawn.worktree_removed";
+
 /// `agent spawn --isolation worktree`: `worktree.create` (a detached checkout at HEAD,
 /// owned by the user) and then the agent in its root pane. A failed start removes the
-/// worktree again, so nothing is left behind.
-fn spawn_in_worktree(request_id: &str, spawn: WorktreeSpawn, api_tx: &ApiRequestSender) -> String {
+/// worktree again and journals that, so nothing is left behind.
+fn spawn_in_worktree(
+    request_id: &str,
+    spawn: WorktreeSpawn,
+    api_tx: &ApiRequestSender,
+    security: &Security,
+) -> String {
     let WorktreeSpawn {
         name,
         kind,
@@ -302,16 +314,34 @@ fn spawn_in_worktree(request_id: &str, spawn: WorktreeSpawn, api_tx: &ApiRequest
             },
         ),
         Err(response) => {
-            // The worktree was ours alone; a failed start must not leave it behind.
-            let _ = dispatch(
+            // The worktree was ours alone; a failed start must not leave it behind. The
+            // removal runs inside this request, so it is journaled here rather than as
+            // a request of its own.
+            let removed = dispatch(
                 request_id,
                 "worktree",
                 Method::WorktreeRemove(crate::api::schema::WorktreeRemoveParams {
-                    workspace_id: workspace.workspace_id,
+                    workspace_id: workspace.workspace_id.clone(),
                     force: true,
                     trust_repository: false,
                 }),
                 api_tx,
+            );
+            security.audit().append(
+                crate::security::audit::Actor::User,
+                WORKTREE_REMOVED_EVENT,
+                serde_json::json!({
+                    "workspace_id": workspace.workspace_id,
+                    "worktree_path": root_pane.cwd,
+                    "pane_id": root_pane.pane_id,
+                    "start_error": error_code(&response).unwrap_or_else(|| "unknown".to_string()),
+                }),
+                if removed.is_ok() {
+                    crate::security::audit::Outcome::Ok
+                } else {
+                    crate::security::audit::Outcome::Error
+                },
+                None,
             );
             response
         }

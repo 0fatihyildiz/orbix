@@ -1033,6 +1033,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn start_agent_places_the_vendor_sandbox_flags_after_the_executable() {
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
+        let mut params = start_params(&pane_id, "codex", None, &["resume", "sess-1"]);
+        params.isolation = crate::api::schema::IsolationRequest::AgentSandbox;
+        let started = app.start_agent(params).unwrap_or_else(|err| {
+            panic!(
+                "codex documents a sandbox: {}",
+                app.agent_start_error_body(err).message
+            )
+        });
+        assert_eq!(
+            started.argv,
+            [
+                "codex",
+                "--sandbox",
+                "workspace-write",
+                "--ask-for-approval",
+                "never",
+                "resume",
+                "sess-1",
+            ]
+        );
+        assert_eq!(
+            started.isolation.level,
+            crate::api::schema::IsolationLevel::AgentSandbox
+        );
+        assert_eq!(
+            started.agent.isolation.as_ref().map(|info| info.level),
+            Some(crate::api::schema::IsolationLevel::AgentSandbox)
+        );
+        // An argument that switches the sandbox off again is refused before anything is typed.
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
+        let mut params = start_params(&pane_id, "codex", None, &["--yolo"]);
+        params.isolation = crate::api::schema::IsolationRequest::AgentSandbox;
+        let body = app
+            .start_agent(params)
+            .err()
+            .map(|err| app.agent_start_error_body(err))
+            .expect("--yolo cannot follow --isolation agent-sandbox");
+        assert_eq!(body.code, "invalid_agent_argument");
+        assert!(body.message.contains("--yolo"), "{}", body.message);
+    }
+
+    #[tokio::test]
     async fn start_agent_places_the_native_model_flag_before_agent_args() {
         let (mut app, pane_id, _bytes) = app_with_shell_pane();
         let started = app

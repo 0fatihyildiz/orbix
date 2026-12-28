@@ -20,6 +20,7 @@ use crate::api::ApiRequestSender;
 use crate::app::agents::valid_agent_team;
 use crate::ledger::budget::{self, BudgetKind};
 use crate::ledger::Usd;
+use crate::security::Security;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// A worker that shows no turn within this window after injection counts as settled.
@@ -265,12 +266,13 @@ pub(crate) fn run_orchestration(
     params: OrchestrateRunParams,
     api_tx: &ApiRequestSender,
     drivers: &crate::driver::DriverHub,
+    security: &Security,
 ) -> String {
     if let Err(error) = validate_plan(&params) {
         return encode_error_body(&request_id, error);
     }
     let run_id = next_run_id();
-    start_run(&request_id, params, run_id, api_tx, drivers)
+    start_run(&request_id, params, run_id, api_tx, drivers, security)
 }
 
 /// `orchestrate.fanout`: one run of `count` workers on one prompt. The run id is
@@ -282,6 +284,7 @@ pub(crate) fn fanout(
     params: FanoutParams,
     api_tx: &ApiRequestSender,
     drivers: &crate::driver::DriverHub,
+    security: &Security,
 ) -> String {
     if params.count == 0 || params.prompt.trim().is_empty() {
         return encode_error_body(
@@ -332,6 +335,7 @@ pub(crate) fn fanout(
         run_id,
         api_tx,
         drivers,
+        security,
     )
 }
 
@@ -356,6 +360,7 @@ fn start_run(
     run_id: String,
     api_tx: &ApiRequestSender,
     drivers: &crate::driver::DriverHub,
+    security: &Security,
 ) -> String {
     // The config default is resolved here, once, so a later reload does not
     // change a running run's budget.
@@ -366,7 +371,9 @@ fn start_run(
     let speaker = settle_speaker(&mut params, request_id, api_tx);
     register(run_id.clone(), &params);
     if params.wait {
-        return execute(request_id, &run_id, &params, &speaker, api_tx, drivers);
+        return execute(
+            request_id, &run_id, &params, &speaker, api_tx, drivers, security,
+        );
     }
     // The run continues on its own thread; the caller gets the live record right away.
     let thread = (
@@ -376,10 +383,19 @@ fn start_run(
         speaker,
         api_tx.clone(),
         drivers.clone(),
+        security.clone(),
     );
     if let Err(err) = crate::thread_spawn::spawn_named("orbix-orchestrate", move || {
-        let (request_id, run_id, params, speaker, api_tx, drivers) = thread;
-        let _ = execute(&request_id, &run_id, &params, &speaker, &api_tx, &drivers);
+        let (request_id, run_id, params, speaker, api_tx, drivers, security) = thread;
+        let _ = execute(
+            &request_id,
+            &run_id,
+            &params,
+            &speaker,
+            &api_tx,
+            &drivers,
+            &security,
+        );
     }) {
         with_run(&run_id, |run| run.status = OrchestrateStatus::Failed);
         return encode_error(
@@ -450,6 +466,7 @@ fn execute(
     speaker: &Option<String>,
     api_tx: &ApiRequestSender,
     drivers: &crate::driver::DriverHub,
+    security: &Security,
 ) -> String {
     let started = Instant::now();
     let deadline = params.timeout.map(|ms| started + Duration::from_millis(ms));
@@ -476,6 +493,7 @@ fn execute(
             startup_timeout_ms,
             api_tx,
             drivers,
+            security,
         ) {
             Ok(pane_id) => previous_pane = Some(pane_id),
             Err(error) => {
@@ -705,6 +723,7 @@ fn spawn_worker(
     startup_timeout_ms: u64,
     api_tx: &ApiRequestSender,
     drivers: &crate::driver::DriverHub,
+    security: &Security,
 ) -> Result<String, ErrorBody> {
     let team = params.team.clone();
     let mut launched_isolation = crate::api::schema::IsolationInfo {
@@ -713,6 +732,8 @@ fn spawn_worker(
         runtime: None,
         image: None,
         workdir: None,
+        network: None,
+        read_only: None,
     };
     let start = AgentStartParams {
         name: worker.name.clone(),
@@ -826,6 +847,7 @@ fn spawn_worker(
                 },
                 api_tx,
                 drivers,
+                security,
             );
             let spawned = crate::api::agent_spawn::decode(spawned).map_err(decode_error)?;
             let ResponseResult::AgentSpawned {

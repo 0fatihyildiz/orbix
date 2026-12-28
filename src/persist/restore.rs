@@ -469,6 +469,7 @@ fn unavailable_restored_terminal(
         }
         terminal.restore_agent_slot(pane.agent_slot.clone());
         terminal.restore_agent_team(pane.agent_team.clone());
+        terminal.restore_agent_isolation(pane.agent_isolation.clone());
     }
     terminal
 }
@@ -538,6 +539,7 @@ fn restore_tab(
         let saved_agent_name = saved_pane.and_then(|p| p.agent_name.clone());
         let saved_agent_slot = saved_pane.and_then(|p| p.agent_slot.clone());
         let saved_agent_team = saved_pane.and_then(|p| p.agent_team.clone());
+        let saved_agent_isolation = saved_pane.and_then(|p| p.agent_isolation.clone());
         let saved_managed_agent = saved_pane
             .and_then(|pane| pane.managed_agent_kind.as_deref())
             .and_then(crate::detect::parse_canonical_agent_label);
@@ -639,6 +641,7 @@ fn restore_tab(
             if let Some((kind, tier, session_id)) = &restored_driver {
                 terminal.restore_driver(*kind, *tier, session_id.clone());
             }
+            terminal.restore_agent_isolation(saved_agent_isolation.clone());
             if let Some(agent) = initial_restore_agent {
                 let _ = terminal.set_detected_state_with_screen_signals_at(
                     Some(agent),
@@ -746,6 +749,7 @@ fn restore_tab(
                 if let Some((kind, tier, session_id)) = &restored_driver {
                     terminal.restore_driver(*kind, *tier, session_id.clone());
                 }
+                terminal.restore_agent_isolation(saved_agent_isolation.clone());
                 if let Some(agent) = initial_restore_agent {
                     let _ = terminal.set_detected_state_with_screen_signals_at(
                         Some(agent),
@@ -1582,6 +1586,7 @@ mod tests {
                     panes: HashMap::from([(
                         0,
                         super::super::snapshot::PaneSnapshot {
+                            driver: None,
                             cwd,
                             label: Some("reviewer".into()),
                             agent_name: Some("reviewer".into()),
@@ -1595,7 +1600,7 @@ mod tests {
                             }),
                             agent_resume: None,
                             agent_team: None,
-                            driver: None,
+                            agent_isolation: None,
                             launch_argv: None,
                         },
                     )]),
@@ -1685,6 +1690,7 @@ mod tests {
                                 agent_resume: None,
                                 agent_team: None,
                                 driver: None,
+                                agent_isolation: None,
                                 launch_argv: None,
                             },
                         ),
@@ -1700,6 +1706,7 @@ mod tests {
                                 agent_resume: None,
                                 agent_team: None,
                                 driver: None,
+                                agent_isolation: None,
                                 launch_argv: None,
                             },
                         ),
@@ -1757,6 +1764,7 @@ mod tests {
                     agent_resume: None,
                     agent_team: None,
                     driver: None,
+                    agent_isolation: None,
                     launch_argv: None,
                 },
             )
@@ -1776,6 +1784,7 @@ mod tests {
             agent_resume: None,
             agent_team: None,
             driver: None,
+            agent_isolation: None,
             launch_argv: None,
         };
         let snapshot = SessionSnapshot {
@@ -1871,6 +1880,7 @@ mod tests {
                 managed_agent_kind: managed.map(str::to_owned),
                 agent_slot: None,
                 agent_team: team.map(str::to_owned),
+                agent_isolation: None,
                 agent_session: managed.map(|agent| {
                     super::super::snapshot::PaneAgentSessionSnapshot {
                         source: format!("orbix:{agent}"),
@@ -1955,6 +1965,108 @@ mod tests {
         assert_eq!(by_label("unmanaged").agent_team, None);
     }
 
+    #[tokio::test]
+    async fn cold_restore_brings_the_isolation_back_only_with_its_agent() {
+        let cwd = std::env::current_dir().unwrap();
+        let saved = crate::api::schema::IsolationInfo {
+            level: crate::api::schema::IsolationLevel::Container,
+            source: crate::api::schema::IsolationSource::Explicit,
+            runtime: Some("podman".into()),
+            image: Some("orbix-agent:1".into()),
+            workdir: Some(cwd.display().to_string()),
+            network: Some(crate::api::schema::IsolationNetwork::None),
+            read_only: Some(true),
+        };
+        let pane = |label: &str, managed: Option<&str>| {
+            super::super::snapshot::PaneSnapshot {
+                driver: None,
+                cwd: cwd.clone(),
+                label: Some(label.into()),
+                agent_name: Some(label.into()),
+                managed_agent_kind: managed.map(str::to_owned),
+                agent_slot: None,
+                agent_team: None,
+                // Saved for both; it may only come back with an agent that resumes.
+                agent_isolation: Some(saved.clone()),
+                agent_session: managed.map(|agent| {
+                    super::super::snapshot::PaneAgentSessionSnapshot {
+                        source: format!("orbix:{agent}"),
+                        agent: agent.into(),
+                        kind: crate::agent_resume::AgentSessionRefKind::Id,
+                        value: format!("{agent}-session"),
+                    }
+                }),
+                agent_resume: None,
+                launch_argv: None,
+            }
+        };
+        let snapshot = SessionSnapshot {
+            version: super::super::snapshot::SNAPSHOT_VERSION,
+            workspaces: vec![WorkspaceSnapshot {
+                id: Some("w1".into()),
+                custom_name: None,
+                identity_cwd: cwd.clone(),
+                worktree_space: None,
+                public_pane_numbers: HashMap::from([(1, 1), (2, 2)]),
+                next_public_pane_number: 3,
+                public_tab_numbers: vec![1, 2],
+                next_public_tab_number: 3,
+                tabs: vec![
+                    TabSnapshot {
+                        custom_name: None,
+                        layout: LayoutSnapshot::Pane(1),
+                        panes: HashMap::from([(1, pane("resumed", Some("codex")))]),
+                        zoomed: false,
+                        focused: Some(1),
+                        root_pane: Some(1),
+                    },
+                    TabSnapshot {
+                        custom_name: None,
+                        layout: LayoutSnapshot::Pane(2),
+                        panes: HashMap::from([(2, pane("unmanaged", None))]),
+                        zoomed: false,
+                        focused: Some(2),
+                        root_pane: Some(2),
+                    },
+                ],
+                active_tab: 0,
+            }],
+            active: Some(0),
+            selected: 0,
+            sidebar_width: None,
+            sidebar_section_split: None,
+            collapsed_space_keys: Default::default(),
+        };
+        let (events, _event_rx) = mpsc::channel(4);
+
+        let (_workspaces, terminals, _runtimes) = restore(
+            &snapshot,
+            None,
+            24,
+            80,
+            0,
+            test_restore_shell(),
+            crate::config::ShellModeConfig::NonLogin,
+            true,
+            events,
+            Arc::new(Notify::new()),
+            Arc::new(RenderSignal::new()),
+        );
+
+        let by_label = |label: &str| {
+            terminals
+                .values()
+                .find(|terminal| terminal.manual_label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("no restored terminal labelled {label}"))
+        };
+        // The agent that resumes keeps its isolation, wrapper inputs included.
+        assert_eq!(by_label("resumed").agent_isolation.as_ref(), Some(&saved));
+        assert!(by_label("resumed").pending_agent_resume_plan.is_some());
+        // An agent that cannot come back loses its name, and the isolation goes with the name.
+        assert_eq!(by_label("unmanaged").agent_name, None);
+        assert_eq!(by_label("unmanaged").agent_isolation, None);
+    }
+
     #[test]
     fn legacy_restore_precomputes_missing_public_pane_numbers() {
         let cwd = std::env::current_dir().unwrap();
@@ -2026,6 +2138,7 @@ mod tests {
                             agent_resume: None,
                             agent_team: None,
                             driver: None,
+                            agent_isolation: None,
                             launch_argv: None,
                         },
                     )]),
@@ -2335,6 +2448,7 @@ mod tests {
                 agent_resume: None,
                 agent_team: None,
                 driver: None,
+                agent_isolation: None,
                 launch_argv: None,
             },
         );

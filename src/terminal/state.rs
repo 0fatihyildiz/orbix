@@ -2728,6 +2728,17 @@ impl TerminalState {
         self.agent_isolation = isolation;
     }
 
+    /// Restores the isolation saved for a managed agent; ignored without one. A restored
+    /// agent resumes through the same wrapper, or not at all.
+    pub fn restore_agent_isolation(
+        &mut self,
+        isolation: Option<crate::api::schema::IsolationInfo>,
+    ) {
+        if self.managed_agent.is_some() {
+            self.agent_isolation = isolation;
+        }
+    }
+
     /// Records the container this pane's launch was wrapped in, or forgets it once the
     /// container is gone.
     pub fn set_isolation_container(

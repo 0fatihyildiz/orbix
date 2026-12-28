@@ -888,7 +888,7 @@
           "type": "array"
         },
         "IsolationInfo": {
-          "description": "The isolation a pane's agent was started with, as `agent get` and `pane list`\nreport it.",
+          "description": "The isolation a pane's agent was started with, as `agent get` and `pane list`\nreport it and as it is saved with the session: everything a restore needs to\nrebuild the same launch wrapper.",
           "properties": {
             "image": {
               "description": "The image the agent runs in, for `container` and `microvm`.",
@@ -900,8 +900,26 @@
             "level": {
               "$ref": "#/schemas/event/$defs/IsolationLevel"
             },
+            "network": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/event/$defs/IsolationNetwork"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether the wrapper cuts the network, for `container` and `microvm`."
+            },
+            "read_only": {
+              "description": "Whether the mounted repository is read-only, for `container` and `microvm`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "runtime": {
-              "description": "The launcher that wraps the launch: `docker`, `podman`, or the configured\nmicroVM command, for `container` and `microvm`.",
+              "description": "The launcher command that wraps the launch, space-separated: `docker`,\n`podman`, or the configured microVM command, for `container` and `microvm`.",
               "type": [
                 "string",
                 "null"
@@ -950,6 +968,21 @@
             {
               "const": "microvm",
               "description": "The launch is wrapped in the configured microVM launcher, which takes the same\narguments as the container runtime.",
+              "type": "string"
+            }
+          ]
+        },
+        "IsolationNetwork": {
+          "description": "Whether a wrapped launch may reach the network.",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "`--network none`.",
+              "type": "string"
+            },
+            {
+              "const": "default",
+              "description": "The runtime's own network.",
               "type": "string"
             }
           ]
@@ -11196,7 +11229,7 @@
           "type": "object"
         },
         "IsolationInfo": {
-          "description": "The isolation a pane's agent was started with, as `agent get` and `pane list`\nreport it.",
+          "description": "The isolation a pane's agent was started with, as `agent get` and `pane list`\nreport it and as it is saved with the session: everything a restore needs to\nrebuild the same launch wrapper.",
           "properties": {
             "image": {
               "description": "The image the agent runs in, for `container` and `microvm`.",
@@ -11208,8 +11241,26 @@
             "level": {
               "$ref": "#/schemas/success_response/$defs/IsolationLevel"
             },
+            "network": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/IsolationNetwork"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether the wrapper cuts the network, for `container` and `microvm`."
+            },
+            "read_only": {
+              "description": "Whether the mounted repository is read-only, for `container` and `microvm`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "runtime": {
-              "description": "The launcher that wraps the launch: `docker`, `podman`, or the configured\nmicroVM command, for `container` and `microvm`.",
+              "description": "The launcher command that wraps the launch, space-separated: `docker`,\n`podman`, or the configured microVM command, for `container` and `microvm`.",
               "type": [
                 "string",
                 "null"
@@ -11287,6 +11338,21 @@
             "available"
           ],
           "type": "object"
+        },
+        "IsolationNetwork": {
+          "description": "Whether a wrapped launch may reach the network.",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "`--network none`.",
+              "type": "string"
+            },
+            {
+              "const": "default",
+              "description": "The runtime's own network.",
+              "type": "string"
+            }
+          ]
         },
         "IsolationRefusal": {
           "description": "Why a level cannot be provided, and what would change that.",

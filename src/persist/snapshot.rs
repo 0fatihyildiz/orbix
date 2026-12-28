@@ -110,6 +110,10 @@ pub struct PaneSnapshot {
     /// The team the agent was tagged with; restored only with the agent's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_team: Option<String>,
+    /// The isolation the agent was started with, with the wrapper inputs a restore
+    /// rebuilds; restored only with the agent's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_isolation: Option<crate::api::schema::IsolationInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<PaneAgentSessionSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -355,7 +359,7 @@ fn capture_tab(
             .or_else(|| terminal.map(|terminal| terminal.cwd.clone()))
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| "/".into()));
         let label = terminal.and_then(|terminal| terminal.manual_label.clone());
-        let (agent_name, managed_agent_kind, agent_slot, agent_team) = terminal
+        let (agent_name, managed_agent_kind, agent_slot, agent_team, agent_isolation) = terminal
             .filter(|terminal| !terminal.managed_agent_launch_pending())
             .map(|terminal| {
                 (
@@ -365,6 +369,7 @@ fn capture_tab(
                         .map(|agent| crate::detect::agent_label(agent).to_string()),
                     terminal.agent_slot.clone(),
                     terminal.agent_team.clone(),
+                    terminal.agent_isolation.clone(),
                 )
             })
             .unwrap_or_default();
@@ -417,6 +422,7 @@ fn capture_tab(
                 managed_agent_kind,
                 agent_slot,
                 agent_team,
+                agent_isolation,
                 agent_session,
                 agent_resume,
                 driver,
@@ -742,6 +748,7 @@ mod tests {
                 agent_resume: None,
                 agent_team: None,
                 driver: None,
+                agent_isolation: None,
                 launch_argv: None,
             },
         );
@@ -757,6 +764,7 @@ mod tests {
                 agent_resume: None,
                 agent_team: None,
                 driver: None,
+                agent_isolation: None,
                 launch_argv: None,
             },
         );
@@ -1412,6 +1420,48 @@ mod tests {
     }
 
     #[test]
+    fn capture_contract_saves_the_agent_isolation_and_it_round_trips() {
+        let mut state = state_with_workspaces(&["one"]);
+        let root = state.workspaces[0].tabs[0].root_pane;
+        state.ensure_test_terminals();
+        let terminal_id = state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        let isolation = crate::api::schema::IsolationInfo {
+            level: crate::api::schema::IsolationLevel::Container,
+            source: crate::api::schema::IsolationSource::Inherit,
+            runtime: Some("docker".into()),
+            image: Some("orbix-agent:1".into()),
+            workdir: Some("/repo".into()),
+            network: Some(crate::api::schema::IsolationNetwork::None),
+            read_only: Some(false),
+        };
+        let terminal = state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.restore_managed_agent("worker".into(), crate::detect::Agent::Codex);
+        terminal.set_agent_isolation(Some(isolation.clone()));
+        let snapshot = capture_from_state(&state);
+        let pane = &snapshot.workspaces[0].tabs[0].panes[&root.raw()];
+        assert_eq!(pane.agent_isolation.as_ref(), Some(&isolation));
+
+        // What is written is what comes back: the level and every wrapper input.
+        let bytes = serde_json::to_vec(&snapshot).unwrap();
+        let decoded: SessionSnapshot = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            decoded.workspaces[0].tabs[0].panes[&root.raw()].agent_isolation,
+            Some(isolation.clone())
+        );
+
+        let terminal = state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.clear_agent_name();
+        let snapshot = capture_from_state(&state);
+        assert_eq!(
+            snapshot.workspaces[0].tabs[0].panes[&root.raw()].agent_isolation,
+            None,
+            "the isolation goes with the agent name"
+        );
+    }
+
+    #[test]
     fn capture_contract_preserves_restored_agent_session() {
         let mut state = state_with_workspaces(&["one"]);
         let root = state.workspaces[0].tabs[0].root_pane;
@@ -1479,6 +1529,7 @@ mod tests {
                 agent_resume: None,
                 agent_team: None,
                 driver: None,
+                agent_isolation: None,
                 launch_argv: None,
             },
         );
@@ -1496,6 +1547,7 @@ mod tests {
                 agent_resume: None,
                 agent_team: None,
                 driver: None,
+                agent_isolation: None,
                 launch_argv: None,
             },
         );

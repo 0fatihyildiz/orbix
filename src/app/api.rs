@@ -1252,10 +1252,8 @@ impl App {
                 return self.handle_isolation_status(request.id, params)
             }
             Method::RepoStatus(params) => return self.handle_repo_status(request.id, params),
-            Method::RepoTrust(params) => return self.handle_repo_trust(request.id, params, true),
-            Method::RepoUntrust(params) => {
-                return self.handle_repo_trust(request.id, params, false)
-            }
+            Method::RepoTrust(params) => return self.handle_repo_trust(request.id, params, false),
+            Method::RepoUntrust(params) => return self.handle_repo_trust(request.id, params, true),
             Method::AgentSlots(_) => {
                 return responses::encode_error(
                     request.id,

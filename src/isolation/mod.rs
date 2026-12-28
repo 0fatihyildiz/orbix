@@ -404,6 +404,9 @@ fn check_launcher(
     config: &IsolationConfig,
     host: &HostCapabilities,
 ) -> Result<(), IsolationRefusal> {
+    if level == IsolationLevel::Microvm && config.microvm.command.trim().is_empty() {
+        return Err(empty_microvm(level));
+    }
     if config.container.image.trim().is_empty() {
         return Err(empty_image(level));
     }
