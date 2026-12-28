@@ -411,28 +411,43 @@ fn pr_needs_gh_logged_in_and_acts_only_through_it() {
 
 /// `--branch` reaches `gh pr` as a bare word. A value that reads as one of `gh`'s
 /// own options (`--web` opens a browser on the server's desktop, `--watch` holds
-/// the call, `-R` retargets the repository) is refused before that call exists.
+/// the call, `-R` retargets the repository) is refused by the API before that
+/// call exists. The CLI's own parser refuses such a token too, so the request
+/// is sent the way a script inside a pane sends it.
 #[test]
 fn a_branch_that_would_read_as_a_gh_option_never_reaches_the_pr_call() {
     let server = Server::start("branch-option", None);
     server.fixture("view.json", r#"{"number":7,"title":"t","author":{"login":"octocat"},"url":"","headRefName":"main","baseRefName":"dev","state":"OPEN"}"#);
     server.fixture("checks.json", "[]");
     server.fixture("diff.txt", "");
-    for args in [
-        vec!["pr", "view", "--branch", "--web"],
-        vec!["pr", "view", "--branch", "--jq", ".url"],
-        vec!["pr", "checks", "--branch", "--watch"],
-        vec!["pr", "checks", "--branch", "--fail-fast"],
-        vec!["pr", "diff", "--branch", "-R"],
-        vec!["pr", "list", "--branch", "--web"],
-    ] {
-        let refused = server.error_in_repo(&args);
-        assert_eq!(refused["error"]["code"], "invalid_params", "{args:?}");
-        let message = refused["error"]["message"].as_str().unwrap();
-        assert!(
-            message.contains("is not a valid Git branch name"),
-            "{args:?}: {message}"
-        );
+    let cwd = server.repo.to_str().unwrap();
+    for method in ["pr.view", "pr.checks", "pr.diff", "pr.list"] {
+        for branch in [
+            "--web",
+            "--watch",
+            "--fail-fast",
+            "-R",
+            "--repo",
+            "--jq",
+            "--template",
+        ] {
+            let refused = socket_json(
+                &server.socket_path,
+                &format!(
+                    r#"{{"id":"test:{method}","method":"{method}","params":{{"cwd":{cwd},"branch":"{branch}"}}}}"#,
+                    cwd = serde_json::json!(cwd)
+                ),
+            );
+            assert_eq!(
+                refused["error"]["code"], "invalid_params",
+                "{method} {branch}: {refused}"
+            );
+            let message = refused["error"]["message"].as_str().unwrap();
+            assert!(
+                message.contains("is not a valid Git branch name"),
+                "{method} {branch}: {message}"
+            );
+        }
     }
     assert!(
         server.gh_calls().is_empty(),
@@ -451,6 +466,16 @@ fn a_branch_that_would_read_as_a_gh_option_never_reaches_the_pr_call() {
         ["pr view feature/login --json number,title,author,url,headRefName,baseRefName,state,isDraft,headRefOid,additions,deletions,changedFiles"]
     );
     cleanup_spawned_orbix(server.orbix, server.base);
+}
+
+/// One raw newline-delimited request over the api socket, as a script sends it.
+fn socket_json(socket_path: &Path, request: &str) -> serde_json::Value {
+    let mut stream = UnixStream::connect(socket_path).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    stream.write_all(b"\n").unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
 }
 
 #[test]

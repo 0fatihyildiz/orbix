@@ -1128,7 +1128,13 @@ command = \"docker\"
     );
     assert_eq!(spawned["result"]["type"], "agent_spawned", "{spawned}");
     assert_eq!(spawned["result"]["isolation"]["runtime"], "docker");
-    assert_eq!(fixture.containers().len(), 1);
+    assert!(
+        wait_until(Duration::from_secs(10), Duration::from_millis(50), || {
+            fixture.containers().len() == 1
+        }),
+        "one labelled container: {:?}",
+        fixture.runtime_log()
+    );
     let pid = orbix.child.process_id().unwrap();
     let kill = std::process::Command::new("kill")
         .args(["-9", &pid.to_string()])
@@ -1159,12 +1165,14 @@ command = \"docker\"
         "{:?}",
         fixture.runtime_log()
     );
+    // The journal line follows the removal by a moment.
     assert!(
-        fixture
-            .journal()
-            .iter()
-            .any(|line| line.contains("isolation.container_removed")
-                && line.contains("\"phase\":\"server_start\"")),
+        wait_until(Duration::from_secs(10), Duration::from_millis(50), || {
+            fixture.journal().iter().any(|line| {
+                line.contains("isolation.container_removed")
+                    && line.contains("\"phase\":\"server_start\"")
+            })
+        }),
         "{:?}",
         fixture.journal()
     );
