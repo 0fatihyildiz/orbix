@@ -722,7 +722,15 @@ fn command(
             request_id,
             option_id,
         } => {
-            backend.permission(&request_id, Some(&option_id), &mut out);
+            // An answer for a request the adapter no longer waits on (the turn
+            // ended, or an interrupt cancelled it) changes nothing: the pane
+            // keeps its state instead of turning `working` for a phantom turn.
+            if !backend.permission(&request_id, Some(&option_id), &mut out) {
+                transcript.note(&format!(
+                    "no pending permission request {request_id} to answer"
+                ));
+                return None;
+            }
             let label = backend
                 .open_permission()
                 .and_then(|event| match event {

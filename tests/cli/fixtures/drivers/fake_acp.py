@@ -11,6 +11,10 @@ so `session/load` can replay them.
 
 Modes, from the environment the launch passes through `--env`:
   FAKE_ACP_REQUEST_PERMISSION=1  ask permission before finishing a turn
+  FAKE_ACP_CANCEL_ENDS_TURN=1    with the above, the first request ignores
+                                 answers: only `session/cancel` ends its turn
+                                 (`stopReason` cancelled), leaving the request
+                                 open, as an adapter may
   FAKE_ACP_SLOW=1                work until cancelled
 """
 import json
@@ -23,6 +27,7 @@ SESSIONS = os.environ.get("FAKE_ACP_SESSIONS") or os.path.join(
     os.environ.get("HOME", "/tmp"), "orbix-fake-acp-sessions"
 )
 ASK_PERMISSION = os.environ.get("FAKE_ACP_REQUEST_PERMISSION") == "1"
+CANCEL_ENDS_TURN = os.environ.get("FAKE_ACP_CANCEL_ENDS_TURN") == "1"
 SLOW = os.environ.get("FAKE_ACP_SLOW") == "1"
 
 messages = queue.Queue()
@@ -127,6 +132,13 @@ while True:
                                           "kind": "execute"},
                              "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
                                          {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+            if CANCEL_ENDS_TURN and turns == 1:
+                # The first request pays no attention to answers: only a
+                # cancel ends the turn, and the request is never answered.
+                while next_message(timeout=30).get("method") != "session/cancel":
+                    pass
+                respond(request_id, {"stopReason": "cancelled"})
+                continue
             while True:
                 answer = next_message(timeout=30)
                 if answer.get("id") == permission_id:

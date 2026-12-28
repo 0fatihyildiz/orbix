@@ -333,6 +333,99 @@ fn interrupt_cancels_the_turn_over_the_protocol() {
     cleanup_spawned_orbix(orbix, base);
 }
 
+/// Interrupting a turn that waits on a permission request must not wedge the
+/// agent: the request is resolved (answered `cancelled`, or dropped when the
+/// adapter ends the turn itself), the approvals queue empties, and a prompt
+/// queued behind the block is delivered once the agent is idle again.
+#[test]
+fn interrupting_a_blocked_turn_resolves_the_request_and_the_agent_goes_on() {
+    for cancel_ends_turn in [false, true] {
+        let base = unique_test_dir();
+        let (bin, home) = adapters(&base);
+        let config_home = base.join("config");
+        let runtime_dir = base.join("runtime");
+        let socket_path = runtime_dir.join("orbix.sock");
+        let orbix = spawn_driver_server(&config_home, &runtime_dir, &socket_path, &bin, &home, &[]);
+        run_cli_json(
+            &socket_path,
+            &["workspace", "create", "--cwd", base.to_str().unwrap()],
+        );
+        spawn_worker(
+            &socket_path,
+            &[
+                "--env",
+                "FAKE_ACP_REQUEST_PERMISSION=1",
+                "--env",
+                if cancel_ends_turn {
+                    "FAKE_ACP_CANCEL_ENDS_TURN=1"
+                } else {
+                    "FAKE_ACP_CANCEL_ENDS_TURN=0"
+                },
+            ],
+        );
+        wait_for_worker(&socket_path, "idle");
+
+        run_cli_json(&socket_path, &["agent", "prompt", "worker", "rm the build"]);
+        wait_for_worker(&socket_path, "blocked");
+        // A blocked driver takes no turn now: the text could answer the dialog.
+        let sent = run_cli_json(
+            &socket_path,
+            &[
+                "agent",
+                "send",
+                "worker",
+                "after the cancel",
+                "--mode",
+                "queue",
+            ],
+        );
+        assert_eq!(sent["result"]["delivery"], "queued", "{sent}");
+
+        run_cli_json(&socket_path, &["agent", "interrupt", "worker"]);
+        // The turn ended, the prompt queued behind the block was delivered at
+        // once, and the agent asks again for that one: the approvals queue
+        // holds the new request alone, so the interrupted one is gone. (The
+        // agent never sits idle in between, which is why this is not a wait
+        // for `idle`.)
+        let asked_again = wait_until(Duration::from_secs(20), Duration::from_millis(100), || {
+            let listed = run_cli_json(&socket_path, &["approvals", "list", "--json"]);
+            let approvals = listed["result"]["approvals"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            approvals.len() == 1
+                && approvals[0]["excerpt"] == "Bash([message from user] after the cancel)"
+        });
+        assert!(
+            asked_again,
+            "cancel_ends_turn={cancel_ends_turn}: the old request lingered or the queued prompt never arrived: {}",
+            agent_read(&socket_path)
+        );
+        assert!(
+            read_contains(
+                &socket_path,
+                "working on: [message from user] after the cancel"
+            ),
+            "the prompt queued behind the block is delivered: {}",
+            agent_read(&socket_path)
+        );
+        // The agent still asks, and an answer still reaches it.
+        wait_for_worker(&socket_path, "blocked");
+        run_cli_json(
+            &socket_path,
+            &["approvals", "answer", "worker", "--option", "allow"],
+        );
+        assert!(
+            read_contains(&socket_path, "done: [message from user] after the cancel"),
+            "{}",
+            agent_read(&socket_path)
+        );
+        wait_for_worker(&socket_path, "idle");
+
+        cleanup_spawned_orbix(orbix, base);
+    }
+}
+
 #[test]
 fn agent_send_reaches_a_structured_driver_as_a_turn_in_every_mode() {
     let base = unique_test_dir();

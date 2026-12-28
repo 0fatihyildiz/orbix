@@ -209,7 +209,14 @@ impl Backend for NativeBackend {
     fn interrupt(&mut self, _out: &mut Vec<String>) {}
 
     /// Headless Claude Code asks for nothing; a tool that needs approval is denied.
-    fn permission(&mut self, _request_id: &str, _option_id: Option<&str>, _out: &mut Vec<String>) {}
+    fn permission(
+        &mut self,
+        _request_id: &str,
+        _option_id: Option<&str>,
+        _out: &mut Vec<String>,
+    ) -> bool {
+        false
+    }
 
     fn handle(&mut self, line: &str, _out: &mut Vec<String>, events: &mut Vec<AgentEvent>) {
         let Ok(value) = serde_json::from_str::<Value>(line) else {

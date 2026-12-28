@@ -143,13 +143,21 @@ impl AcpBackend {
         }
     }
 
-    /// Cancels the turn in progress, as ACP's `session/cancel`: the adapter
-    /// then answers the open prompt and every open permission request.
+    /// Cancels the turn in progress. Every open permission request is answered
+    /// `cancelled` first: an adapter that waits for an answer before it looks
+    /// at `session/cancel` would otherwise stay blocked forever. Then the
+    /// adapter is told to cancel, and answers the open prompt.
     fn cancel(&mut self, out: &mut Vec<String>) {
+        for open in std::mem::take(&mut self.permissions) {
+            out.push(response(
+                &open.id,
+                json!({ "outcome": { "outcome": "cancelled" } }),
+            ));
+        }
         let Some(session_id) = self.session_id.clone() else {
             return;
         };
-        if self.in_turn() || !self.permissions.is_empty() {
+        if self.in_turn() {
             out.push(notification(
                 "session/cancel",
                 json!({ "sessionId": session_id }),
@@ -296,13 +304,18 @@ impl Backend for AcpBackend {
         self.cancel(out);
     }
 
-    fn permission(&mut self, request_id: &str, option_id: Option<&str>, out: &mut Vec<String>) {
+    fn permission(
+        &mut self,
+        request_id: &str,
+        option_id: Option<&str>,
+        out: &mut Vec<String>,
+    ) -> bool {
         let index = self
             .permissions
             .iter()
             .position(|open| open.key == request_id);
         let Some(index) = index else {
-            return;
+            return false;
         };
         let open = self.permissions.remove(index);
         let outcome = match option_id {
@@ -310,6 +323,7 @@ impl Backend for AcpBackend {
             None => json!({ "outcome": "cancelled" }),
         };
         out.push(response(&open.id, json!({ "outcome": outcome })));
+        true
     }
 
     fn handle(&mut self, line: &str, out: &mut Vec<String>, events: &mut Vec<AgentEvent>) {
@@ -391,6 +405,10 @@ impl Backend for AcpBackend {
                     }),
                 },
                 Some(Pending::Prompt) => {
+                    // The turn is over: whatever permission request the adapter
+                    // did not get answered in it will never be answered now,
+                    // and holding it would queue every later prompt forever.
+                    self.permissions.clear();
                     let stop_reason = match (result, error) {
                         (Some(result), None) => result
                             .get("stopReason")
@@ -568,6 +586,103 @@ mod tests {
         );
         assert!(out[0].contains(r#""method":"session/new""#));
         assert!(!backend.resume_supported());
+    }
+
+    #[test]
+    fn cancelling_a_blocked_turn_answers_the_permission_and_the_next_prompt_flows() {
+        let mut backend = session_fixture();
+        drive(
+            &mut backend,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}"#,
+        );
+        drive(
+            &mut backend,
+            r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}"#,
+        );
+        let mut out = Vec::new();
+        backend.prompt("do it", &mut out);
+        drive(
+            &mut backend,
+            r#"{"jsonrpc":"2.0","id":"perm-1","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"t1","title":"Bash(rm -rf /)"},"options":[{"optionId":"yes","name":"Allow once","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}"#,
+        );
+        assert!(backend.is_working());
+        // A prompt during the request waits in the bridge.
+        let mut out = Vec::new();
+        backend.prompt("after the cancel", &mut out);
+        assert!(out.is_empty());
+        // The interrupt answers the open request before it cancels the turn.
+        let mut out = Vec::new();
+        backend.interrupt(&mut out);
+        assert_eq!(
+            out,
+            vec![
+                r#"{"id":"perm-1","jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}}"#
+                    .to_string()
+                    + "\n",
+                r#"{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}}"#
+                    .to_string()
+                    + "\n"
+            ]
+        );
+        // The adapter ends the turn, as the spec has it on cancel.
+        let (out, events) = drive(
+            &mut backend,
+            r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}"#,
+        );
+        assert_eq!(
+            events,
+            vec![AgentEvent::TurnEnded {
+                stop_reason: "cancelled".into()
+            }]
+        );
+        assert!(
+            out[0].contains(r#""text":"after the cancel""#),
+            "the queued prompt is not stuck behind a request nobody will answer: {out:?}"
+        );
+        // The queued prompt is the turn in progress now.
+        assert!(backend.is_working());
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_a_request_still_open_does_not_wedge_the_bridge() {
+        let mut backend = session_fixture();
+        drive(
+            &mut backend,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}"#,
+        );
+        drive(
+            &mut backend,
+            r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}"#,
+        );
+        let mut out = Vec::new();
+        backend.prompt("do it", &mut out);
+        drive(
+            &mut backend,
+            r#"{"jsonrpc":"2.0","id":"perm-1","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"t1","title":"Bash(x)"},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"}]}}"#,
+        );
+        assert!(backend.open_permission().is_some());
+        // The adapter gives up on the request and ends the turn itself, without
+        // waiting for an answer.
+        drive(
+            &mut backend,
+            r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}"#,
+        );
+        assert!(backend.open_permission().is_none());
+        assert!(!backend.is_working());
+        // An idle agent has nothing to interrupt: nothing is written to the adapter.
+        let mut out = Vec::new();
+        backend.interrupt(&mut out);
+        assert!(out.is_empty(), "nothing to cancel on an idle agent");
+        let mut out = Vec::new();
+        backend.prompt("next", &mut out);
+        assert!(
+            out[0].contains(r#""text":"next""#),
+            "a prompt after the turn is taken, not queued: {out:?}"
+        );
+        // A late answer to the forgotten request changes nothing and says so.
+        let mut out = Vec::new();
+        assert!(!backend.permission("perm-1", Some("yes"), &mut out));
+        assert!(out.is_empty());
     }
 
     #[test]

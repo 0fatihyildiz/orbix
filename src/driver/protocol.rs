@@ -231,8 +231,15 @@ pub(crate) trait Backend {
     fn prompt(&mut self, text: &str, out: &mut Vec<String>);
     /// Cancels the turn in progress.
     fn interrupt(&mut self, out: &mut Vec<String>);
-    /// Answers the adapter's permission request `request_id`.
-    fn permission(&mut self, request_id: &str, option_id: Option<&str>, out: &mut Vec<String>);
+    /// Answers the adapter's permission request `request_id`; `false` when no
+    /// open request has that id, so the answer was for a request the adapter
+    /// no longer waits on and changes nothing.
+    fn permission(
+        &mut self,
+        request_id: &str,
+        option_id: Option<&str>,
+        out: &mut Vec<String>,
+    ) -> bool;
     fn handle(&mut self, line: &str, out: &mut Vec<String>, events: &mut Vec<AgentEvent>);
     /// Whether the session exists and prompts are taken.
     fn is_ready(&self) -> bool;
