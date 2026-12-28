@@ -444,6 +444,7 @@ orbix agent inbox [--all] [--wait] [--timeout MS] [--json]
 orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS]
 orbix orchestrate status <run-id>
 orbix orchestrate stop <run-id>
+orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--no-wait] [--timeout MS] [--json]
 orbix agent rename <target> <name>|--clear
 orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
@@ -556,6 +557,8 @@ orbix reserve release <FILE>... [--json] | --all
 `orbix reserve` 登记调用方即将修改的仓库相对路径，让其他工作者得到冲突报告而不是被覆盖的文件。路径会被规范化（`src/./a.rs` 即 `src/a.rs`）；绝对路径必须位于仓库内，`..` 会被拒绝（`path_outside_repo`），空路径或仓库根目录本身为 `reservation_invalid_path`。当一个路径与另一个持有者的有效预留相等、位于其之下或其之上时即冲突——`src/` 与 `src/api.rs`，两个方向都算。冲突以 `reservation_conflict` 退出 1，`error.conflicts[]`（`path`、`holder`、`agent`?、`pane_id`?、`task`?、`since`、`expires_at`?）列出冲突项，且该次调用不会预留任何路径。重复预留自己已持有的路径会把它续期到新的过期时间。默认时长为 `[tasks] reservation_ttl`（24h）；`--ttl` 接受 `30m`、`24h`、`7d` 或毫秒，`0` 表示永不过期。预留也会在你释放它、你的窗格关闭或你的智能体被释放时结束。窗格内的调用方只能释放自己的预留；窗格外的人类可以释放任何人的。`reserve` 返回 `reservations_placed`，包含每个请求路径的预留；`reserve list` 返回 `reservation_list`；`reserve release` 返回 `reservations_released`，列出已释放的项；`reserve release` 需要路径或 `--all`（`invalid_params`）。
 
 这些只是 OS 用户边界内的协调提示，不是锁：无视列表的智能体仍然可以写入已预留的路径。除两个 `list` 读取外，每个方法都需要 `spawn` 权限，每次变更都会记入审计日志。
+
+`orbix fanout` 在一个提示词上启动 N 个工作者，作为一次运行：工作者命名为 `fan-<run>-1..N`（如 `fan-r1-2`），每个都收到相同的提示词，前面带一段简短前言，说明它的序号，并告诉它用 `orbix task claim` 和 `orbix reserve` 分工；这次运行就是普通的 orchestrate 运行——`orchestrate status <run>` 报告它，`orchestrate stop <run>` 只关闭它的工作者，`--worktree` 在 `[worktrees] max_per_repo` 上限内给每个工作者自己的检出，`--no-wait`/`--timeout` 的用法与 `orchestrate run` 相同。`--kind` 默认为 `pi`。`--task-file PLAN.json`（JSON 数组，或 `{"tasks": [...]}`，元素为 `{title, notes?, priority?}`）会在工作者启动前用 `task add` 添加每个任务；文件无法读取时返回 `fanout_task_file_invalid`（退出 1）且不启动任何东西。`--count` 至少为 1（用法错误，退出 2）。JSON 是唯一的输出格式；`--json` 被接受但多余。
 
 ## 录制
 

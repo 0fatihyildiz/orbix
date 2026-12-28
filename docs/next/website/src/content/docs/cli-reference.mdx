@@ -486,6 +486,7 @@ orbix agent inbox [--all] [--wait] [--timeout MS] [--json]
 orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS]
 orbix orchestrate status <run-id>
 orbix orchestrate stop <run-id>
+orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--no-wait] [--timeout MS] [--json]
 orbix agent rename <target> <name>|--clear
 orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
@@ -598,6 +599,8 @@ The holder is derived from the caller, never trusted from the request: a command
 `orbix reserve` records the repo-relative paths the caller is about to change, so another worker gets a conflict instead of a clobbered file. Paths are normalized (`src/./a.rs` is `src/a.rs`); an absolute path must lie inside the repository and `..` is refused (`path_outside_repo`), and an empty path or the repository root itself is `reservation_invalid_path`. A path conflicts with another holder's active reservation when it equals it, lies under it, or lies above it — `src/` versus `src/api.rs`, either way. A conflict exits 1 with `reservation_conflict` and `error.conflicts[]` (`path`, `holder`, `agent`?, `pane_id`?, `task`?, `since`, `expires_at`?) and nothing from that call is reserved. Reserving a path you already hold renews it until the new expiry. The default lifetime is `[tasks] reservation_ttl` (24h); `--ttl` accepts `30m`, `24h`, `7d`, or milliseconds, and `0` never expires. A reservation also ends when you release it, when your pane closes, or when your agent is released. A caller inside a pane releases its own reservations; the human outside a pane releases anyone's. `reserve` answers `reservations_placed` with every requested path's reservation, `reserve list` answers `reservation_list`, and `reserve release` answers `reservations_released` with what it released; `reserve release` needs paths or `--all` (`invalid_params`).
 
 These are coordination hints inside the OS-user boundary, not locks: an agent that ignores the list can still write a reserved path. Every method needs the `spawn` grant except the two `list` reads, and every mutation is journaled.
+
+`orbix fanout` starts N workers on one prompt as one run: workers are named `fan-<run>-1..N` (`fan-r1-2`), every one gets the same prompt after a short preamble that names its index and tells it to divide the work with `orbix task claim` and `orbix reserve`, and the run is an ordinary orchestrate run — `orchestrate status <run>` reports it, `orchestrate stop <run>` closes exactly its workers, `--worktree` gives each worker its own checkout under the `[worktrees] max_per_repo` cap, and `--no-wait`/`--timeout` work as for `orchestrate run`. `--kind` defaults to `pi`. `--task-file PLAN.json` (a JSON array, or `{"tasks": [...]}` of `{title, notes?, priority?}`) adds each task with `task add` before the workers start; a file that cannot be read answers `fanout_task_file_invalid` (exit 1) and starts nothing. `--count` must be at least 1 (usage error, exit 2). JSON is the only output format; `--json` is accepted and redundant.
 
 ## Recording
 

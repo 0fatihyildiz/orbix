@@ -317,6 +317,17 @@ orbix reserve release src/config.rs src/config/
 
 所有者は呼び出し元から導かれ、リクエスト本文は決して信頼されません。ペイン内で実行されたコマンドは、`--agent` に関係なくそのペインとそのエージェント名を所有者とします。作業を割り振りたいリードは自分のペインからリストを書き、各ワーカーに取得を伝えます。`agent send` と `agent broadcast` が指示を運びます。完全なコマンドとソケットのリファレンスは [CLI リファレンス](/docs/ja/cli-reference#タスクと予約) と [ソケット API](/docs/ja/socket-api#生のメソッド) にあります。
 
+1 つのプロンプトで複数のワーカーを 1 回の実行として起動するには fan-out を使います。
+
+```bash
+orbix fanout --count 3 --prompt "Make the failing tests pass" --team swarm
+orbix fanout --count 2 --prompt "Fix the login bug" --worktree --task-file plan.json --no-wait
+orbix orchestrate status r2
+orbix orchestrate stop r2
+```
+
+ワーカーは `fan-<run>-1..N` と名付けられ、全員が同じプロンプトを、自分の番号と、`orbix task list` と `orbix task claim` でタスクを選び、`orbix reserve` で変更するファイルを予約し、`orbix task done` で終えることを伝える短い前置きの後に受け取ります。この実行は前の節の通常の実行です。`--kind`（既定 `pi`）、`--model`、`--team`、`--cwd`、`--no-wait`、`--timeout` は同じ意味で、`--worktree` は `[worktrees] max_per_repo` の上限内で各ワーカーに独自のチェックアウトを与え、`orchestrate status` が報告し、`orchestrate stop` はそのワーカーだけを閉じます。`--task-file plan.json`（`[{title, notes?, priority?}]`）はワーカーが起動する前にタスクを追加し、取得するものがあるようにします。`--count 0` は使用法エラーです。
+
 | コード | 意味 |
 | --- | --- |
 | `task_not_found` | リポジトリのリストにその id のタスクがない。 |

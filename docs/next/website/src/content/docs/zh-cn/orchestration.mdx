@@ -317,6 +317,17 @@ orbix reserve release src/config.rs src/config/
 
 持有者由调用方推导，绝不信任请求体：在窗格内运行的命令以该窗格及其智能体名称作为持有者，无论 `--agent` 写的是什么。想要分派工作的 lead 在自己的窗格内写入列表，然后告诉每个工作者去认领；`agent send` 和 `agent broadcast` 负责传递指令。完整的命令与套接字参考见 [CLI 参考](/docs/zh-cn/cli-reference#任务与预留) 和 [套接字 API](/docs/zh-cn/socket-api#原始方法)。
 
+要在同一个提示词上把多个工作者作为一次运行启动，请使用 fan-out：
+
+```bash
+orbix fanout --count 3 --prompt "Make the failing tests pass" --team swarm
+orbix fanout --count 2 --prompt "Fix the login bug" --worktree --task-file plan.json --no-wait
+orbix orchestrate status r2
+orbix orchestrate stop r2
+```
+
+工作者命名为 `fan-<run>-1..N`，每个都收到相同的提示词，前面带一段简短前言，说明它的序号，并告诉它用 `orbix task list` 和 `orbix task claim` 挑选任务、用 `orbix reserve` 预留要修改的文件、用 `orbix task done` 收尾。这次运行就是上一节中的普通运行：`--kind`（默认 `pi`）、`--model`、`--team`、`--cwd`、`--no-wait` 和 `--timeout` 含义相同，`--worktree` 在 `[worktrees] max_per_repo` 上限内给每个工作者自己的检出，`orchestrate status` 报告它，`orchestrate stop` 只关闭它的工作者。`--task-file plan.json`（`[{title, notes?, priority?}]`）会在工作者启动前添加任务，让大家有东西可认领；`--count 0` 是用法错误。
+
 | 错误码 | 含义 |
 | --- | --- |
 | `task_not_found` | 仓库列表中没有该 id 的任务。 |

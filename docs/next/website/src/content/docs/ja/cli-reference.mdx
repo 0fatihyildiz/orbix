@@ -444,6 +444,7 @@ orbix agent inbox [--all] [--wait] [--timeout MS] [--json]
 orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS]
 orbix orchestrate status <run-id>
 orbix orchestrate stop <run-id>
+orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--no-wait] [--timeout MS] [--json]
 orbix agent rename <target> <name>|--clear
 orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
@@ -556,6 +557,8 @@ orbix reserve release <FILE>... [--json] | --all
 `orbix reserve` は、呼び出し元がこれから変更するリポジトリ相対パスを記録し、別のワーカーが上書きされたファイルではなく競合を受け取れるようにします。パスは正規化され（`src/./a.rs` は `src/a.rs`）、絶対パスはリポジトリ内になければならず、`..` は拒否されます（`path_outside_repo`）。空のパスやリポジトリルート自体は `reservation_invalid_path` です。別の所有者の有効な予約と等しい、その下にある、その上にあるパスは競合し、`src/` と `src/api.rs` はどちら向きでも競合です。競合すると `reservation_conflict` で終了コード 1 になり、`error.conflicts[]`（`path`、`holder`、`agent`?、`pane_id`?、`task`?、`since`、`expires_at`?）が競合を示し、その呼び出しでは何も予約されません。既に所有しているパスの予約は新しい期限まで更新されます。既定の有効期間は `[tasks] reservation_ttl`（24h）で、`--ttl` は `30m`、`24h`、`7d`、またはミリ秒を受け付け、`0` は無期限です。予約は、解放したとき、ペインが閉じたとき、エージェントが解放されたときにも終わります。ペイン内の呼び出し元は自分の予約だけを解放でき、ペインの外の人間は誰の予約でも解放できます。`reserve` は要求したすべてのパスの予約を含む `reservations_placed` を、`reserve list` は `reservation_list` を、`reserve release` は解放したものを含む `reservations_released` を返します。`reserve release` にはパスか `--all` が必要です（`invalid_params`）。
 
 これらは OS ユーザー境界内の調整のヒントであってロックではありません。リストを無視するエージェントは、予約されたパスにまだ書き込めます。2 つの `list` 読み取りを除くすべてのメソッドは `spawn` グラントを必要とし、すべての変更が監査ログに記録されます。
+
+`orbix fanout` は 1 つのプロンプトで N 人のワーカーを 1 回の実行として起動します。ワーカーは `fan-<run>-1..N`（例: `fan-r1-2`）と名付けられ、全員が同じプロンプトを、自分の番号と `orbix task claim` と `orbix reserve` で作業を分ける方法を伝える短い前置きの後に受け取ります。この実行は通常の orchestrate 実行です。`orchestrate status <run>` が報告し、`orchestrate stop <run>` はそのワーカーだけを閉じ、`--worktree` は `[worktrees] max_per_repo` の上限内で各ワーカーに独自のチェックアウトを与え、`--no-wait`/`--timeout` は `orchestrate run` と同じです。`--kind` の既定は `pi` です。`--task-file PLAN.json`（JSON 配列、または `{title, notes?, priority?}` の `{"tasks": [...]}`）はワーカーが起動する前に各タスクを `task add` で追加します。ファイルを読めない場合は `fanout_task_file_invalid`（終了コード 1）を返し、何も起動しません。`--count` は 1 以上である必要があります（使用法エラー、終了コード 2）。JSON が唯一の出力形式で、`--json` は受け付けられますが冗長です。
 
 ## 録画
 

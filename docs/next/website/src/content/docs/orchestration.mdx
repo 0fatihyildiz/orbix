@@ -317,6 +317,17 @@ A worker picks a task with `task list`, claims it with `task claim <id>`, and re
 
 The holder is derived from the caller, never trusted from the request: a command run inside a pane holds as that pane and its agent name, whatever `--agent` says. A lead that wants to hand out work writes the list from its own pane and tells each worker to claim; `agent send` and `agent broadcast` carry the instruction. The full command and socket reference is in [CLI reference](/docs/cli-reference#tasks-and-reservations) and [socket API](/docs/socket-api#raw-methods).
 
+To start several workers on one prompt as a single run, use fan-out:
+
+```bash
+orbix fanout --count 3 --prompt "Make the failing tests pass" --team swarm
+orbix fanout --count 2 --prompt "Fix the login bug" --worktree --task-file plan.json --no-wait
+orbix orchestrate status r2
+orbix orchestrate stop r2
+```
+
+The workers are named `fan-<run>-1..N` and every one receives the same prompt after a short preamble that names its index and tells it to pick a task with `orbix task list` and `orbix task claim`, reserve the files it will change with `orbix reserve`, and finish with `orbix task done`. The run is an ordinary run from the section above: `--kind` (default `pi`), `--model`, `--team`, `--cwd`, `--no-wait`, and `--timeout` mean the same, `--worktree` gives each worker its own checkout under the `[worktrees] max_per_repo` cap, `orchestrate status` reports it, and `orchestrate stop` closes exactly its workers. `--task-file plan.json` (`[{title, notes?, priority?}]`) adds the tasks before the workers start so there is something to claim; `--count 0` is a usage error.
+
 | Code | Meaning |
 | --- | --- |
 | `task_not_found` | No task with that id in the repository's list. |
