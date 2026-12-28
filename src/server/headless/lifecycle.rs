@@ -87,6 +87,9 @@ impl HeadlessServer {
                 handoff_runtime.agent_state = terminal.handoff_agent_state();
                 handoff_runtime.program_status =
                     terminal.handoff_program_status(runtime.latest_program_status_report());
+                // The pane keeps its container across the replacement, so the
+                // handle goes with it: a later close still removes the container.
+                handoff_runtime.isolation_container = terminal.isolation_container.clone();
             }
             let has_agent_session = self
                 .app

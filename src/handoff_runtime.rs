@@ -31,6 +31,11 @@ pub(crate) struct HandoffRuntimeState {
     pub agent_state: Option<crate::terminal::state::HandoffAgentState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_status: Option<HandoffProgramStatus>,
+    /// The container Orbix wrapped this pane's launch in, so the replacement
+    /// server still removes it when the pane closes. Absent when the pane runs
+    /// unwrapped, and from manifests written before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation_container: Option<crate::isolation::container::ContainerHandle>,
 }
 
 #[cfg(unix)]

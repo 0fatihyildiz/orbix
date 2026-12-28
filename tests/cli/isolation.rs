@@ -979,6 +979,198 @@ fn a_server_restart_collects_stale_containers_and_journals_the_removal() {
     fixture.cleanup(Some(orbix));
 }
 
+/// `server.live_handoff` replaces the server under its live panes. The replacement's
+/// start-of-server pass must not touch the container a handed-off pane still runs in,
+/// and the pane's handle must cross over, so closing the pane removes it afterwards.
+#[test]
+fn a_live_handoff_keeps_a_live_panes_container_and_still_removes_it_on_close() {
+    let (fixture, _repo) = Fixture::new("handoff");
+    let orbix = start_server(&fixture, CONTAINER_CONFIG);
+    let spawned = run_cli_json(
+        &fixture.socket_path,
+        &[
+            "agent",
+            "spawn",
+            "w",
+            "--kind",
+            "pi",
+            "--isolation",
+            "container",
+        ],
+    );
+    assert_eq!(spawned["result"]["type"], "agent_spawned", "{spawned}");
+    let pane_id = spawned["result"]["pane"]["pane_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(fixture.containers().len(), 1, "one labelled container");
+    let old_pid = orbix.child.process_id().unwrap();
+    let listings_before = fixture
+        .runtime_log()
+        .iter()
+        .filter(|line| line.starts_with("ps --all"))
+        .count();
+
+    let handoff = run_cli(&fixture.socket_path, &["server", "live-handoff"]);
+    assert!(
+        handoff.status.success(),
+        "{}",
+        String::from_utf8_lossy(&handoff.stderr)
+    );
+    assert!(
+        wait_until(Duration::from_secs(30), Duration::from_millis(50), || {
+            crate::support::orbix_server_pids_for_runtime_dir(&fixture.runtime_dir)
+                .ok()
+                .is_some_and(|pids| pids.iter().any(|pid| *pid != old_pid))
+        }),
+        "the replacement server never appeared"
+    );
+    assert!(
+        wait_until(Duration::from_secs(30), Duration::from_millis(50), || {
+            run_cli(&fixture.socket_path, &["pane", "list"])
+                .status
+                .success()
+        }),
+        "the replacement server never answered"
+    );
+    let listed = run_cli(&fixture.socket_path, &["pane", "list"]);
+    let panes: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert!(
+        panes["result"]["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pane| pane["pane_id"] == pane_id),
+        "the pane crossed the handoff: {panes}"
+    );
+    // The replacement's start-of-server pass would have run by now: it must have
+    // left the live pane's container alone, since the pane still runs inside it.
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        fixture.containers().len(),
+        1,
+        "the live pane's container was collected as garbage: {:?}",
+        fixture.runtime_log()
+    );
+    assert_eq!(
+        fixture
+            .runtime_log()
+            .iter()
+            .filter(|line| line.starts_with("rm -f "))
+            .count(),
+        0,
+        "nothing was removed: {:?}",
+        fixture.runtime_log()
+    );
+
+    // The handle crossed with the pane: closing it removes the container.
+    let closed = run_cli_json(&fixture.socket_path, &["pane", "close", &pane_id]);
+    assert_eq!(closed["result"]["type"], "ok", "{closed}");
+    assert!(
+        wait_until(Duration::from_secs(10), Duration::from_millis(50), || {
+            fixture.containers().is_empty()
+        }),
+        "the container goes with its pane: {:?}",
+        fixture.runtime_log()
+    );
+    let log = fixture.runtime_log();
+    assert_eq!(
+        log.iter().filter(|line| line.starts_with("rm -f ")).count(),
+        1,
+        "exactly one rm, for the closed pane: {log:?}"
+    );
+    assert!(
+        log[listings_before..].iter().any(|line| line
+            .starts_with("ps --all --filter label=dev.orbix.session=")
+            && line.contains(&format!("label=dev.orbix.isolation={pane_id}"))),
+        "the replacement listed the pane's container by its handle: {log:?}"
+    );
+    assert!(
+        wait_until(Duration::from_secs(10), Duration::from_millis(50), || {
+            fixture.journal().iter().any(|line| {
+                line.contains("isolation.container_removed")
+                    && line.contains(&format!("\"pane_id\":\"{pane_id}\""))
+                    && line.contains("\"phase\":\"pane_close\"")
+            })
+        }),
+        "{:?}",
+        fixture.journal()
+    );
+    fixture.cleanup(Some(orbix));
+}
+
+/// A leftover is collected at the next start whatever the config says by then: the
+/// pass is keyed on the runtime, not on the image, and looks through the microVM
+/// launcher's store too.
+#[test]
+fn a_restart_collects_leftovers_after_the_image_or_the_launcher_was_unset() {
+    let (fixture, _repo) = Fixture::new("leftovers");
+    let microvm = "onboarding = false
+[isolation.container]
+runtime = \"docker\"
+image = \"fake-agent:1\"
+env_passthrough = [\"ORBIX_FAKE_RUNTIME_STATE\"]
+[isolation.microvm]
+command = \"docker\"
+";
+    let orbix = start_server(&fixture, microvm);
+    let spawned = run_cli_json(
+        &fixture.socket_path,
+        &[
+            "agent",
+            "spawn",
+            "w",
+            "--kind",
+            "pi",
+            "--isolation",
+            "microvm",
+        ],
+    );
+    assert_eq!(spawned["result"]["type"], "agent_spawned", "{spawned}");
+    assert_eq!(spawned["result"]["isolation"]["runtime"], "docker");
+    assert_eq!(fixture.containers().len(), 1);
+    let pid = orbix.child.process_id().unwrap();
+    let kill = std::process::Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(kill.success());
+    unregister_spawned_orbix_pid(Some(pid));
+    drop(orbix);
+    let _ = fs::remove_file(&fixture.socket_path);
+
+    // No image, no microVM command, and the runtime back at its default: the
+    // container is still this session's, so it still goes.
+    let orbix = fixture.spawn("onboarding = false\n", &[]);
+    assert!(
+        wait_until(Duration::from_secs(15), Duration::from_millis(100), || {
+            fixture.containers().is_empty()
+        }),
+        "the garbage pass removes the leftover: {:?}",
+        fixture.runtime_log()
+    );
+    assert_eq!(
+        fixture
+            .runtime_log()
+            .iter()
+            .filter(|line| line.starts_with("rm -f "))
+            .count(),
+        1,
+        "{:?}",
+        fixture.runtime_log()
+    );
+    assert!(
+        fixture
+            .journal()
+            .iter()
+            .any(|line| line.contains("isolation.container_removed")
+                && line.contains("\"phase\":\"server_start\"")),
+        "{:?}",
+        fixture.journal()
+    );
+    fixture.cleanup(Some(orbix));
+}
+
 #[test]
 fn a_worktree_isolated_spawn_whose_start_fails_removes_the_worktree() {
     let (fixture, repo) = Fixture::new("worktree-cleanup");

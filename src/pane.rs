@@ -2582,6 +2582,7 @@ impl PaneRuntime {
             initial_history_ansi: None,
             agent_state: None,
             program_status: None,
+            isolation_container: None,
         }
     }
 
@@ -2808,6 +2809,9 @@ impl PaneRuntime {
             initial_history_ansi,
             agent_state: _,
             program_status,
+            // Taken by the restore before the runtime is built; a pane owns
+            // its container, a runtime does not.
+            isolation_container: _,
         } = state;
         let pane_id = PaneId::from_raw(pane_id);
         use std::os::fd::FromRawFd;

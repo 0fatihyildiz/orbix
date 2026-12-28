@@ -342,8 +342,12 @@ impl HeadlessServer {
             app.driver_hub = api_server.drivers().clone();
         }
         // Every container a previous server left labelled with this session belongs to
-        // no live pane now: remove it before anything can be started.
-        app.start_container_garbage_collection();
+        // no live pane now: remove it before anything can be started. A live handoff
+        // is not a fresh start: its panes keep running inside their containers, which
+        // the manifest's handles still remove on close, so it collects nothing.
+        if app.policy != app::AppPolicy::HANDOFF_REPLACEMENT {
+            app.start_container_garbage_collection();
+        }
         let client_path = client_socket_path();
         prepare_socket_path(&client_path)?;
 

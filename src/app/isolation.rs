@@ -330,8 +330,9 @@ impl App {
     }
 
     /// The server-start garbage pass: every container labelled with this session that no
-    /// live pane owns is removed. A restored pane owns none, so whatever a crash or a kill
-    /// left behind goes here.
+    /// live pane owns is removed, on every launcher a container of this session may have
+    /// been started through. A restored pane owns none, so whatever a crash or a kill left
+    /// behind goes here. A live handoff never runs it: its panes keep their containers.
     pub(crate) fn start_container_garbage_collection(&self) {
         let config = self.state.isolation.clone();
         let security = self.security.clone();
@@ -502,51 +503,82 @@ fn remove_container(security: &Security, handle: &ContainerHandle, phase: &str) 
     journal_removal(security, handle, phase, outcome, &ids, error);
 }
 
-/// The server-start pass: lists this session's containers and removes those whose launch
-/// nonce no pane holds, which is every one of them, since a restored pane owns none.
-fn collect_container_garbage(security: &Security, config: &IsolationConfig) {
-    if config.container.image.trim().is_empty() {
-        return;
-    }
-    let launcher = crate::isolation::container_launcher(config, IsolationLevel::Container);
-    let Some(program) = launcher.first() else {
-        return;
-    };
-    if crate::night::agents::which(program).is_none() {
-        return;
-    }
-    let session = container::session_key();
-    let stale = match container::stale_containers(&launcher, &session, &Default::default()) {
-        Ok(stale) => stale,
-        Err(err) => {
-            tracing::warn!(runtime = %program, %err, "container garbage pass could not list containers");
-            return;
+/// The launchers the server-start pass looks through: both container runtimes, since a
+/// container outlives a switch of `[isolation.container] runtime`, and the microVM
+/// command when one is configured, each only when its program is on `path`. Keyed on
+/// the runtime rather than the image, so leftovers stay collectable once the image is
+/// unset.
+fn garbage_launchers(config: &IsolationConfig, path: impl Fn(&str) -> bool) -> Vec<Vec<String>> {
+    let mut launchers = Vec::new();
+    for runtime in [
+        crate::config::ContainerRuntime::Docker,
+        crate::config::ContainerRuntime::Podman,
+    ] {
+        let name = runtime.as_str();
+        if path(name) {
+            launchers.push(vec![name.to_string()]);
         }
-    };
-    let ids: Vec<String> = stale.iter().map(|entry| entry.id.clone()).collect();
-    if ids.is_empty() {
-        return;
     }
-    let removal = container::remove_containers(&launcher, &ids);
-    for entry in &stale {
-        let handle = ContainerHandle {
-            launcher: launcher.clone(),
-            pane_id: String::new(),
-            session: session.clone(),
-            launch: entry.launch.clone(),
+    let microvm = crate::isolation::container_launcher(config, IsolationLevel::Microvm);
+    if microvm.first().is_some_and(|program| path(program)) {
+        launchers.push(microvm);
+    }
+    launchers
+}
+
+/// Whether a listed container was launched by the server process running now: every
+/// launch nonce starts with the launching server's pid. Such a container belongs to a
+/// pane of this server, which removes it on close, so a start that races the pass is
+/// never collected as garbage.
+fn launched_by_this_server(launch: &str) -> bool {
+    launch.starts_with(&format!("{:x}-", std::process::id()))
+}
+
+/// The server-start pass: lists this session's containers on every launcher and removes
+/// those whose launch nonce this server never issued, which is every one a restored
+/// pane would have owned, since a restored pane owns none.
+fn collect_container_garbage(security: &Security, config: &IsolationConfig) {
+    let session = container::session_key();
+    for launcher in garbage_launchers(config, |program| {
+        crate::night::agents::which(program).is_some()
+    }) {
+        let program = launcher.join(" ");
+        let stale = match container::stale_containers(&launcher, &session, &Default::default()) {
+            Ok(stale) => stale,
+            Err(err) => {
+                tracing::warn!(runtime = %program, %err, "container garbage pass could not list containers");
+                continue;
+            }
         };
-        let (outcome, error) = match &removal {
-            Ok(_) => (Outcome::Ok, None),
-            Err(err) => (Outcome::Error, Some(err.to_string())),
-        };
-        journal_removal(
-            security,
-            &handle,
-            "server_start",
-            outcome,
-            std::slice::from_ref(&entry.id),
-            error,
-        );
+        let stale: Vec<_> = stale
+            .into_iter()
+            .filter(|entry| !launched_by_this_server(&entry.launch))
+            .collect();
+        let ids: Vec<String> = stale.iter().map(|entry| entry.id.clone()).collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let removal = container::remove_containers(&launcher, &ids);
+        for entry in &stale {
+            let handle = ContainerHandle {
+                launcher: launcher.clone(),
+                pane_id: String::new(),
+                session: session.clone(),
+                launch: entry.launch.clone(),
+            };
+            let (outcome, error) = match &removal {
+                Ok(_) => (Outcome::Ok, None),
+                Err(err) => (Outcome::Error, Some(err.to_string())),
+            };
+            journal_removal(
+                security,
+                &handle,
+                "server_start",
+                outcome,
+                std::slice::from_ref(&entry.id),
+                error,
+            );
+        }
     }
 }
 
@@ -626,6 +658,51 @@ mod tests {
             ),
             "kata run"
         );
+    }
+
+    #[test]
+    fn the_garbage_pass_looks_through_every_launcher_a_container_may_have_used() {
+        // No image and no microVM command: both runtimes on PATH are still looked
+        // through, so a leftover survives neither an unset image nor a runtime switch.
+        let bare = IsolationConfig::default();
+        assert_eq!(
+            garbage_launchers(&bare, |program| program == "docker"),
+            [vec!["docker".to_string()]]
+        );
+        assert_eq!(
+            garbage_launchers(&bare, |_| true),
+            [vec!["docker".to_string()], vec!["podman".to_string()]]
+        );
+        assert!(garbage_launchers(&bare, |_| false).is_empty());
+        // The configured microVM launcher is a store of its own; it is collected
+        // too, when its program can be found.
+        let microvm = IsolationConfig {
+            microvm: MicrovmConfig {
+                command: "kata run".into(),
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            garbage_launchers(&microvm, |program| program == "kata"),
+            [vec!["kata".to_string(), "run".to_string()]]
+        );
+        assert_eq!(
+            garbage_launchers(&microvm, |program| program != "kata"),
+            [vec!["docker".to_string()], vec!["podman".to_string()]]
+        );
+    }
+
+    #[test]
+    fn a_launch_of_the_running_server_is_never_garbage() {
+        let own = format!("{:x}-{:x}-0", std::process::id(), 1234);
+        assert!(launched_by_this_server(&own));
+        let other_pid = std::process::id() ^ 1;
+        let foreign = format!("{other_pid:x}-{:x}-0", 1234);
+        assert!(!launched_by_this_server(&foreign));
+        assert!(!launched_by_this_server(""));
+        // The prefix is the whole pid field: `1a` does not match `1ab-`.
+        let lookalike = format!("{:x}b-{:x}-0", std::process::id(), 1234);
+        assert!(!launched_by_this_server(&lookalike));
     }
 
     #[test]

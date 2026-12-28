@@ -601,12 +601,18 @@ fn restore_tab(
                 )
             })
             .unwrap_or_default();
-        let imported_runtime = old_pane_id.and_then(|old_id| imported_panes.remove(&old_id));
+        let mut imported_runtime = old_pane_id.and_then(|old_id| imported_panes.remove(&old_id));
         let was_imported = imported_runtime.is_some();
         #[cfg(unix)]
         let handoff_agent_state = imported_runtime
             .as_ref()
             .and_then(|imported| imported.state.agent_state.clone());
+        // The container the pane's launch runs in came with the pane; the
+        // replacement server owns its removal from here on.
+        #[cfg(unix)]
+        let handoff_isolation_container = imported_runtime
+            .as_mut()
+            .and_then(|imported| imported.state.isolation_container.take());
         #[cfg(unix)]
         let handoff_program_status = imported_runtime
             .as_ref()
@@ -768,6 +774,10 @@ fn restore_tab(
                 #[cfg(unix)]
                 if let Some(program_status) = handoff_program_status {
                     terminal.restore_handoff_program_status(program_status);
+                }
+                #[cfg(unix)]
+                if let Some(container) = handoff_isolation_container {
+                    terminal.set_isolation_container(Some(container));
                 }
                 runtime.sync_detection_authority(&terminal);
                 panes.insert(*id, PaneState::new(terminal_id.clone()));
@@ -2263,6 +2273,15 @@ mod tests {
                 .unwrap();
             let mut state = runtime.handoff_runtime_state(pane_id.raw());
             state.agent_state = terminals.values().next().unwrap().handoff_agent_state();
+            // The pane's container goes with the pane, so the replacement server
+            // still removes it when the pane closes.
+            let container = crate::isolation::container::ContainerHandle {
+                launcher: vec!["docker".into()],
+                pane_id: "w1:p1".into(),
+                session: "socket-abc".into(),
+                launch: "1a-2b-3".into(),
+            };
+            state.isolation_container = Some(container.clone());
             let state = serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
             let mut imports = HashMap::from([(
                 pane_id.raw(),
@@ -2285,6 +2304,7 @@ mod tests {
             drop(restored_runtimes);
             drop(runtimes);
             let terminal = restored_terminals.values_mut().next().unwrap();
+            assert_eq!(terminal.isolation_container, Some(container));
             assert_eq!(terminal.state, state_before_handoff);
             terminal.set_detected_state(Some(crate::detect::Agent::Pi), AgentState::Idle);
             assert_eq!(

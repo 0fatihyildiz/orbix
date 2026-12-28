@@ -7,6 +7,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::noninteractive_process::command;
 
 pub(crate) const ISOLATION_LABEL: &str = "dev.orbix.isolation";
@@ -19,8 +21,9 @@ const LIST_FORMAT: &str = "{{.ID}}\t{{.Label \"dev.orbix.launch\"}}";
 const RUNTIME_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The container Orbix wrapped one pane's launch in. It lives on the pane's terminal
-/// until the pane is gone, whatever the agent inside does.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// until the pane is gone, whatever the agent inside does, and crosses a live
+/// handoff with the pane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ContainerHandle {
     /// The launcher command: the runtime's name, or the microVM command split into words.
     pub launcher: Vec<String>,
