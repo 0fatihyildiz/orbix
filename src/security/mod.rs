@@ -12,6 +12,7 @@ pub(crate) mod classify;
 pub(crate) mod grants;
 pub(crate) mod tokens;
 
+#[cfg(unix)]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
