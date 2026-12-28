@@ -23,7 +23,7 @@ use crate::relay::protocol::{
     ClientMessage, Command, FleetState, MachineState, Origin, RelayError, ServerMessage,
 };
 use crate::relay::session::{Channel, PairRefused, Reject, Sessions};
-use crate::relay::store::{AdminEndpoint, DeviceKind, Store};
+use crate::relay::store::{AdminEndpoint, DeviceKind, Pairing, Store};
 
 /// How often the relay reads its own Orbix.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -67,7 +67,7 @@ struct Link {
 }
 
 /// A command a phone sent to a linked machine that has not answered yet.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Pending {
     /// The phone session that sent the command.
     session: String,
@@ -81,6 +81,24 @@ struct State {
     local: MachineState,
     links: BTreeMap<String, Link>,
     pending: HashMap<String, Pending>,
+}
+
+impl State {
+    /// The command `id` that waits on `machine`, taken out of the waiting set.
+    /// `None` when nothing waits under that id, or when what waits is another
+    /// machine's command: ids are the phone's to choose, so a link's answer is
+    /// only believed for a command the relay sent to that link.
+    fn take_pending(&mut self, id: &str, machine: &str) -> Option<Pending> {
+        if self
+            .pending
+            .get(id)
+            .is_some_and(|pending| pending.machine == machine)
+        {
+            self.pending.remove(id)
+        } else {
+            None
+        }
+    }
 }
 
 struct Page {
@@ -273,6 +291,14 @@ impl Relay {
                     &Response::error(status, "bad_request", &err.to_string()),
                 );
             }
+            // A request still arriving when its deadline passed: told so, and the
+            // connection, which held a slot of the cap, is closed.
+            Err(err) if err.kind() == std::io::ErrorKind::TimedOut => {
+                return http::write_response(
+                    &mut stream,
+                    &Response::error(408, "request_timeout", &err.to_string()),
+                );
+            }
             Err(_) => return Ok(()),
         };
         match self.route(&request) {
@@ -396,11 +422,6 @@ impl Relay {
         let Some(proof) = body.get("proof").and_then(|proof| proof.as_str()) else {
             return Response::error(400, "bad_request", "proof is required");
         };
-        let kind = match body.get("kind").and_then(|kind| kind.as_str()) {
-            None | Some("phone") => DeviceKind::Phone,
-            Some("link") => DeviceKind::Link,
-            Some(_) => return Response::error(400, "bad_request", "kind must be phone or link"),
-        };
         let label: String = body
             .get("label")
             .and_then(|label| label.as_str())
@@ -416,6 +437,19 @@ impl Relay {
                 "unknown_pairing",
                 "no invitation or device has this token",
             );
+        };
+        // A device pairs again as what it enrolled as: its kind decides what its
+        // bearer may push and read, so a phone's key never becomes a link's by
+        // saying so. Only an invitation takes the kind from the request.
+        let kind = match pairing {
+            Pairing::Device(device) => device.kind,
+            Pairing::Invitation(_) => match body.get("kind").and_then(|kind| kind.as_str()) {
+                None | Some("phone") => DeviceKind::Phone,
+                Some("link") => DeviceKind::Link,
+                Some(_) => {
+                    return Response::error(400, "bad_request", "kind must be phone or link")
+                }
+            },
         };
         let Some(key) = pairing.key() else {
             return Response::error(
@@ -653,9 +687,11 @@ impl Relay {
             .device_of(&bearer)
             .unwrap_or_default()
             .to_owned();
-        let pending = state.pending.remove(&id);
+        // Only the machine a command was sent to may answer it: a result from
+        // another link, for a command that is still waiting, leaves it waiting.
+        let pending = state.take_pending(&id, &machine);
         drop(state);
-        // A result nobody waits for (timed out, or made up) is dropped.
+        // A result nobody waits for (timed out, made up, or already answered) is dropped.
         if let Some(pending) = pending {
             self.notify(
                 &pending.session,
@@ -1300,6 +1336,164 @@ mod tests {
         // A link that has not pushed a snapshot yet is not listed.
         state.links.get_mut("d1").unwrap().state = None;
         assert_eq!(fleet(&state).machines.len(), 1);
+    }
+
+    /// A relay over a store whose phone `device` already paired, holding `key`.
+    fn relay_with_phone(
+        dir: &crate::relay::test_support::TempDir,
+    ) -> (Arc<Relay>, String, crate::relay::crypto::DeviceKey) {
+        let clock = crate::security::Clock::pinned(1);
+        let mut store = Store::open(dir.path(), clock.clone()).unwrap();
+        let invitation = store.create_invitation(600_000, 8).unwrap();
+        let (device, key) = store
+            .enroll(&invitation.id, DeviceKind::Phone, "phone")
+            .unwrap();
+        let relay = Arc::new(Relay {
+            state: Mutex::new(State {
+                store,
+                sessions: Sessions::default(),
+                local: MachineState {
+                    id: "r1".into(),
+                    name: "host".into(),
+                    online: true,
+                    error: None,
+                    workspaces: vec![],
+                    agents: vec![],
+                    runs: vec![],
+                },
+                links: BTreeMap::new(),
+                pending: HashMap::new(),
+            }),
+            clock,
+            machine: Machine::open("r1".into(), "host".into(), "r1".into()),
+            options: Options {
+                listen: "127.0.0.1:0".parse().unwrap(),
+                pairing_ttl_ms: 600_000,
+                max_clients: 8,
+            },
+            admin: AdminEndpoint {
+                url: "http://127.0.0.1:1/".into(),
+                token: "admin".into(),
+            },
+            page: page(),
+            subscribers: Mutex::new(Vec::new()),
+            stop: Arc::default(),
+            connections: Arc::default(),
+        });
+        (relay, device.id.clone(), key)
+    }
+
+    /// One request through `handle`, as the relay serves it: the status and the
+    /// JSON body it answered with.
+    fn serve_once(relay: Arc<Relay>, request: &[u8]) -> (u16, serde_json::Value) {
+        use std::io::{Read, Write};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            relay.handle(stream).unwrap();
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(request).unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).unwrap();
+        server.join().unwrap();
+        let status: u16 = reply
+            .split_whitespace()
+            .nth(1)
+            .and_then(|status| status.parse().ok())
+            .unwrap_or(0);
+        let (_, body) = reply.split_once("\r\n\r\n").unwrap_or(("", ""));
+        (
+            status,
+            serde_json::from_str(body).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    /// Only the machine a command was sent to may answer it: another link's
+    /// result leaves the command waiting, and ids are the phone's to choose.
+    #[test]
+    fn a_result_from_another_machine_leaves_the_command_waiting() {
+        let dir = crate::relay::test_support::TempDir::new("pending");
+        let mut state = State {
+            store: Store::open(dir.path(), crate::security::Clock::pinned(1)).unwrap(),
+            sessions: Sessions::default(),
+            local: MachineState {
+                id: "r1".into(),
+                name: "host".into(),
+                online: true,
+                error: None,
+                workspaces: vec![],
+                agents: vec![],
+                runs: vec![],
+            },
+            links: BTreeMap::new(),
+            pending: HashMap::new(),
+        };
+        state.pending.insert(
+            "c1".into(),
+            Pending {
+                session: "phone".into(),
+                machine: "laptop".into(),
+                expires_ms: 1_000,
+            },
+        );
+        assert_eq!(state.take_pending("c1", "desktop"), None);
+        assert_eq!(state.pending.len(), 1, "the command still waits");
+        assert!(state.take_pending("c2", "laptop").is_none());
+        let taken = state
+            .take_pending("c1", "laptop")
+            .expect("its own machine answers");
+        assert_eq!(taken.session, "phone");
+        assert!(state.pending.is_empty());
+        assert!(
+            state.take_pending("c1", "laptop").is_none(),
+            "answered once"
+        );
+    }
+
+    /// A phone's key pairs again as a phone: the kind a request states is taken
+    /// for an invitation only, so a phone never reads the link stream by asking.
+    #[test]
+    fn a_known_device_pairs_again_as_what_it_enrolled_as() {
+        use crate::relay::crypto::unb64;
+        let dir = crate::relay::test_support::TempDir::new("rekind");
+        let (relay, _device, key) = relay_with_phone(&dir);
+        let token = key.pairing_token();
+        let (status, challenge) = serve_once(
+            Arc::clone(&relay),
+            format!("GET /api/pair HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\n\r\n")
+                .as_bytes(),
+        );
+        assert_eq!(status, 200, "{challenge}");
+        let proof = key
+            .proof(&unb64(challenge["nonce"].as_str().unwrap()).expect("the nonce is base64url"));
+        let body = format!(r#"{{"proof":"{proof}","kind":"link","label":"not a link"}}"#);
+        let (status, opened) = serve_once(
+            Arc::clone(&relay),
+            format!(
+                "POST /api/pair HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        );
+        assert_eq!(status, 200, "{opened}");
+        let bearer = opened["session"].as_str().unwrap().to_owned();
+        let state = relay.lock();
+        let session = state.sessions.get(&bearer).expect("the session opened");
+        assert_eq!(session.kind, DeviceKind::Phone, "a phone stays a phone");
+        drop(state);
+        // The bearer that asked to be a link may not open the link stream.
+        let (status, refused) = serve_once(
+            Arc::clone(&relay),
+            format!(
+                "GET /api/link/events HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {bearer}\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        assert_eq!(status, 403, "{refused}");
+        assert_eq!(refused["error"], "not_a_link");
     }
 
     #[test]
