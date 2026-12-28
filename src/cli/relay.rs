@@ -21,7 +21,7 @@ use crate::relay::store::{admin_endpoint, AdminEndpoint};
 
 const HELP: &str = "Usage:
   orbix relay serve [--listen ADDR:PORT] [--json]
-  orbix relay pair [--ttl DURATION] [--host HOST] [--json]
+  orbix relay pair [--ttl DURATION] [--host HOST] [--url BASE] [--json]
   orbix relay status [--json]
   orbix relay revoke <ID> [--json]
   orbix relay revoke --all [--invitations] [--json]
@@ -68,6 +68,7 @@ pub(crate) fn command() -> Command {
                 .about("Print a one-use pairing link for a phone or another machine")
                 .arg(option("ttl", "DURATION").help("How long the link stays valid (default [relay] pairing_ttl, 10m)"))
                 .arg(option("host", "HOST").help("Host name or address phones reach the relay on (default: the listen address, or this machine's name for 0.0.0.0)"))
+                .arg(option("url", "BASE").help("Base URL phones reach the relay at, as the TLS reverse proxy in front of it publishes it (https://relay.example.com); printed in place of http://<host>:<port>"))
                 .arg(flag("json").help("Print the link and key as JSON")),
         )
         .subcommand(
@@ -101,6 +102,7 @@ enum Operation {
     Pair {
         ttl: Option<String>,
         host: Option<String>,
+        url: Option<String>,
         json: bool,
     },
     Status {
@@ -152,7 +154,12 @@ pub(super) fn run_relay_command(args: &[String]) -> io::Result<i32> {
     }
     match operation {
         Operation::Serve { listen, json } => serve(&config.relay, listen, json),
-        Operation::Pair { ttl, host, json } => pair(&config.relay, ttl, host, json),
+        Operation::Pair {
+            ttl,
+            host,
+            url,
+            json,
+        } => pair(&config.relay, ttl, host, url, json),
         Operation::Status { json } => status(json),
         Operation::Revoke {
             id,
@@ -179,6 +186,7 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, crate::cli::projectio
         "pair" => Operation::Pair {
             ttl: text("ttl"),
             host: text("host"),
+            url: text("url"),
             json: on("json"),
         },
         "status" => Operation::Status { json: on("json") },
@@ -355,10 +363,64 @@ fn admin_request(
     Ok(serde_json::from_slice(&reply.body).unwrap_or_default())
 }
 
+/// The base a `--url` names, checked: `http://` or `https://`, a host and a
+/// port that parses, an optional path, and no query or fragment, since the
+/// pairing link adds its own. The trailing slash goes.
+fn pairing_base(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    let (scheme, rest) = text
+        .split_once("://")
+        .ok_or_else(|| format!("--url {text:?} must start with http:// or https://"))?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return Err(format!("--url {text:?} must use http:// or https://"));
+    }
+    if text.contains(['?', '#']) {
+        return Err(format!(
+            "--url {text:?} takes no query or fragment: the pairing link adds its own"
+        ));
+    }
+    let authority = rest.split('/').next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return Err(format!("--url {text:?} names no host"));
+    }
+    // The port, when the authority has one; an IPv6 address goes in brackets.
+    let port = if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((_, after)) = bracketed.split_once(']') else {
+            return Err(format!("--url {text:?} has no valid [ipv6]:port"));
+        };
+        match after.strip_prefix(':') {
+            Some(port) => Some(port),
+            None if after.is_empty() => None,
+            None => return Err(format!("--url {text:?} has no valid port")),
+        }
+    } else {
+        match authority.rsplit_once(':') {
+            Some((_, port)) if !port.contains(':') => Some(port),
+            Some(_) => {
+                return Err(format!(
+                    "--url {text:?} names an IPv6 address outside brackets"
+                ))
+            }
+            None => None,
+        }
+    };
+    if port.is_some_and(|port| port.parse::<u16>().is_err()) {
+        return Err(format!("--url {text:?} has no valid port"));
+    }
+    let path = rest[authority.len()..].trim_end_matches('/');
+    Ok(format!(
+        "{}://{}{}",
+        scheme.to_ascii_lowercase(),
+        authority,
+        path
+    ))
+}
+
 fn pair(
     relay: &RelayConfig,
     ttl: Option<String>,
     host: Option<String>,
+    url: Option<String>,
     json: bool,
 ) -> io::Result<i32> {
     let admin = match admin() {
@@ -407,7 +469,16 @@ fn pair(
         .and_then(|(_, port)| port.trim_end_matches('/').parse::<u16>().ok())
         .unwrap_or(80);
     let key = invited["key"].as_str().unwrap_or_default().to_owned();
-    let url = format!("http://{advertise}:{port}/#k={key}");
+    // Behind a TLS reverse proxy the relay is reached at the proxy's address,
+    // not at its own listen address: `--url` names it.
+    let base = match url.as_deref() {
+        Some(base) => match pairing_base(base) {
+            Ok(base) => base,
+            Err(message) => return refuse(relay, "relay_url_invalid", &message, json),
+        },
+        None => format!("http://{advertise}:{port}"),
+    };
+    let url = format!("{base}/#k={key}");
     let expires_ms = invited["expires_ms"].as_u64().unwrap_or_default();
     if json {
         println!(
@@ -429,8 +500,13 @@ fn pair(
     writeln!(out)?;
     writeln!(out, "  {url}")?;
     writeln!(out)?;
-    writeln!(out, "open it on your phone, or on another machine run:")?;
-    writeln!(out, "  orbix relay link --url {url}")?;
+    if base.starts_with("https://") {
+        // The link client speaks plain http only.
+        writeln!(out, "open it on your phone. A linked machine speaks plain http: pair it with --url http://<host>:<port>, or reach the relay through an SSH tunnel.")?;
+    } else {
+        writeln!(out, "open it on your phone, or on another machine run:")?;
+        writeln!(out, "  orbix relay link --url {url}")?;
+    }
     print_qr(&mut out, &url)?;
     Ok(0)
 }
@@ -681,5 +757,41 @@ fn day(ms: u64) -> String {
             .map(|at| at.date().to_string())
             .unwrap_or_else(|_| "?".to_owned()),
         None => "?".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pairing_base;
+
+    /// `--url` names the base a reverse proxy publishes; the pairing link adds
+    /// the path's end, the fragment, and nothing else may sneak in with it.
+    #[test]
+    fn a_pairing_base_is_checked_and_normalized() {
+        assert_eq!(
+            pairing_base("https://relay.example.com").unwrap(),
+            "https://relay.example.com"
+        );
+        assert_eq!(
+            pairing_base("HTTPS://Relay.Example.com:8443/orbix/").unwrap(),
+            "https://Relay.Example.com:8443/orbix"
+        );
+        assert_eq!(
+            pairing_base("  http://[::1]:8787/ ").unwrap(),
+            "http://[::1]:8787"
+        );
+        assert_eq!(pairing_base("http://host").unwrap(), "http://host");
+        for bad in [
+            "relay.example.com",
+            "ftp://relay.example.com",
+            "https://relay.example.com/#k=abc",
+            "https://relay.example.com/?x=1",
+            "https://",
+            "https://user@relay.example.com",
+            "https://relay.example.com:port",
+        ] {
+            let message = pairing_base(bad).expect_err(bad);
+            assert!(message.contains("--url"), "{bad:?}: {message}");
+        }
     }
 }
