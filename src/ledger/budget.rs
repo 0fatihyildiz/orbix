@@ -315,6 +315,11 @@ mod tests {
 
     #[test]
     fn budgets_charge_panes_and_tasks_and_breach_once() {
+        // The budget registry is one for the whole process: tests that touch it
+        // take the shared lock, so their panes and tasks never meet.
+        let _registry = crate::config::test_config_env_lock()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let dir = dir("charge");
         let ledger = Ledger::open(dir.join("ledger.jsonl"));
         let audit = AuditJournal::open(dir.join("audit.jsonl"));
@@ -386,6 +391,11 @@ mod tests {
 
     #[test]
     fn zero_or_negative_limits_register_nothing() {
+        // The budget registry is one for the whole process: tests that touch it
+        // take the shared lock, so their panes and tasks never meet.
+        let _registry = crate::config::test_config_env_lock()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         register("budget-test-zero", BudgetKind::Agent, None, [], Usd::ZERO);
         register(
             "budget-test-negative",
@@ -414,6 +424,11 @@ mod tests {
 
     #[test]
     fn an_ended_pane_leaves_its_budgets() {
+        // The budget registry is one for the whole process: tests that touch it
+        // take the shared lock, so their panes and tasks never meet.
+        let _registry = crate::config::test_config_env_lock()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         register(
             "budget-forget-agent",
             BudgetKind::Agent,
