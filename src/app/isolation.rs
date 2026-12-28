@@ -124,7 +124,7 @@ impl App {
             }
         }
         if level > IsolationLevel::Worktree {
-            let host = HostCapabilities::probe(config, is_wrapped(level));
+            let host = HostCapabilities::probed(config, is_wrapped(level));
             crate::isolation::check_level(level, kind, config, &host)
                 .map_err(IsolationFailure::Unavailable)?;
         }
@@ -173,7 +173,7 @@ impl App {
             // The saved wrapper inputs decide what the restore rebuilds; the config
             // fills in what was never saved.
             let effective = effective_config(config, saved);
-            let host = HostCapabilities::probe(&effective, is_wrapped(level));
+            let host = HostCapabilities::probed(&effective, is_wrapped(level));
             crate::isolation::check_level(level, kind, &effective, &host)
                 .map_err(IsolationFailure::Unavailable)?;
         }

@@ -23,9 +23,18 @@ use trust::{NO_REPOSITORY, TRUSTED, UNTRUSTED};
 
 /// How long a probe may take before the program counts as missing.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the pipes of an ended program may stay open before what they gave is
+/// taken as its whole output: a program that left a grandchild holding them must
+/// not hold the caller for as long as that grandchild runs.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long one probe answers the launches that follow it, so a burst of starts,
+/// as a restore or an orchestrate run makes, asks the host once.
+const PROBE_CACHE_TTL: Duration = Duration::from_secs(5);
 
-/// Runs `process` to completion, or kills it at `timeout`. Stdin is closed; stdout and
-/// stderr are drained concurrently so a chatty program never blocks on a full pipe.
+/// Runs `process` to completion, or kills it at `timeout`, together with everything
+/// it spawned. Stdin is closed; stdout and stderr are drained concurrently so a
+/// chatty program never blocks on a full pipe, and never for longer than
+/// [`DRAIN_TIMEOUT`] after the program is gone.
 pub(crate) fn run_with_timeout(
     process: &mut Command,
     timeout: Duration,
@@ -34,6 +43,9 @@ pub(crate) fn run_with_timeout(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // A process group of its own, so a timeout ends what the program forked too,
+    // not only the program: a microVM launcher that hangs is gone with its VM.
+    crate::platform::isolate_process_group(process);
     let mut child = process.spawn()?;
     let readers = (
         child.stdout.take().map(drain),
@@ -47,7 +59,7 @@ pub(crate) fn run_with_timeout(
                 std::thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
-                let _ = child.kill();
+                crate::platform::kill_process_tree(&mut child);
                 let _ = child.wait();
                 finish(readers);
                 return Err(std::io::Error::new(
@@ -56,6 +68,8 @@ pub(crate) fn run_with_timeout(
                 ));
             }
             Err(err) => {
+                crate::platform::kill_process_tree(&mut child);
+                let _ = child.wait();
                 finish(readers);
                 return Err(err);
             }
@@ -69,8 +83,18 @@ pub(crate) fn run_with_timeout(
     })
 }
 
-fn drain(pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || read_all(pipe))
+type Collected = std::sync::mpsc::Receiver<Vec<u8>>;
+
+/// Reads `pipe` to its end on its own thread and hands the bytes back; the thread
+/// ends when the pipe closes, whoever holds it open.
+fn drain(pipe: impl std::io::Read + Send + 'static) -> Collected {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("orbix-probe-drain".to_string())
+        .spawn(move || {
+            let _ = sender.send(read_all(pipe));
+        });
+    receiver
 }
 
 fn read_all(mut reader: impl std::io::Read) -> Vec<u8> {
@@ -79,18 +103,22 @@ fn read_all(mut reader: impl std::io::Read) -> Vec<u8> {
     bytes
 }
 
-type Readers = (
-    Option<std::thread::JoinHandle<Vec<u8>>>,
-    Option<std::thread::JoinHandle<Vec<u8>>>,
-);
+type Readers = (Option<Collected>, Option<Collected>);
 
+/// What the pipes gave within [`DRAIN_TIMEOUT`]: a reader still waiting on a pipe a
+/// grandchild keeps open is left behind with its thread, which nobody joins.
 fn finish(readers: Readers) -> (Vec<u8>, Vec<u8>) {
-    let joined = |handle: Option<std::thread::JoinHandle<Vec<u8>>>| {
-        handle
-            .and_then(|handle| handle.join().ok())
+    let deadline = Instant::now() + DRAIN_TIMEOUT;
+    let collected = |reader: Option<Collected>| {
+        reader
+            .and_then(|receiver| {
+                receiver
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .ok()
+            })
             .unwrap_or_default()
     };
-    (joined(readers.0), joined(readers.1))
+    (collected(readers.0), collected(readers.1))
 }
 
 /// One program the levels depend on: where it is on PATH and its `--version`.
@@ -162,7 +190,11 @@ fn first_line(bytes: &[u8]) -> String {
         .to_string()
 }
 
-/// What the host provides, probed once per request.
+/// The last probe and what it was for, shared by the launches of one server.
+static PROBE_CACHE: std::sync::Mutex<Option<(IsolationConfig, bool, Instant, HostCapabilities)>> =
+    std::sync::Mutex::new(None);
+
+/// What the host provides, probed once per request burst.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HostCapabilities {
     pub docker: ToolProbe,
@@ -176,6 +208,40 @@ pub(crate) struct HostCapabilities {
 }
 
 impl HostCapabilities {
+    /// The host as the last probe within [`PROBE_CACHE_TTL`] saw it for the same
+    /// config and depth, else a fresh probe. Only a host that answered is reused: a
+    /// missing runtime or a daemon that did not answer `info` is asked again, so
+    /// starting one and retrying at once works.
+    pub(crate) fn probed(config: &IsolationConfig, deep: bool) -> Self {
+        if let Some((cached, cached_deep, at, host)) = PROBE_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            if cached == config
+                && *cached_deep == deep
+                && at.elapsed() < PROBE_CACHE_TTL
+                && host.answered()
+            {
+                return host.clone();
+            }
+        }
+        let host = Self::probe(config, deep);
+        if host.answered() {
+            *PROBE_CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                Some((config.clone(), deep, Instant::now(), host.clone()));
+        }
+        host
+    }
+
+    /// Whether the probe found nothing missing that a retry could fix: every tool it
+    /// asked the runtime about answered.
+    fn answered(&self) -> bool {
+        self.runtime_ready != Some(false)
+    }
+
     /// Probes the programs on PATH. `deep` also asks the configured runtime `info`.
     pub(crate) fn probe(config: &IsolationConfig, deep: bool) -> Self {
         let mut host = Self {
@@ -628,6 +694,111 @@ pub(crate) fn status_with(
 mod tests {
     use super::*;
     use crate::config::{ContainerIsolationConfig, MicrovmConfig, UntrustedProfile};
+
+    #[test]
+    #[cfg(unix)]
+    fn a_timed_out_probe_takes_what_it_spawned_with_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "orbix-probe-tree-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("pid");
+        let mut process = crate::noninteractive_process::command("/bin/sh");
+        // A launcher that forks a helper and then hangs, as a microVM launcher does.
+        process.args([
+            "-c",
+            &format!("sleep 30 & echo $! > '{}'; wait", pid_file.display()),
+        ]);
+        let started = Instant::now();
+        let error = run_with_timeout(&mut process, Duration::from_millis(300)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "the timeout does not wait for the drain"
+        );
+        let helper: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let gone = Instant::now() + Duration::from_secs(3);
+        loop {
+            // SAFETY: `kill` with signal 0 only checks for the process.
+            let alive = unsafe { libc::kill(helper, 0) } == 0;
+            if !alive || Instant::now() > gone {
+                assert!(!alive, "the helper the launcher forked outlived it");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_program_that_leaves_its_pipes_open_does_not_hold_the_caller() {
+        let mut process = crate::noninteractive_process::command("/bin/sh");
+        // The program prints and exits at once, but a grandchild it left behind
+        // keeps its stdout open for six seconds.
+        process.args(["-c", "(sleep 6) & echo hi"]);
+        let started = Instant::now();
+        let output = run_with_timeout(&mut process, Duration::from_secs(20)).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "hi");
+    }
+
+    #[test]
+    fn one_probe_answers_a_burst_of_launches() {
+        // A config of this test's own, so no other launch shares the entry.
+        let config = IsolationConfig {
+            container: ContainerIsolationConfig {
+                image: format!(
+                    "cache-probe-{}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0)
+                ),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // When the probe kept for this config was taken.
+        let kept_at = || {
+            PROBE_CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_ref()
+                .filter(|(cached, _, _, _)| *cached == config)
+                .map(|(_, _, at, _)| *at)
+        };
+        let first = HostCapabilities::probed(&config, false);
+        let at = kept_at().expect("a probe that answered is kept");
+        let second = HostCapabilities::probed(&config, false);
+        assert_eq!(
+            kept_at(),
+            Some(at),
+            "the launch inside the burst reused the kept probe instead of asking again"
+        );
+        assert_eq!(first, second);
+        // A host that did not answer is never kept: a retry at once asks again.
+        let mut silent = host(true, true, true, Some(false));
+        assert!(!silent.answered());
+        silent.runtime_ready = None;
+        assert!(silent.answered());
+        silent.runtime_ready = Some(true);
+        assert!(silent.answered());
+    }
 
     fn config(image: &str) -> IsolationConfig {
         IsolationConfig {
