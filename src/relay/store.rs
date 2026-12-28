@@ -57,14 +57,31 @@ pub(crate) struct Invitation {
 }
 
 impl Device {
-    pub(crate) fn key(&self) -> DeviceKey {
-        DeviceKey::from_b64(&self.key).expect("a stored device key is 32 bytes in base64url")
+    /// The device's key, or `None` for a key no relay of this protocol wrote; a
+    /// file that reached the store that way never pairs.
+    pub(crate) fn key(&self) -> Option<DeviceKey> {
+        DeviceKey::from_b64(&self.key)
+    }
+
+    /// Whether the entry is one this relay wrote: a well-formed id and a key.
+    fn well_formed(&self) -> bool {
+        valid_id(&self.id) && self.key().is_some()
     }
 }
 
 impl Invitation {
-    pub(crate) fn key(&self) -> DeviceKey {
-        DeviceKey::from_b64(&self.key).expect("a stored invitation key is 32 bytes in base64url")
+    pub(crate) fn key(&self) -> Option<DeviceKey> {
+        DeviceKey::from_b64(&self.key)
+    }
+
+    /// The key as the pairing URL's fragment carries it: the stored text, which
+    /// is already the base64url the page reads.
+    pub(crate) fn key_b64(&self) -> &str {
+        &self.key
+    }
+
+    fn well_formed(&self) -> bool {
+        valid_id(&self.id) && self.key().is_some()
     }
 }
 
@@ -76,7 +93,9 @@ pub(crate) enum Pairing<'a> {
 }
 
 impl Pairing<'_> {
-    pub(crate) fn key(&self) -> DeviceKey {
+    /// The key the proof must answer for; `None` only for an entry that should
+    /// have been skipped on load.
+    pub(crate) fn key(&self) -> Option<DeviceKey> {
         match self {
             Pairing::Invitation(invitation) => invitation.key(),
             Pairing::Device(device) => device.key(),
@@ -173,12 +192,26 @@ impl Store {
                 if path.extension().is_none_or(|ext| ext != "json") {
                     continue;
                 }
+                // One truncated or corrupt file must not take the store down with
+                // it: every other device still pairs, and the file is named.
                 if slot == 0 {
-                    if let Some(device) = read_json::<Device>(&path) {
-                        self.devices.insert(device.id.clone(), device);
+                    match read_json::<Device>(&path) {
+                        Some(device) if device.well_formed() => {
+                            self.devices.insert(device.id.clone(), device);
+                        }
+                        _ => {
+                            tracing::warn!(path = %path.display(), "skipping an unreadable device file")
+                        }
                     }
-                } else if let Some(invitation) = read_json::<Invitation>(&path) {
-                    self.invitations.insert(invitation.id.clone(), invitation);
+                } else {
+                    match read_json::<Invitation>(&path) {
+                        Some(invitation) if invitation.well_formed() => {
+                            self.invitations.insert(invitation.id.clone(), invitation);
+                        }
+                        _ => {
+                            tracing::warn!(path = %path.display(), "skipping an unreadable invitation file")
+                        }
+                    }
                 }
             }
         }
@@ -229,13 +262,13 @@ impl Store {
         if let Some(invitation) = self
             .invitations
             .values()
-            .find(|i| i.key().pairing_token() == token)
+            .find(|i| i.key().is_some_and(|key| key.pairing_token() == token))
         {
             return Some(Pairing::Invitation(invitation));
         }
         self.devices
             .values()
-            .find(|d| d.key().pairing_token() == token)
+            .find(|d| d.key().is_some_and(|key| key.pairing_token() == token))
             .map(Pairing::Device)
     }
 
@@ -450,7 +483,7 @@ mod tests {
             store.create_invitation(600_000, 1).is_none(),
             "the slot is held"
         );
-        let token = invitation.key().pairing_token();
+        let token = invitation.key().unwrap().pairing_token();
         assert!(matches!(store.find(&token), Some(Pairing::Invitation(_))));
         // One millisecond before expiry it still pairs.
         clock.set(600_999);
@@ -473,7 +506,7 @@ mod tests {
         } = open();
         let mut store = store;
         let invitation = store.create_invitation(600_000, 8).unwrap();
-        let old_token = invitation.key().pairing_token();
+        let old_token = invitation.key().unwrap().pairing_token();
         let (device, fresh) = store
             .enroll(&invitation.id, DeviceKind::Link, "  laptop \n")
             .unwrap();
@@ -527,6 +560,68 @@ mod tests {
             .join(INVITATIONS_DIR)
             .join(format!("{}.json", pending.id))
             .exists());
+    }
+
+    /// A device file that is truncated or corrupt must not take the store down:
+    /// it is skipped, and every other device still pairs.
+    #[test]
+    fn an_unreadable_device_file_is_skipped_and_the_rest_still_pair() {
+        let Rig {
+            _dir,
+            dir,
+            store,
+            clock: _,
+        } = open();
+        let mut store = store;
+        let invitation = store.create_invitation(600_000, 8).unwrap();
+        let (device, key) = store
+            .enroll(&invitation.id, DeviceKind::Phone, "phone")
+            .unwrap();
+        let devices = dir.join(RELAY_DIR).join(DEVICES_DIR);
+        let invitation = store.create_invitation(600_000, 8).unwrap();
+        let (other, other_key) = store
+            .enroll(&invitation.id, DeviceKind::Link, "laptop")
+            .unwrap();
+        // A crash mid-write, or a bad edit: a truncated device, a file that is
+        // not JSON at all, and one whose key is not a key.
+        fs::write(
+            devices.join("truncated.json"),
+            "{\"id\":\"abc\",\"key\":\"A",
+        )
+        .unwrap();
+        fs::write(devices.join("garbage.json"), b"\0\0not json").unwrap();
+        fs::write(
+            devices.join("badkey.json"),
+            serde_json::to_vec(&Device {
+                id: "badkey012345".into(),
+                key: "not base64url".into(),
+                kind: DeviceKind::Link,
+                label: "x".into(),
+                created_ms: 1,
+                last_seen_ms: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        let reopened = Store::open(&dir, Clock::pinned(2_000)).unwrap();
+        let mut ids: Vec<String> = reopened.devices().map(|device| device.id.clone()).collect();
+        ids.sort();
+        let mut expected = vec![device.id.clone(), other.id.clone()];
+        expected.sort();
+        assert_eq!(ids, expected, "only the two well-formed devices");
+        let mut reopened = reopened;
+        assert!(matches!(
+            reopened.find(&key.pairing_token()),
+            Some(Pairing::Device(_))
+        ));
+        assert!(matches!(
+            reopened.find(&other_key.pairing_token()),
+            Some(Pairing::Device(_))
+        ));
+        assert!(reopened.find("not-a-token").is_none());
+        // The junk files stay where they are for the person to look at.
+        assert!(devices.join("garbage.json").exists());
     }
 
     #[test]

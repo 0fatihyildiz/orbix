@@ -417,7 +417,13 @@ impl Relay {
                 "no invitation or device has this token",
             );
         };
-        let key = pairing.key();
+        let Some(key) = pairing.key() else {
+            return Response::error(
+                401,
+                "unknown_pairing",
+                "no invitation or device has this token",
+            );
+        };
         let known_device = pairing.device_id().map(str::to_owned);
         let invitation = pairing.invitation_id().map(str::to_owned);
         let (bearer, _) = match state.sessions.prove(
@@ -737,7 +743,7 @@ impl Relay {
                         200,
                         &serde_json::json!({
                             "id": invitation.id,
-                            "key": invitation.key().to_b64(),
+                            "key": invitation.key_b64(),
                             "expires_ms": invitation.expires_ms,
                             "ttl_ms": ttl_ms,
                         }),
