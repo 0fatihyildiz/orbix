@@ -4376,7 +4376,9 @@ fn install_letta_does_not_publish_hook_when_settings_are_invalid() {
 
 #[test]
 fn letta_staged_install_can_restore_the_prior_file() {
-    let base = unique_base();
+    // A plain temporary directory: this test stages files only, so it holds no
+    // environment lock and must not clear the agents' configuration variables.
+    let base = unique_base_without_clearing_env();
     fs::create_dir_all(&base).unwrap();
     let target = base.join("settings.json");
     fs::write(&target, "old").unwrap();
