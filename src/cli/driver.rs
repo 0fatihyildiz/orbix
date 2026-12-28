@@ -52,7 +52,9 @@ pub(super) fn run_driver_command(args: &[String]) -> std::io::Result<i32> {
 }
 
 impl BridgeOptions {
-    fn parse(args: &[String]) -> Result<Self, String> {
+    /// The arguments of `orbix driver run` after `run`; pub(crate) so the
+    /// resume line a saved driver pane types can be checked against it.
+    pub(crate) fn parse(args: &[String]) -> Result<Self, String> {
         let mut kind = None;
         let mut tier = None;
         let mut model = None;

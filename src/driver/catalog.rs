@@ -193,8 +193,10 @@ impl DriverCapabilities {
     }
 }
 
-/// The resume line of a restored driver pane, as the deferred resume types it
-/// into the pane: the bridge with the saved session.
+/// The resume plan of a restored driver pane: the agent kind to resume, and
+/// the bridge line that does it, spelled as `orbix driver run` takes it (the
+/// deferred resume types that line into the pane with this server's
+/// injections, see `agent_resume_command`).
 pub(crate) fn resume_plan(
     kind: Agent,
     tier: DriverTier,
@@ -214,7 +216,7 @@ pub(crate) fn resume_plan(
             label.into(),
             "--tier".into(),
             tier.as_str().into(),
-            "--session".into(),
+            "--resume".into(),
             session_id.to_owned(),
         ],
         dedupe_key: format!("orbix:driver\0{}\0{session_id}", tier.as_str()),
@@ -397,6 +399,7 @@ mod tests {
     use std::ffi::OsString;
 
     use super::*;
+    use crate::driver::BridgeOptions;
 
     /// `<base>/bin/<program>`, an executable script, and the directory it is in.
     fn bin_with(base: &Path, program: &str) -> PathBuf {
@@ -666,22 +669,18 @@ mod tests {
     }
 
     #[test]
-    fn resume_plan_spells_the_bridge_line() {
+    fn resume_plan_spells_a_line_the_bridge_accepts() {
         let plan = resume_plan(Agent::Claude, DriverTier::Acp, "s-1").unwrap();
         assert_eq!(
             plan.argv,
-            vec![
-                "orbix",
-                "driver",
-                "run",
-                "--kind",
-                "claude",
-                "--tier",
-                "acp",
-                "--session",
-                "s-1"
-            ]
+            vec!["orbix", "driver", "run", "--kind", "claude", "--tier", "acp", "--resume", "s-1"]
         );
+        // The line is the bridge's own: its parser takes it and resumes the session.
+        let options =
+            BridgeOptions::parse(&plan.argv[3..]).expect("the bridge accepts its resume line");
+        assert_eq!(options.kind, Agent::Claude);
+        assert_eq!(options.tier, DriverTier::Acp);
+        assert_eq!(options.session.as_deref(), Some("s-1"));
         assert_eq!(plan.dedupe_key, "orbix:driver\0acp\0s-1");
         assert!(resume_plan(Agent::Claude, DriverTier::Pty, "s-1").is_none());
     }
