@@ -1750,11 +1750,18 @@ impl AppState {
         }
         let launch_failed = matches!(
             event,
-            crate::driver::DriverEvent::Closed { after_ready: false }
+            crate::driver::DriverEvent::Closed {
+                after_ready: false,
+                ..
+            }
         );
+        let reason = match event {
+            crate::driver::DriverEvent::Closed { reason, .. } => reason.as_deref(),
+            _ => None,
+        };
         let update = self.update_terminal_state(pane_id, |terminal| {
             if launch_failed {
-                terminal.driver_launch_failed()
+                terminal.driver_launch_failed(reason)
             } else {
                 terminal.apply_driver_event(event)
             }

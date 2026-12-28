@@ -208,6 +208,21 @@ pub struct DriverState {
     pub cost: Option<crate::api::schema::DriverCost>,
     /// The permission request the agent is waiting to have answered.
     pub permission: Option<DriverPermission>,
+    /// The record came back from a saved session, not from a launch in this
+    /// server: its session id is what a restart resumes, so a bridge that
+    /// fails to come up again does not drop it.
+    pub restored: bool,
+}
+
+impl DriverState {
+    /// Whether the pane runs over a control channel: only such a launch has a
+    /// bridge whose early exit can fail it.
+    pub fn is_structured(&self) -> bool {
+        matches!(
+            self.tier,
+            crate::driver::DriverTier::Acp | crate::driver::DriverTier::Native
+        )
+    }
 }
 
 /// A permission request the agent made over its protocol.
@@ -2591,6 +2606,7 @@ impl TerminalState {
             connected: false,
             cost: None,
             permission: None,
+            restored: false,
         });
     }
 
@@ -2689,12 +2705,36 @@ impl TerminalState {
             connected: false,
             cost: None,
             permission: None,
+            restored: true,
         });
     }
 
     /// A structured launch that never reached its first state: the bridge
-    /// exited, so the name and the driver record go and the pane is a shell.
-    pub fn driver_launch_failed(&mut self) -> Option<TerminalStateMutation> {
+    /// exited. A launch in this server leaves nothing behind: the name and the
+    /// driver record go and the pane is a shell. A restored pane keeps its
+    /// agent and the saved session the next start resumes again, and reports
+    /// `reason` as its `restore_error`. A terminal launch has no bridge, so
+    /// the report is a stale one for the structured launch it replaced.
+    pub fn driver_launch_failed(&mut self, reason: Option<&str>) -> Option<TerminalStateMutation> {
+        if !self
+            .driver
+            .as_ref()
+            .is_some_and(|driver| driver.is_structured())
+        {
+            return None;
+        }
+        if self.driver.as_ref().is_some_and(|driver| driver.restored) {
+            self.restore_error = Some(format!(
+                "The agent's driver could not be started again: {}. Its saved session is kept: restart Orbix to resume it, or start the agent afresh.",
+                reason.unwrap_or("the bridge exited before its first report")
+            ));
+            let driver = self.driver.as_mut()?;
+            driver.connected = false;
+            driver.state = AgentState::Unknown;
+            driver.permission = None;
+            self.revision = self.revision.wrapping_add(1);
+            return None;
+        }
         let now = Instant::now();
         let previous_agent_label = self.effective_agent_label().map(str::to_string);
         let previous_known_agent = self.effective_known_agent();
@@ -2942,6 +2982,66 @@ mod tests {
             .join(name)
             .display()
             .to_string()
+    }
+
+    #[test]
+    fn a_failed_structured_launch_leaves_a_fresh_pane_a_shell() {
+        let mut terminal = test_terminal();
+        terminal.restore_managed_agent("worker".into(), Agent::Claude);
+        terminal.begin_driver(Agent::Claude, crate::driver::DriverTier::Acp);
+        let mutation = terminal
+            .driver_launch_failed(Some("the bridge exited"))
+            .unwrap();
+        assert!(mutation.agent_released);
+        assert!(terminal.driver.is_none());
+        assert!(terminal.agent_name.is_none());
+        assert!(terminal.restore_error.is_none());
+    }
+
+    #[test]
+    fn a_failed_relaunch_keeps_a_restored_panes_session_and_reports_why() {
+        let mut terminal = test_terminal();
+        terminal.restore_managed_agent("worker".into(), Agent::Claude);
+        terminal.restore_driver(
+            Agent::Claude,
+            crate::driver::DriverTier::Acp,
+            "sess-1".into(),
+        );
+        assert!(terminal.driver_launch_failed(None).is_none());
+        let driver = terminal.driver.as_ref().expect("the saved session is kept");
+        assert!(driver.restored && !driver.connected);
+        assert_eq!(driver.session_id.as_deref(), Some("sess-1"));
+        assert_eq!(terminal.agent_name.as_deref(), Some("worker"));
+        let error = terminal.restore_error.clone().unwrap();
+        assert!(
+            error.contains("the bridge exited before its first report"),
+            "{error}"
+        );
+        assert!(terminal.revision > 0, "the pane reports the change");
+        assert!(terminal
+            .driver_launch_failed(Some("resume_unsupported: no loadSession"))
+            .is_none());
+        assert!(
+            terminal
+                .restore_error
+                .as_deref()
+                .is_some_and(|error| { error.contains("resume_unsupported: no loadSession") }),
+            "{:?}",
+            terminal.restore_error
+        );
+    }
+
+    #[test]
+    fn a_launch_failure_report_for_a_terminal_launch_changes_nothing() {
+        let mut terminal = test_terminal();
+        terminal.restore_managed_agent("worker".into(), Agent::Claude);
+        terminal.begin_driver(Agent::Claude, crate::driver::DriverTier::Pty);
+        // The stale report of the structured launch the terminal agent replaced.
+        assert!(terminal.driver_launch_failed(None).is_none());
+        assert!(terminal.driver_launch_failed(None).is_none());
+        assert_eq!(terminal.agent_name.as_deref(), Some("worker"));
+        assert!(terminal.driver.is_some());
+        assert!(terminal.restore_error.is_none());
     }
 
     fn anchor_full_lifecycle_session(

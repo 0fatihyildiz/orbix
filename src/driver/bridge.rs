@@ -274,8 +274,11 @@ fn pump_control(stream: LocalStream, tx: mpsc::Sender<Event>) {
                     }
                 }
                 Ok(Ok(None)) => break,
-                // A line over the bound is dropped; the channel stays usable.
-                Ok(Err(_)) => continue,
+                Ok(Err(_)) => {
+                    // A line over the bound is dropped whole; the channel stays usable.
+                    tracing::warn!("dropped an over-long line from the server");
+                    continue;
+                }
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }

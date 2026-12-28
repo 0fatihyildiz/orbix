@@ -40,8 +40,11 @@ pub(crate) struct BridgeOptions {
     pub args: Vec<String>,
 }
 
-/// Longest line either side reads; a bridge that sends more is dropped.
+/// Longest line either side reads; a longer one is dropped whole, up to its
+/// newline, and reported as [`InvalidMessage::TooLong`].
 pub(crate) const MAX_CONTROL_LINE_BYTES: usize = 1024 * 1024;
+/// How much of a dropped over-long line is discarded per read.
+const DISCARD_CHUNK_BYTES: u64 = 64 * 1024;
 /// Longest prompt the bridge accepts in one message.
 #[cfg(unix)]
 pub(crate) const MAX_PROMPT_BYTES: usize = 256 * 1024;
@@ -152,9 +155,11 @@ pub(crate) enum DriverEvent {
         message: String,
     },
     /// The control channel closed. `after_ready` is `false` when that ended
-    /// a launch that never reached its first state.
+    /// a launch that never reached its first state, and `reason` then says
+    /// why, as the pane's `restore_error` reports it.
     Closed {
         after_ready: bool,
+        reason: Option<String>,
     },
 }
 
@@ -273,7 +278,10 @@ pub(crate) fn validate_incoming(message: BridgeMessage) -> Result<BridgeMessage,
 }
 
 /// Reads one line of at most [`MAX_CONTROL_LINE_BYTES`] from `reader`,
-/// skipping blank lines; `None` is the closed channel.
+/// skipping blank lines; `None` is the closed channel. A longer line is
+/// dropped whole: the rest of it is read up to and including its newline, so
+/// nothing of it is parsed as a fresh line, and [`InvalidMessage::TooLong`]
+/// is returned once for it.
 pub(crate) fn read_line(
     reader: &mut impl std::io::BufRead,
 ) -> std::io::Result<Result<Option<String>, InvalidMessage>> {
@@ -285,6 +293,9 @@ pub(crate) fn read_line(
             return Ok(Ok(None));
         }
         if line.len() > MAX_CONTROL_LINE_BYTES {
+            if !line.ends_with(b"\n") {
+                discard_rest_of_line(reader)?;
+            }
             return Ok(Err(InvalidMessage::TooLong));
         }
         while matches!(line.last(), Some(b'\n' | b'\r')) {
@@ -293,6 +304,19 @@ pub(crate) fn read_line(
         let text = String::from_utf8_lossy(&line).into_owned();
         if !text.is_empty() {
             return Ok(Ok(Some(text)));
+        }
+    }
+}
+
+/// Reads and discards the rest of a line that [`read_line`] cut off, through
+/// its newline or the end of the channel, a bounded chunk at a time.
+fn discard_rest_of_line(reader: &mut impl std::io::BufRead) -> std::io::Result<()> {
+    loop {
+        let mut chunk = Vec::new();
+        let read =
+            std::io::Read::take(&mut *reader, DISCARD_CHUNK_BYTES).read_until(b'\n', &mut chunk)?;
+        if read == 0 || chunk.ends_with(b"\n") {
+            return Ok(());
         }
     }
 }
@@ -444,11 +468,22 @@ mod tests {
         assert_eq!(read_line(&mut reader).unwrap(), Ok(Some("a".into())));
         assert_eq!(read_line(&mut reader).unwrap(), Ok(Some("b".into())));
         assert_eq!(read_line(&mut reader).unwrap(), Ok(None));
-        let long = vec![b'x'; MAX_CONTROL_LINE_BYTES + 1];
-        let mut reader = std::io::Cursor::new(long);
+        let mut over_long = vec![b'x'; MAX_CONTROL_LINE_BYTES + 1];
+        over_long.extend_from_slice(b"tail of the same line\nnext\n");
+        let mut reader = std::io::Cursor::new(over_long);
         assert_eq!(
             read_line(&mut reader).unwrap(),
             Err(InvalidMessage::TooLong)
         );
+        // The rest of the over-long line went with it; what follows is a fresh line.
+        assert_eq!(read_line(&mut reader).unwrap(), Ok(Some("next".into())));
+        assert_eq!(read_line(&mut reader).unwrap(), Ok(None));
+        // An over-long line that is cut by the end of the channel is dropped once.
+        let mut reader = std::io::Cursor::new(vec![b'x'; MAX_CONTROL_LINE_BYTES + 1]);
+        assert_eq!(
+            read_line(&mut reader).unwrap(),
+            Err(InvalidMessage::TooLong)
+        );
+        assert_eq!(read_line(&mut reader).unwrap(), Ok(None));
     }
 }
