@@ -1,9 +1,12 @@
+#[cfg(unix)]
 use std::cell::RefCell;
+#[cfg(unix)]
 use std::collections::BTreeMap;
 
 use time::{Month, Time};
 
 use super::*;
+#[cfg(unix)]
 use crate::night::util::testutil::TempDir;
 
 fn at(hour: u8, minute: u8) -> OffsetDateTime {
@@ -19,6 +22,7 @@ fn at(hour: u8, minute: u8) -> OffsetDateTime {
 
 /// A machine in memory: a temp home with files, a crontab, and the programs it
 /// is told it has.
+#[cfg(unix)]
 struct FakeHost {
     temp: TempDir,
     files: RefCell<BTreeMap<PathBuf, String>>,
@@ -27,6 +31,7 @@ struct FakeHost {
     calls: RefCell<Vec<String>>,
 }
 
+#[cfg(unix)]
 impl FakeHost {
     fn new(programs: &'static [&'static str], crontab: &str) -> Self {
         FakeHost {
@@ -47,6 +52,7 @@ impl FakeHost {
     }
 }
 
+#[cfg(unix)]
 impl Host for FakeHost {
     fn home(&self) -> PathBuf {
         self.temp.path().to_path_buf()

@@ -677,6 +677,7 @@ mod tests {
 
     use super::*;
     use crate::night::agents;
+    #[cfg(unix)]
     use crate::night::clock::ManualClock;
     use crate::night::util::testutil::TempDir;
 

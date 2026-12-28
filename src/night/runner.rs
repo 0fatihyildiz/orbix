@@ -246,11 +246,15 @@ pub(crate) fn terminate(child: &mut std::process::Child) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use time::{Month, Time};
 
+    #[cfg(unix)]
     use super::*;
+    #[cfg(unix)]
     use crate::night::util::testutil::TempDir;
 
+    #[cfg(unix)]
     fn at(hour: u8, minute: u8) -> OffsetDateTime {
         OffsetDateTime::UNIX_EPOCH
             .replace_year(2026)
@@ -262,11 +266,13 @@ mod tests {
             .replace_time(Time::from_hms(hour, minute, 0).unwrap())
     }
 
+    #[cfg(unix)]
     fn sh(script: &str) -> Agent {
         Agent::for_test("sh", &["sh", "-c", script, "sh", "{prompt}"])
     }
 
     /// `sh -c script sh prompt`: the prompt is `$1`, so a script reads it from there.
+    #[cfg(unix)]
     fn run(
         script: &str,
         prompt: &str,

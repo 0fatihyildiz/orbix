@@ -12,6 +12,7 @@ pub(crate) struct Awake {
     helper: Option<Child>,
     // kept for its Drop, which gives the requirement back
     #[cfg(windows)]
+    #[allow(dead_code)]
     hold: Option<Hold>,
 }
 

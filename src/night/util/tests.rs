@@ -1,9 +1,13 @@
+#[cfg(unix)]
 use std::io::Write as _;
+#[cfg(unix)]
 use std::process::Command;
 
 use time::OffsetDateTime;
 
-use super::testutil::{fake_bin, TempDir};
+#[cfg(unix)]
+use super::testutil::fake_bin;
+use super::testutil::TempDir;
 use super::*;
 
 fn at(hour: u8, minute: u8) -> OffsetDateTime {

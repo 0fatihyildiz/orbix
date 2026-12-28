@@ -226,11 +226,14 @@ pub(crate) fn todo_text(line: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use time::{Month, OffsetDateTime};
 
     use super::*;
+    #[cfg(unix)]
     use crate::night::util::testutil::TempDir;
 
+    #[cfg(unix)]
     fn at() -> OffsetDateTime {
         OffsetDateTime::UNIX_EPOCH
             .replace_year(2026)
@@ -241,6 +244,7 @@ mod tests {
             .unwrap()
     }
 
+    #[cfg(unix)]
     fn ctx<'a>(root: &'a TempDir, sources: &'a crate::config::NightSourcesConfig) -> Context<'a> {
         Context {
             sources,

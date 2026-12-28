@@ -424,6 +424,7 @@ pub(crate) mod testutil {
     }
 
     /// A program on PATH for one test: an executable script in a fresh bin folder.
+    #[cfg(unix)]
     pub(crate) fn fake_bin(name: &str, body: &str) -> (TempDir, PathBuf) {
         let dir = TempDir::new("bin");
         #[cfg(unix)]

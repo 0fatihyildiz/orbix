@@ -103,6 +103,7 @@ pub(crate) fn now(cfg: &NightConfig) -> Vec<StatusRow> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use time::{Month, Time};
 
     use super::*;

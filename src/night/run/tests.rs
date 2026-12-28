@@ -88,6 +88,7 @@ fn config(notes: Option<&Path>) -> NightConfig {
 }
 
 /// A folder holding one note with two ideas, so the picker has candidates.
+#[cfg(unix)]
 fn notes(root: &TempDir) -> PathBuf {
     let notes = root.path().join("notes");
     std::fs::create_dir_all(&notes).unwrap();
@@ -99,6 +100,7 @@ fn notes(root: &TempDir) -> PathBuf {
     notes
 }
 
+#[cfg(unix)]
 fn kinds(dir: &Path) -> Vec<(String, String, String)> {
     events::read(&dir.join("events.jsonl"))
         .into_iter()
