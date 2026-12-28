@@ -572,7 +572,7 @@ claude = "on"
 
 ## スクロールバックと録画
 
-Orbix はペインのプログラムが書き込んだ全バイトをサーバー側のリングに保持するため、`orbix pane read <pane> --since <offset>` と `pane.scrollback` メソッドはクライアントが接続していなくても生の出力を返せます。
+Orbix はペインのプログラムが書き込んだ全バイトをサーバー側のリングに保持するため、`orbix pane read <pane> --since <offset>` と `pane.read` メソッドはクライアントが接続していなくても生の出力を返せます。
 
 ```toml
 [scrollback]

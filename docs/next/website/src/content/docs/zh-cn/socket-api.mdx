@@ -107,26 +107,26 @@ orbix pane read w1:p2 --source recent --lines 50
 
 | 领域 | 方法 |
 | --- | --- |
-| 服务器 | `ping`、`server.stop`、`server.reload_config`、`server.agent_manifests`、`server.reload_agent_manifests` |
+| 服务器 | `ping`、`server.stop`、`server.reload_config`、`server.agent_manifests`、`server.reload_agent_manifests`、`server.live_handoff`、`server.ssh_agent.register` |
 | 通知 | `notification.show` |
-| 客户端 | `client.window_title.set`、`client.window_title.clear` |
+| 客户端 | `client.window_title.set`、`client.window_title.clear`、`command.invoke` |
 | 会话 | `session.snapshot` |
 | 工作区 | `workspace.create`、`workspace.list`、`workspace.get`、`workspace.focus`、`workspace.rename`、`workspace.move`、`workspace.move_block`、`workspace.report_metadata`、`workspace.close` |
-| Worktree | `worktree.list`、`worktree.create`、`worktree.open`、`worktree.remove` |
+| Worktree | `worktree.list`、`worktree.create`、`worktree.open`、`worktree.remove`、`worktree.prune` |
 | 标签页 | `tab.create`、`tab.list`、`tab.get`、`tab.focus`、`tab.rename`、`tab.move`、`tab.close` |
-| 窗格 | `pane.split`、`pane.swap`、`pane.move`、`pane.zoom`、`pane.layout`、`pane.process_info`、`pane.neighbor`、`pane.edges`、`pane.focus_direction`、`pane.resize`、`pane.list`、`pane.current`、`pane.get`、`pane.rename`、`pane.send_text`、`pane.send_keys`、`pane.send_input`、`pane.read`、`pane.report_agent`、`pane.report_agent_session`、`pane.report_metadata`、`pane.clear_agent_authority`、`pane.release_agent`、`pane.close`、`pane.wait_for_output`, `pane.resume`, `pane.scrollback`, `pane.mouse.set` |
+| 窗格 | `pane.split`、`pane.swap`、`pane.move`、`pane.zoom`、`pane.layout`、`pane.process_info`、`pane.neighbor`、`pane.edges`、`pane.focus_direction`、`pane.resize`、`pane.list`、`pane.current`、`pane.get`、`pane.rename`、`pane.input.set`、`pane.send_text`、`pane.send_keys`、`pane.send_input`、`pane.read`、`pane.report_agent`、`pane.report_agent_session`、`pane.report_metadata`、`pane.clear_agent_authority`、`pane.release_agent`、`pane.close`、`pane.wait_for_output`, `pane.resume`, `pane.scrollback`, `pane.mouse.set`、`pane.focus`、`pane.clear`、`pane.scroll`、`pane.edit_scrollback`、`pane.copy_motion`、`pane.copy_search`、`pane.selection.read`、`pane.link.activate`、`pane.link.resolve` |
 | 弹窗 | `popup.close` |
 | 录制 | `record.start`、`record.stop`、`record.status` |
 | 布局 | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
-| 智能体 | `agent.list`、`agent.kinds`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.interrupt`、`agent.wait`、`agent.send`、`agent.broadcast`、`agent.inbox`、`agent.mail_take`、`agent.rename`、`agent.tag`、`agent.focus`、`agent.start`、`agent.spawn`、`agent.view.set`、`agent.view.clear` |
+| 智能体 | `agent.list`、`agent.kinds`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.interrupt`、`agent.wait`、`agent.send`、`agent.broadcast`、`agent.inbox`、`agent.mail_take`、`agent.rename`、`agent.tag`、`agent.focus`、`agent.start`、`agent.spawn`、`agent.view.set`、`agent.view.clear`、`agent.slots` |
 | 审批 | `approvals.list`、`approvals.answer` |
 | 事件 | `events.subscribe`、`events.wait` |
-| 集成 | `integration.install`、`integration.uninstall` |
+| 集成 | `integration.install`、`integration.uninstall`、`integration.list` |
 | 插件 | `plugin.link`、`plugin.list`、`plugin.unlink`、`plugin.enable`、`plugin.disable`、`plugin.action.list`、`plugin.action.invoke`、`plugin.log.list`、`plugin.pane.open`、`plugin.pane.focus`、`plugin.pane.close` |
 | 令牌 | `token.create`、`token.list`、`token.revoke` |
 | 账本 | `ledger.add`、`ledger.list`、`ledger.summary` |
 | OpenTelemetry | `otel.status` |
-| 编排（fan-out） | `orchestrate.fanout` |
+| 编排 | `orchestrate.run`、`orchestrate.fanout`、`orchestrate.status`、`orchestrate.stop` |
 | 任务 | `task.add`、`task.list`、`task.claim`、`task.done`、`task.release` |
 | 预留 | `reserve.create`、`reserve.list`、`reserve.release` |
 

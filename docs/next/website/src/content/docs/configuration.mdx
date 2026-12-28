@@ -576,7 +576,7 @@ Search the [Config reference](/docs/config-reference/) for scrollback limits, ne
 
 ## Scrollback and recording
 
-Orbix keeps every byte a pane's program writes in a server-side ring, so `orbix pane read <pane> --since <offset>` and the `pane.scrollback` method return raw output with no client attached.
+Orbix keeps every byte a pane's program writes in a server-side ring, so `orbix pane read <pane> --since <offset>` (`pane.read` with `since`) return raw output with no client attached.
 
 ```toml
 [scrollback]

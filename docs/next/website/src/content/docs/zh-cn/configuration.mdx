@@ -572,7 +572,7 @@ claude = "on"
 
 ## 回滚缓冲与录制
 
-Orbix 把窗格程序写入的每个字节保存在服务器端的环形缓冲区中，因此 `orbix pane read <pane> --since <offset>` 和 `pane.scrollback` 方法在没有客户端连接时也能返回原始输出。
+Orbix 把窗格程序写入的每个字节保存在服务器端的环形缓冲区中，因此 `orbix pane read <pane> --since <offset>` 和 `pane.read` 方法在没有客户端连接时也能返回原始输出。
 
 ```toml
 [scrollback]
