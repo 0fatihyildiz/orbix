@@ -38,6 +38,9 @@
 - **面向智能体的契约**——`orbix api describe <method>` 直接从二进制打印任意方法的契约，歧义的智能体名以退出码 3 返回 `candidates`，团队在服务器重启后保留，`orbix shim install` 让为 tmux 编写的工具直接驱动 orbix（`orbix tmux`）。参见[CLI 参考](docs/next/website/src/content/docs/zh-cn/cli-reference.mdx)。
 - **审批收件箱**——`prefix+a` 列出所有机器上被阻塞的智能体，`y`/`n` 用该 kind 自身的按键回答，`[approvals.policy]` 自动回答已分类的对话框，每次回答记一行日志。参见[CLI 参考](docs/next/website/src/content/docs/zh-cn/cli-reference.mdx#agents)。
 - **能送达忙碌智能体的邮件**——`agent send --mode hook|steer` 通过 Claude Code 接收方自己的 hook 以带围栏的不可信内容投递；`pane read --since <offset>` 按字节游标轮询原始输出，`orbix record` 把窗格录成 asciicast。参见[CLI 参考](docs/next/website/src/content/docs/zh-cn/cli-reference.mdx)。
+- **结构化驱动器**——`agent spawn --driver auto|acp|native|pty` 通过协议驱动智能体（Claude Code、Codex、Gemini 的 ACP 适配器；Claude 的原生 stream-json），在窗格内的桥接进程上传递提示词、`agent interrupt`、以智能体自身选项回答的审批（`approvals answer --option`）以及会话恢复；终端界面始终是兜底。参见[智能体](docs/next/website/src/content/docs/zh-cn/agents.mdx)。
+- **成本账本与预算**——智能体报告的每笔成本都写入一条哈希链账本（`orbix ledger list|summary|verify`）；`orchestrate run`、`agent spawn`、`fanout` 和 `night run` 上的 `--max-cost` 在超支后关闭该任务的窗格并记录 `budget.exceeded`；触发速率限制的智能体会停驻到 `reset_at`（`--park-max`）；OpenTelemetry 导出在设置 `[otel] endpoint` 前始终关闭（`orbix otel status`）。参见[CLI 参考](docs/next/website/src/content/docs/zh-cn/cli-reference.mdx)。
+- **共享任务、预留与扇出**——`orbix task add|claim|done`、`orbix reserve <paths>`（报告冲突而从不阻塞），以及 `orbix fanout --count N --prompt TEXT` 用一个提示词启动 N 个工作进程，作为一个运行由 `orchestrate stop` 精确关闭。参见[智能体编排](docs/next/website/src/content/docs/zh-cn/orchestration.mdx)。
 - **可查的性能数据**——每次发布附带渲染扩展、api 延迟和空闲 cpu 的实测数据及其测量硬件：[性能](docs/next/website/src/content/docs/zh-cn/performance.mdx)。
 - **键盘和鼠标都是一等公民**——tmux 风格的前缀键，*以及*点击、拖动、分割；默认值在 tmux 内同样可用，全屏程序退出后自动清理。按当下的场景选择，而不是被工具锁死。
 - **插件**——扩展窗格和工作流。

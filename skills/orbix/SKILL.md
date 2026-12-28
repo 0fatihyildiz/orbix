@@ -138,6 +138,8 @@ orbix agent start reviewer --kind codex --slot <name> --env NAME[=VALUE] --pane 
 
 A successful `agent start` returns only after Orbix detects the expected agent in the same pane and considers it ready for interactive input. If the agent is blocked during startup, the command returns `agent_not_ready` immediately but keeps the name available for `agent read` and `agent send-keys`. Wait until the agent becomes idle before prompting it. Startup defaults to a 30-second timeout.
 
+`--driver auto|acp|native|pty` picks how the agent talks to Orbix. `pty` (the `agent start` default) runs the kind's own terminal UI with keystrokes and screen detection. `acp` runs the kind's Agent Client Protocol adapter and `native` runs Claude Code's `stream-json` mode, each behind an in-pane bridge (`orbix driver run`) that renders the conversation and relays prompts, permission requests, and interrupts; only `claude`, `codex`, and `gemini` have an ACP adapter and only `claude` a native one. `auto` (the `agent spawn` default) takes `acp` when `agent kinds` lists an ACP command whose program is installed, else `native` on the same terms, else `pty`, so a default spawn never downloads an adapter. The tier is the `driver` object of `agent get` (`tier`, `session_id`, `capabilities`). Over a structured driver `agent prompt` and `agent send` deliver one user turn, `agent read` returns the rendered transcript, `agent interrupt <target>` cancels the turn, and a permission request the agent makes lands in `approvals list` with the agent's own `options`; answer it with `approvals answer <target> --option ID` (or `--yes`/`--no`). A kind without the tier you asked for, or without its program on `PATH`, answers `driver_unavailable` and nothing is left running. Windows has no structured drivers.
+
 Submit work through the agent surface:
 
 ```bash
@@ -179,17 +181,36 @@ If a wait fails or returns `blocked`, inspect `agent get` and `agent read` befor
 Use `agent spawn` to start a worker in one step (split, start, optional team tag, optional prompt). `--slot NAME` and `--env NAME[=VALUE]` work as on `agent start`. Workers you spawn are restricted by the grants you give them with `--grants` (a subset of your own), and every spawn, message, and close is recorded in the audit journal that `orbix audit tail` prints and `orbix audit verify` checks. Use `agent send` to message one agent or team, `agent inbox` to read replies, `agent broadcast` for every agent or team, `agent tag` to group agents, and `orchestrate run` for several workers described by a plan file. Use the split/start/prompt steps above when the user asks for a specific pane or a shell that is not an agent.
 
 ```bash
-orbix agent spawn <name> --kind <kind> [--model <model>] [--slot <name>] [--env NAME[=VALUE]] [--grants read,write,...] [--pane <id>] [--cwd <dir>] [--direction right|down] [--tab <id>] [--focus] [--team <team>] [--prompt <text>] [--wait] [--timeout <ms>] [-- <agent-args...>]
+orbix agent spawn <name> --kind <kind> [--model <model>] [--driver auto|acp|native|pty] [--max-cost USD] [--slot <name>] [--env NAME[=VALUE]] [--grants read,write,...] [--pane <id>] [--cwd <dir>] [--direction right|down] [--tab <id>] [--focus] [--team <team>] [--prompt <text>] [--wait] [--timeout <ms>] [-- <agent-args...>]
+orbix agent interrupt <target>
 orbix agent kinds [--json]
 orbix agent send <to> "<message>" [--team] [--mode queue|hook|steer] [--no-inject] [--interrupt] [--wait] [--timeout <ms>]
 orbix agent inbox [--all] [--wait] [--timeout <ms>] [--json]
 orbix agent broadcast "<message>" [--team <team>] [--no-inject] [--interrupt]
 orbix agent tag <target> --team <team>
 orbix agent tag <target> --clear
-orbix orchestrate run <plan.json|-> [--no-wait] [--timeout <ms>]
+orbix orchestrate run <plan.json|-> [--no-wait] [--timeout <ms>] [--max-cost USD] [--park-max DURATION]
 orbix orchestrate status <run-id>
 orbix orchestrate stop <run-id>
+orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--driver auto|acp|native|pty] [--max-cost USD] [--park-max DURATION] [--no-wait] [--timeout MS] [--json]
+orbix task add <TITLE> [--notes TEXT] [--priority N]
+orbix task list [--status open|claimed|done|all] [--json]
+orbix task claim <ID> [--agent NAME]
+orbix task done <ID> [--summary TEXT]
+orbix task release <ID>
+orbix reserve <FILE>... [--agent NAME] [--task ID] [--ttl DURATION] [--json]
+orbix reserve release <FILE>... [--json]
+orbix ledger list [--task T] [--pane P] [--kind K] [--model M] [--since DATE] [--json]
+orbix ledger summary [--by task|kind|model|day|pane] [--since DATE] [--json]
 ```
+
+`orbix fanout` starts N workers on one prompt as one ordinary run: workers are named `fan-<run>-1..N`, each gets the same prompt after a preamble that tells it to divide the work with `orbix task claim` and `orbix reserve`, and `orchestrate status|stop <run>` report or close exactly those workers. `--kind` defaults to `pi`; `--task-file PLAN.json` adds a JSON array of `{title, notes?, priority?}` with `task add` first. It exits 1 with `orchestrate_invalid_plan` for `--count 0` or an empty prompt.
+
+Agents sharing one repository coordinate through `orbix task` and `orbix reserve`: the list belongs to the repository of the working directory (every worktree sees the same list), `task claim <ID>` is atomic (`task_already_claimed` names the holder; pick another task), and `orbix reserve <paths>` records the files you are about to change so another worker gets `reservation_conflict` with `error.conflicts[]` instead of a clobbered file; a conflict reserves nothing, so choose another path and never wait. Run `orbix task done <ID> --summary TEXT` when your part is finished. The holder is derived from the caller's pane, so run these commands from your own pane. Claims and reservations are coordination hints inside the user account, not locks.
+
+Every cost an agent reports lands in one hash-chained ledger (`orbix ledger list`, `orbix ledger summary [--by task|kind|model|day|pane]`, `orbix ledger verify`): Claude Code's `Stop` hook and a structured driver's usage report post it automatically, and `orbix ledger add --cost USD [--task T]` records anything else. `--max-cost USD` on `orchestrate run`, `agent spawn`, `fanout`, and `night run` caps what the task's panes may spend before Orbix closes them (`[budgets] default_max_cost` applies when omitted); the run then reads `budget_exceeded` and a `budget.exceeded` line is journaled every time.
+
+An agent that hits a usage limit is `blocked` with `blocked_reason: rate_limited` and a `reset_at`; `agent wait`, `agent prompt --wait`, and `orchestrate run` park until then, bounded by `--park-max DURATION` (default 4h, `0` parks not at all), and `agent prompt` on a rate-limited agent answers `agent_rate_limited` with the ETA. OpenTelemetry export is off until `[otel] endpoint` is set: `orbix otel status` shows the configuration and counters.
 
 `<to>` is a live agent name, the pane id hosting an agent, or `user` (stored only, `delivery: "inbox"`, response `agent` is `null`). Agent and team names match `[a-z][a-z0-9_-]{0,31}`. `--model` is appended as the kind's native model flag (any non-empty value; `mastracode` has none and fails with `agent_model_unsupported`). `--tab` cannot be combined with `--pane`. Spawn splits next to the caller pane, uses its cwd, and never takes focus without `--focus`. Native agent arguments go after `--`.
 
@@ -215,7 +236,7 @@ A plan file has `workers` (unique `name`, `kind`, non-empty `task`; optional `mo
 
 Blocked agents wait in the approvals queue: `orbix approvals list --json` returns every `blocked` agent with its name, pane id, kind, model, team, workspace, cwd, and an `excerpt` of its dialog, and `orbix approvals wait --timeout <ms>` blocks until one exists (`timeout` otherwise).
 
-`orbix approvals answer <target> --keys <keys>` sends keys in the `agent send-keys` vocabulary after re-checking that the target is still `blocked`; `--text <text>` types the text and presses `enter`. Detection reports only that an agent is blocked, never which key approves: read the excerpt and ask the user before answering a blocked agent unless they asked for batch.
+`orbix approvals answer <target> --keys <keys>` sends keys in the `agent send-keys` vocabulary after re-checking that the target is still `blocked`; `--text <text>` types the text and presses `enter`. A structured driver's permission request carries `options` instead and is answered with `--option ID`, `--yes`, or `--no`; `--keys` on it exits 1 with `approval_answer_unsupported`. Detection reports only that an agent is blocked, never which key approves: read the excerpt and ask the user before answering a blocked agent unless they asked for batch.
 
 `approvals answer --all` sends the same input to every blocked agent (narrowed by `--workspace`/`--team`) and needs an explicit `--keys` or `--text`; it exits 0 with `count` and per-target `results` even when a target fails.
 
