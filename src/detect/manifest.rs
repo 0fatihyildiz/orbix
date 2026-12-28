@@ -1597,4 +1597,4 @@ fn line_start_offset(content: &str, lines: &[&str], index: usize) -> usize {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

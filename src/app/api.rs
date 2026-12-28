@@ -1860,47 +1860,52 @@ mod tests {
 
     #[tokio::test]
     async fn agent_explain_evaluates_with_server_manifest_cache() {
-        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
-        let mut app = App::new(
-            &crate::config::Config::default(),
-            crate::app::AppPolicy::TEST,
-            None,
-            api_rx,
-            crate::api::EventHub::default(),
-        );
-        app.state.workspaces = vec![crate::workspace::Workspace::test_new("agent-explain")];
-        app.state.ensure_test_terminals();
-        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
-        let terminal_id = app.state.workspaces[0].tabs[0].panes[&pane_id]
-            .attached_terminal_id
-            .clone();
-        app.state
-            .terminals
-            .get_mut(&terminal_id)
-            .unwrap()
-            .detected_agent = Some(Agent::Codex);
-        let runtime = crate::terminal::TerminalRuntime::test_with_screen_bytes(
-            80,
-            24,
-            b"press enter to confirm or esc to cancel",
-        );
-        app.terminal_runtimes.insert(terminal_id, runtime);
-        let target = app.public_pane_id(0, pane_id).unwrap();
+        // The server's manifest cache reads the config and state dirs from the
+        // environment: evaluate the bundled manifest, never a remote or
+        // override this machine happens to hold.
+        crate::detect::manifest::tests::with_manifest_dirs("agent-explain", || {
+            let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+            let mut app = App::new(
+                &crate::config::Config::default(),
+                crate::app::AppPolicy::TEST,
+                None,
+                api_rx,
+                crate::api::EventHub::default(),
+            );
+            app.state.workspaces = vec![crate::workspace::Workspace::test_new("agent-explain")];
+            app.state.ensure_test_terminals();
+            let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+            let terminal_id = app.state.workspaces[0].tabs[0].panes[&pane_id]
+                .attached_terminal_id
+                .clone();
+            app.state
+                .terminals
+                .get_mut(&terminal_id)
+                .unwrap()
+                .detected_agent = Some(Agent::Codex);
+            let runtime = crate::terminal::TerminalRuntime::test_with_screen_bytes(
+                80,
+                24,
+                b"press enter to confirm or esc to cancel",
+            );
+            app.terminal_runtimes.insert(terminal_id, runtime);
+            let target = app.public_pane_id(0, pane_id).unwrap();
 
-        let response = app.handle_api_request(crate::api::schema::Request {
-            id: "agent_explain".into(),
-            method: crate::api::schema::Method::AgentExplain(crate::api::schema::AgentTarget {
-                target,
-            }),
+            let response = app.handle_api_request(crate::api::schema::Request {
+                id: "agent_explain".into(),
+                method: crate::api::schema::Method::AgentExplain(crate::api::schema::AgentTarget {
+                    target,
+                }),
+            });
+            let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+
+            assert_eq!(response["result"]["type"], "agent_explain");
+            assert_eq!(response["result"]["explain"]["state"], "blocked");
+            assert_eq!(
+                response["result"]["explain"]["matched_rule"]["id"],
+                "live_strong_blocker"
+            );
         });
-        let response: serde_json::Value = serde_json::from_str(&response).unwrap();
-
-        assert_eq!(response["result"]["type"], "agent_explain");
-        assert_eq!(response["result"]["explain"]["state"], "blocked");
-        assert_eq!(
-            response["result"]["explain"]["matched_rule"]["id"],
-            "live_strong_blocker"
-        );
     }
 
     #[tokio::test]

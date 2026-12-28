@@ -40,8 +40,14 @@ id = "codex"
     )
 }
 
-fn with_manifest_dirs<T>(name: &str, f: impl FnOnce() -> T) -> T {
-    let _guard = crate::config::test_config_env_lock().lock().unwrap();
+/// Points the config and state dirs at fresh temporary directories and
+/// reloads the manifest cache from them, so `f` evaluates the bundled manifests
+/// rather than whatever this machine downloaded or overrode; everything is
+/// restored afterwards. Holds the one environment lock throughout.
+pub(crate) fn with_manifest_dirs<T>(name: &str, f: impl FnOnce() -> T) -> T {
+    let _guard = crate::config::test_config_env_lock()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let old_config = std::env::var_os("XDG_CONFIG_HOME");
     let old_state = std::env::var_os("XDG_STATE_HOME");
     let base = std::env::temp_dir().join(format!(
