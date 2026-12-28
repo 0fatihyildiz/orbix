@@ -345,6 +345,17 @@ impl App {
         // bridge of a structured driver that speaks to it over a protocol.
         let negotiated = self.negotiate_driver(kind, preference, params.model.is_some())?;
         let tier = negotiated.tier;
+        // ACP has no model flag: the adapter picks its own model. Refuse rather
+        // than record a model the adapter never got; `auto` never lands here
+        // with a model, since it skips the tier for one.
+        if tier == crate::driver::DriverTier::Acp && params.model.is_some() {
+            return Err(AgentStartError::Driver {
+                code: "invalid_agent_argument".into(),
+                message: "the acp driver takes no --model: the adapter chooses its model \
+                          itself. Pass --driver native (claude) or --driver pty to name one"
+                    .into(),
+            });
+        }
         let mut assignments = Vec::new();
         let mut passthrough = Vec::new();
         if let Some(slot) = &slot {
@@ -550,6 +561,14 @@ impl App {
             code: "driver_unavailable".into(),
             message,
         };
+        // A platform without a control channel has no bridge to reach, here or
+        // on a restore: the pane reports the failure instead of typing a line
+        // that exits at once.
+        if !crate::driver::STRUCTURED_DRIVERS {
+            return Err(unavailable(
+                "this platform has no control channel for a structured driver".to_owned(),
+            ));
+        }
         let public = self
             .public_pane_id(ws_idx, pane_id)
             .ok_or_else(|| unavailable("the pane has no public id".to_owned()))?;
