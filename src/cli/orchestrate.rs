@@ -30,8 +30,8 @@ pub(crate) fn command() -> Command {
                 OrchestrateRunProjection::arguments(),
                 "Spawn a plan's workers, send their tasks, and collect replies",
             )
-            .override_usage("orbix orchestrate run <PLAN.json|-> [--no-wait] [--timeout MS]")
-            .after_help("The plan is JSON: {\"team\"?, \"layout\"?: auto|right|down, \"wait\"?, \"timeout\"?, \"workers\": [{\"name\", \"kind\", \"model\"?, \"cwd\"?, \"worktree\"?, \"task\", \"args\"?}]}. Workers spawn beside the calling pane (ORBIX_PANE_ID) without taking focus. --no-wait prints the run immediately while the server keeps driving it."),
+            .override_usage("orbix orchestrate run <PLAN.json|-> [--no-wait] [--timeout MS] [--max-cost USD] [--park-max DURATION]")
+            .after_help("The plan is JSON: {\"team\"?, \"layout\"?: auto|right|down, \"wait\"?, \"timeout\"?, \"max_cost\"?, \"park_max_ms\"?, \"workers\": [{\"name\", \"kind\", \"model\"?, \"cwd\"?, \"worktree\"?, \"isolation\"?, \"task\", \"args\"?}]}. Workers spawn beside the calling pane (ORBIX_PANE_ID) without taking focus. --no-wait prints the run immediately while the server keeps driving it. --max-cost and --park-max override the plan's max_cost and park_max_ms."),
         )
         .subcommand(leaf(
             "status",
