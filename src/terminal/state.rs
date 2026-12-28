@@ -126,6 +126,15 @@ struct RecentAgentProcessExit {
 /// During the migration this is still one-to-one with a pane-backed PTY, but
 /// pane/view state no longer owns terminal identity, cwd, labels, or agent
 /// metadata.
+/// The pane's isolation records as they stood before a launch; put back when
+/// that launch does not happen.
+#[derive(Clone)]
+pub(crate) struct LaunchIsolationRecord {
+    agent_isolation: Option<crate::api::schema::IsolationInfo>,
+    isolated_launch_level: Option<crate::api::schema::IsolationLevel>,
+    isolation_container: Option<crate::isolation::container::ContainerHandle>,
+}
+
 pub struct TerminalState {
     pub id: TerminalId,
     pub cwd: PathBuf,
@@ -170,6 +179,11 @@ pub struct TerminalState {
     /// The container Orbix wrapped this pane's launch in. It outlives the agent name:
     /// the pane owns the container until the pane itself is gone.
     pub isolation_container: Option<crate::isolation::container::ContainerHandle>,
+    /// What those three records held before the launch now being attempted. A
+    /// launch that does not happen (its line never typed, its bridge never up)
+    /// puts them back, so an earlier isolated run on this shell keeps refusing
+    /// `pane resume`; a launch that happened drops it.
+    pub(crate) pending_launch_isolation: Option<LaunchIsolationRecord>,
     codex_prompt_ready: bool,
     managed_agent_launch_session: Option<crate::agent_resume::PersistedAgentSession>,
     hook_report_sequences: HashMap<String, u64>,
@@ -264,6 +278,7 @@ impl TerminalState {
             agent_isolation: None,
             isolated_launch_level: None,
             isolation_container: None,
+            pending_launch_isolation: None,
             codex_prompt_ready: false,
             managed_agent_launch_session: None,
             hook_report_sequences: HashMap::new(),
@@ -2742,7 +2757,7 @@ impl TerminalState {
         let previous_presentation = self.effective_presentation_for_state_at(previous_state, now);
         let previous_session = self.current_session_identity_for_persistence();
         self.driver = None;
-        self.clear_launch_isolation();
+        self.abort_launch_isolation();
         self.clear_agent_name();
         Some(TerminalStateMutation {
             effective_state_change: self.recompute_effective_state(
@@ -2792,6 +2807,36 @@ impl TerminalState {
         self.agent_isolation = None;
         self.isolated_launch_level = None;
         self.isolation_container = None;
+        self.pending_launch_isolation = None;
+    }
+
+    /// The pane's isolation records before a launch changes them; see
+    /// [`Self::begin_launch_isolation`].
+    pub(crate) fn begin_launch_isolation(&mut self) {
+        self.pending_launch_isolation = Some(LaunchIsolationRecord {
+            agent_isolation: self.agent_isolation.clone(),
+            isolated_launch_level: self.isolated_launch_level,
+            isolation_container: self.isolation_container.clone(),
+        });
+    }
+
+    /// The launch did not happen: the records go back to what they were, which
+    /// on a pane that never ran isolated is nothing. Without a launch begun, a
+    /// failed launch leaves nothing, as before.
+    pub(crate) fn abort_launch_isolation(&mut self) {
+        match self.pending_launch_isolation.take() {
+            Some(record) => {
+                self.agent_isolation = record.agent_isolation;
+                self.isolated_launch_level = record.isolated_launch_level;
+                self.isolation_container = record.isolation_container;
+            }
+            None => self.clear_launch_isolation(),
+        }
+    }
+
+    /// The launch happened: its records are the pane's own now.
+    pub(crate) fn commit_launch_isolation(&mut self) {
+        self.pending_launch_isolation = None;
     }
 
     /// Restores the isolation saved for a managed agent; ignored without one. A restored
@@ -2982,6 +3027,47 @@ mod tests {
             .join(name)
             .display()
             .to_string()
+    }
+
+    #[test]
+    fn a_failed_launch_puts_the_panes_isolation_records_back() {
+        use crate::api::schema::IsolationLevel;
+        let mut terminal = test_terminal();
+        terminal.isolated_launch_level = Some(IsolationLevel::AgentSandbox);
+        terminal.begin_launch_isolation();
+        terminal.set_agent_isolation(Some(crate::api::schema::IsolationInfo {
+            level: IsolationLevel::None,
+            source: crate::api::schema::IsolationSource::Explicit,
+            runtime: None,
+            image: None,
+            workdir: None,
+            network: None,
+            read_only: None,
+        }));
+        assert_eq!(
+            terminal.isolated_launch_level,
+            Some(IsolationLevel::AgentSandbox),
+            "a plain launch never lowers the shell's level"
+        );
+        terminal.begin_driver(Agent::Codex, crate::driver::DriverTier::Acp);
+        terminal.driver_launch_failed(Some("adapter_exited"));
+        assert_eq!(
+            terminal.isolated_launch_level,
+            Some(IsolationLevel::AgentSandbox)
+        );
+        assert!(terminal.agent_isolation.is_none());
+        assert!(terminal.pending_launch_isolation.is_none());
+        // A launch that happened keeps its records through any later failure.
+        terminal.begin_launch_isolation();
+        terminal.set_agent_isolation(None);
+        terminal.commit_launch_isolation();
+        terminal.driver_launch_failed(Some("adapter_exited"));
+        assert!(terminal.agent_isolation.is_none());
+        assert!(terminal.pending_launch_isolation.is_none());
+        // With nothing begun, a failure leaves a fresh pane clean.
+        let mut fresh = test_terminal();
+        fresh.driver_launch_failed(Some("adapter_exited"));
+        assert!(fresh.isolated_launch_level.is_none());
     }
 
     #[test]

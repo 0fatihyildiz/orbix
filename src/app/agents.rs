@@ -481,6 +481,7 @@ impl App {
         terminal.begin_managed_agent(name.clone(), kind, now, settle, timeout);
         terminal.begin_driver(kind, tier);
         terminal.set_agent_model(params.model.clone());
+        terminal.begin_launch_isolation();
         terminal.set_agent_slot(slot.as_ref().map(|slot| slot.name.clone()));
         terminal.set_agent_isolation(Some(isolation.info.clone()));
         terminal.set_isolation_container(launch.container);
@@ -489,8 +490,8 @@ impl App {
         }
         if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
             // The line was never typed: no program runs isolated and no
-            // container exists, so the pane keeps no record of either.
-            terminal.clear_launch_isolation();
+            // container exists, so the pane's records go back to what they were.
+            terminal.abort_launch_isolation();
             terminal.clear_agent_name();
             terminal.clear_driver();
             return Err(AgentStartError::InputFailed(err.to_string()));
@@ -498,7 +499,10 @@ impl App {
         if let Some(socket) = socket {
             // The link thread starts after the line is typed; a failure here
             // already forgot the launch, and the bridge exits on its own.
-            self.launch_driver_link(ws_idx, pane_id, terminal_id, kind, tier, socket)?;
+            self.launch_driver_link(ws_idx, pane_id, terminal_id.clone(), kind, tier, socket)?;
+        }
+        if let Some(terminal) = self.state.terminals.get_mut(&terminal_id) {
+            terminal.commit_launch_isolation();
         }
         self.state.mark_session_dirty();
         self.schedule_session_save();
@@ -623,8 +627,8 @@ impl App {
         if let Err(err) = launched {
             if let Some(terminal) = self.state.terminals.get_mut(&terminal_id) {
                 // No bridge will come up for the line that was typed: the launch
-                // left nothing isolated behind.
-                terminal.clear_launch_isolation();
+                // left nothing isolated behind, so the records go back.
+                terminal.abort_launch_isolation();
                 terminal.clear_agent_name();
                 terminal.clear_driver();
             }
@@ -1752,6 +1756,78 @@ mod tests {
         assert_ne!(
             response["error"]["code"], "isolation_required",
             "{response}"
+        );
+    }
+
+    /// A later launch on the same shell that fails (its bridge exits before its
+    /// first report) puts the pane's isolation records back rather than clearing
+    /// them: the earlier isolated program's hint is still on this shell, so
+    /// `pane resume` keeps refusing.
+    #[tokio::test]
+    async fn pane_resume_still_refuses_after_a_failed_launch_on_the_same_shell() {
+        use crate::api::schema::IsolationLevel;
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
+        let mut params = start_params(&pane_id, "codex", None, &["resume", "sess-1"]);
+        params.isolation = crate::api::schema::IsolationRequest::AgentSandbox;
+        let _ = app.start_agent(params).unwrap_or_else(|err| {
+            panic!(
+                "codex documents a sandbox: {}",
+                app.agent_start_error_body(err).message
+            )
+        });
+        let root = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = app.state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        // The isolated program exits; its record goes, the shell's level stays.
+        let token = "unit-test-osc7577-token-failed-launch";
+        let runtime = app.terminal_runtimes.get(&terminal_id).unwrap();
+        runtime.test_set_resume_token(Some(token.into()));
+        runtime.test_process_pty_bytes(&osc_7577(&["codex", "--resume", "sess-1"], token, 4242));
+        assert!(app
+            .state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .reconcile_managed_agent_at(Instant::now(), true));
+        // A plain structured launch on the same shell, as `start_agent` begins
+        // one, whose bridge exits before its first report.
+        {
+            let terminal = app.state.terminals.get_mut(&terminal_id).unwrap();
+            terminal.begin_launch_isolation();
+            terminal.set_agent_isolation(Some(crate::api::schema::IsolationInfo {
+                level: IsolationLevel::None,
+                source: crate::api::schema::IsolationSource::Explicit,
+                runtime: None,
+                image: None,
+                workdir: None,
+                network: None,
+                read_only: None,
+            }));
+            terminal.begin_driver(crate::detect::Agent::Codex, crate::driver::DriverTier::Acp);
+            assert!(terminal
+                .driver_launch_failed(Some("adapter_exited: the adapter exited with 3"))
+                .is_some());
+            assert_eq!(
+                terminal.isolated_launch_level,
+                Some(IsolationLevel::AgentSandbox),
+                "the failed launch put the shell's level back"
+            );
+        }
+        let target = app.public_pane_id(0, root).unwrap();
+        let response = app.handle_api_request(crate::api::schema::Request {
+            id: "resume".into(),
+            method: crate::api::schema::Method::PaneResume(crate::api::schema::PaneResumeParams {
+                pane_id: target,
+                dry_run: true,
+                trust_program: true,
+                json: false,
+            }),
+        });
+        let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(
+            response["error"]["code"], "isolation_required",
+            "the bare line must never be typed: {response}"
         );
     }
 
