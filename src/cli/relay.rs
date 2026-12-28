@@ -646,10 +646,14 @@ fn link_command(
     }
     match link::run(&url, &key, &name, &state_dir, stop) {
         Ok(()) => Ok(0),
-        Err(LinkError::Revoked(message)) => {
-            eprintln!("orbix relay link: {message}");
-            Ok(1)
-        }
+        // The relay no longer knows this machine: named, so a script that
+        // runs the link can tell it from a relay that is merely unreachable.
+        Err(LinkError::Revoked(message)) => refuse(
+            &RelayConfig::default(),
+            "relay_link_revoked",
+            &message,
+            false,
+        ),
         Err(LinkError::Other(message)) => {
             eprintln!("orbix relay link: {message}");
             Ok(1)

@@ -733,6 +733,80 @@ fn the_fleet_state_carries_orchestrate_runs() {
     cleanup_spawned_orbix(machine.orbix, machine.base.clone());
 }
 
+/// A link whose key the relay revoked is told so by name: `relay link` exits
+/// 1 with `relay_link_revoked` on stderr, as the reference documents.
+#[test]
+fn a_revoked_link_exits_with_its_own_code() {
+    let host = Machine::start("rhost");
+    let relay = host.serve();
+    let (link_key, _) = host.pair("127.0.0.1");
+    let guest = Machine::start("rguest");
+    let saved = guest
+        .state_home()
+        .join(app_dir_name())
+        .join("relay")
+        .join("link.json");
+    let mut link = Command::new(env!("CARGO_BIN_EXE_orbix"))
+        .args([
+            "relay",
+            "link",
+            "--url",
+            &format!("http://127.0.0.1:{}/#k={link_key}", relay.url.port),
+        ])
+        .env("XDG_CONFIG_HOME", guest.base.join("config"))
+        .env("XDG_RUNTIME_DIR", guest.base.join("runtime"))
+        .env("XDG_STATE_HOME", guest.state_home())
+        .env("ORBIX_SOCKET_PATH", &guest.socket_path)
+        .env_remove("ORBIX_PANE_ID")
+        .env_remove("ORBIX_TOKEN")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(
+        wait_until(Duration::from_secs(20), Duration::from_millis(200), || {
+            saved.is_file()
+        }),
+        "the link never enrolled"
+    );
+    let _ = link.kill();
+    let _ = link.wait();
+    let status = host.relay_cli(&["relay", "status", "--json"]);
+    let devices: Vec<serde_json::Value> =
+        serde_json::from_slice::<serde_json::Value>(&status.stdout).unwrap()["devices"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+    let linked = devices
+        .iter()
+        .find(|device| device["kind"] == "link")
+        .expect("the link is a device");
+    assert!(host
+        .relay_cli(&["relay", "revoke", linked["id"].as_str().unwrap()])
+        .status
+        .success());
+    let again = Command::new(env!("CARGO_BIN_EXE_orbix"))
+        .args(["relay", "link"])
+        .env("XDG_CONFIG_HOME", guest.base.join("config"))
+        .env("XDG_RUNTIME_DIR", guest.base.join("runtime"))
+        .env("XDG_STATE_HOME", guest.state_home())
+        .env("ORBIX_SOCKET_PATH", &guest.socket_path)
+        .env_remove("ORBIX_PANE_ID")
+        .env_remove("ORBIX_TOKEN")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(again.status.code(), Some(1), "{again:?}");
+    let stderr = String::from_utf8_lossy(&again.stderr);
+    assert!(
+        stderr.contains("orbix relay: ") && stderr.contains("(relay_link_revoked)"),
+        "{stderr}"
+    );
+    cleanup_spawned_orbix(guest.orbix, guest.base.clone());
+    cleanup_spawned_orbix(host.orbix, host.base.clone());
+}
+
 #[test]
 fn serve_refuses_when_the_relay_is_disabled() {
     let machine = Machine::start("disabled");
