@@ -409,7 +409,7 @@ source が一致しない場合、アクティブなビューは変わりませ�
 
 インストールおよびリンクされたプラグインは再起動をまたいで永続化されます。Orbix は `plugin.link`、`plugin.unlink`、`plugin.enable`、`plugin.disable` の際に、`session.json` の隣に `plugins.json` レジストリファイルを書き込みます。`orbix plugin install` と `orbix plugin link` CLI も、Orbix が動作していないときに同じレジストリを書き込み、起動時に自動的に読み込まれます。起動時、Orbix は各マニフェストを元のパスから再読み込みします。ファイルが欠落しているかパースできない場合、エントリは `warnings` フィールド付きで保持され、`plugin.list` がそれを表面化します。
 
-イベントフックの `on` の値は、リンク時に既知の Orbix イベント名と照合されます。認識されない名前はエラーではなく、リンクは成功しますが、返されるプラグイン情報に警告が含まれます (例: `"unknown event 'worktree.craeted'"`)。`plugin.link` と `plugin.list` のレスポンスの `warnings` フィールドを確認してください。
+イベントフックの `on` の値は、リンク時に既知の Orbix イベント名と照合されます。認識されない名前はエラーではなく、リンクは成功しますが、返されるプラグイン情報に警告が含まれます (例: `"unknown event 'worktree.created'"`)。`plugin.link` と `plugin.list` のレスポンスの `warnings` フィールドを確認してください。
 
 ローカルのプラグインマニフェストをリンクする:
 

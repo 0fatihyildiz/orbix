@@ -405,7 +405,7 @@ source 不匹配时,活动视图保持不变。set 和 clear 响应使用
 
 安装和链接的插件跨重启持久化。在 `plugin.link`、`plugin.unlink`、`plugin.enable` 和 `plugin.disable` 时,Orbix 在 `session.json` 旁写入一个 `plugins.json` 注册表文件。Orbix 不在运行时,`orbix plugin install` 和 `orbix plugin link` CLI 也写同一个注册表,然后启动时自动加载。启动时,Orbix 从原始路径重新读取每个清单;文件缺失或无法解析时,条目会带着 `warnings` 字段保留,`plugin.list` 会将其展示出来。
 
-事件钩子的 `on` 值在链接时会对照已知的 Orbix 事件名校验。无法识别的名称不算错误 — 链接仍会成功 — 但返回的插件信息会包含警告 (例如 `"unknown event 'worktree.craeted'"`)。检查 `plugin.link` 和 `plugin.list` 响应中的 `warnings` 字段。
+事件钩子的 `on` 值在链接时会对照已知的 Orbix 事件名校验。无法识别的名称不算错误 — 链接仍会成功 — 但返回的插件信息会包含警告 (例如 `"unknown event 'worktree.created'"`)。检查 `plugin.link` 和 `plugin.list` 响应中的 `warnings` 字段。
 
 链接本地插件清单:
 
