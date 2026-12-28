@@ -229,6 +229,7 @@ impl App {
         pane_id: &str,
         slot_dir: Option<&Path>,
         cwd: &Path,
+        sandbox_flags_at_tail: bool,
     ) -> IsolatedLaunch {
         let level = isolation.info.level;
         let config = &self.state.isolation;
@@ -240,10 +241,18 @@ impl App {
             },
             IsolationLevel::AgentSandbox => {
                 // The vendor's flags follow the executable: `codex --sandbox … resume <id>`.
+                // A structured driver's launch line ends in the agent's own argv after
+                // `--`, so there they go last, behind the bridge.
                 let mut argv = argv;
-                let mut sandboxed = vec![argv.first().cloned().unwrap_or_default()];
-                sandboxed.extend(Self::isolation_sandbox_args(level, kind));
-                sandboxed.extend(argv.drain(1..));
+                let sandboxed = if sandbox_flags_at_tail {
+                    argv.extend(Self::isolation_sandbox_args(level, kind));
+                    argv
+                } else {
+                    let mut sandboxed = vec![argv.first().cloned().unwrap_or_default()];
+                    sandboxed.extend(Self::isolation_sandbox_args(level, kind));
+                    sandboxed.extend(argv.drain(1..));
+                    sandboxed
+                };
                 IsolatedLaunch {
                     argv: sandboxed,
                     env,

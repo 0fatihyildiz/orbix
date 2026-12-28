@@ -1069,7 +1069,7 @@ fn fanout_runs_every_worker_at_the_requested_isolation() {
     let untrusted =
         run_cli_json_in_dir(&fixture.socket_path, &["repo", "untrust", "--json"], &repo);
     assert_eq!(untrusted["result"]["type"], "repo_untrust", "{untrusted}");
-    let report = run_cli_json_in_dir(
+    let refused = run_cli_in_dir(
         &fixture.socket_path,
         &[
             "fanout",
@@ -1086,13 +1086,19 @@ fn fanout_runs_every_worker_at_the_requested_isolation() {
         ],
         &repo,
     );
-    assert_ne!(
-        report["result"]["status"], "done",
+    assert_eq!(refused.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&refused.stderr)
+        .unwrap_or_else(|_| serde_json::from_slice(&refused.stdout).unwrap());
+    // The spawn layer refuses the worker before anything is created, and the run
+    // aborts with that spawn error, as for any other worker that cannot start.
+    assert_eq!(
+        report["error"]["code"], "orchestrate_spawn_failed",
         "nothing runs below the required level: {report}"
     );
-    let workers = report["result"]["workers"].as_object().unwrap();
-    assert_eq!(
-        workers["fan-r2-1"]["error"]["code"], "isolation_required",
+    assert!(
+        report["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("isolation container or higher is required")),
         "{report}"
     );
     assert_eq!(pane_count(&fixture.socket_path), 1, "no worker pane stayed");

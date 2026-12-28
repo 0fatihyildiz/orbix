@@ -552,6 +552,7 @@ impl App {
                     &public_pane_id,
                     slot_dir.as_deref(),
                     &cwd,
+                    false,
                 );
                 let command = crate::platform::interactive_shell_command(
                     &launch.argv,

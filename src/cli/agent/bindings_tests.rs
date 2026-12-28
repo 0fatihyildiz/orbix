@@ -132,15 +132,15 @@ fn agent_projection_raw_vectors_and_start_defaults() {
     );
     assert_eq!(
         params(&["start", "name", "--kind", "codex", "--pane", "1"]),
-        serde_json::json!({"name":"name", "kind":"codex", "pane_id":"1", "driver":"pty"})
+        serde_json::json!({"name":"name", "kind":"codex", "pane_id":"1", "driver":"pty", "isolation":"inherit"})
     );
     assert_eq!(
         params(&["start", "name", "--kind=claude-code", "--pane=1"]),
-        serde_json::json!({"name":"name", "kind":"claude-code", "pane_id":"1", "driver":"pty"})
+        serde_json::json!({"name":"name", "kind":"claude-code", "pane_id":"1", "driver":"pty", "isolation":"inherit"})
     );
     assert_eq!(
         params(&["start", "name", "--kind", "codex", "--model", "gpt-5.1", "--pane", "1"]),
-        serde_json::json!({"name":"name", "kind":"codex", "model":"gpt-5.1", "pane_id":"1", "driver":"pty"})
+        serde_json::json!({"name":"name", "kind":"codex", "model":"gpt-5.1", "pane_id":"1", "driver":"pty", "isolation":"inherit"})
     );
     // An empty --model is rejected before transport.
     assert!(matches!(
@@ -160,7 +160,7 @@ fn agent_projection_raw_vectors_and_start_defaults() {
             "",
             "--"
         ]),
-        serde_json::json!({"name":"name", "kind":"codex", "pane_id":"1", "timeout_ms":0, "args":["--help","two words","","--"], "driver":"pty"})
+        serde_json::json!({"name":"name", "kind":"codex", "pane_id":"1", "timeout_ms":0, "args":["--help","two words","","--"], "driver":"pty", "isolation":"inherit"})
     );
 }
 
@@ -168,7 +168,7 @@ fn agent_projection_raw_vectors_and_start_defaults() {
 fn agent_projection_spawn_defaults_and_overrides() {
     assert_eq!(
         params(&["spawn", "name", "--kind", "pi"]),
-        serde_json::json!({"name":"name", "kind":"pi", "focus":false, "driver":"auto"})
+        serde_json::json!({"name":"name", "kind":"pi", "focus":false, "driver":"auto", "isolation":"inherit"})
     );
     assert_eq!(
         params(&[
@@ -197,7 +197,7 @@ fn agent_projection_spawn_defaults_and_overrides() {
         ]),
         serde_json::json!({
             "name":"name", "kind":"codex", "model":"gpt-5.1", "pane_id":"w1:p3", "cwd":"/repo",
-            "direction":"down", "focus":true, "driver":"auto", "timeout_ms":8000,
+            "direction":"down", "focus":true, "driver":"auto", "isolation":"inherit", "timeout_ms":8000,
             "args":["--full-auto","--model","x"]
         })
     );
@@ -353,7 +353,7 @@ fn agent_projection_tag_requires_a_team_or_clear() {
     // spawn --team rides along as a plain field.
     assert_eq!(
         params(&["spawn", "name", "--kind", "pi", "--team", "backend"]),
-        serde_json::json!({"name":"name", "kind":"pi", "focus":false, "driver":"auto", "team":"backend"})
+        serde_json::json!({"name":"name", "kind":"pi", "focus":false, "driver":"auto", "isolation":"inherit", "team":"backend"})
     );
 }
 

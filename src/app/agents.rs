@@ -368,7 +368,6 @@ impl App {
         match &socket {
             None => {
                 argv.push(crate::detect::interactive_agent_executable(kind).to_string());
-                argv.extend(Self::isolation_sandbox_args(isolation.info.level, kind));
                 if let (Some(model_flag), Some(model)) = (model_flag, params.model.as_deref()) {
                     argv.extend([model_flag.flag.to_string(), model.to_string()]);
                 }
@@ -406,8 +405,6 @@ impl App {
                     terminal.cwd.display().to_string(),
                     "--".into(),
                 ]);
-                // The agent's own sandbox flags reach the adapter behind the bridge.
-                argv.extend(Self::isolation_sandbox_args(isolation.info.level, kind));
                 assignments.extend([
                     (
                         crate::driver::SOCKET_ENV_VAR.to_owned(),
@@ -436,6 +433,7 @@ impl App {
             &public_pane_id,
             slot.as_ref().map(|slot| slot.dir.as_path()),
             cwd.as_deref().unwrap_or_else(|| std::path::Path::new(".")),
+            socket.is_some(),
         );
         let command = crate::platform::interactive_shell_command(
             &launch.argv,
