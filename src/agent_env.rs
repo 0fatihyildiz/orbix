@@ -212,6 +212,7 @@ impl LaunchEnv {
     /// Prefix families (`LC_*`) are enumerated by the script from the live environment; the
     /// exact names use the unquoted `${NAME+"NAME=$NAME"}`, which leaves an unset variable
     /// unset and keeps a set value as one word.
+    #[cfg(unix)]
     pub(crate) fn posix_command(
         &self,
         argv: &[String],
@@ -322,6 +323,7 @@ impl LaunchEnv {
 
 /// Double-quoted for a POSIX `sh -c` script: no single quotes, so the outer line stays one
 /// plain word for shells whose quoting differs from POSIX.
+#[cfg(unix)]
 fn quote_sh_double(value: &str) -> String {
     let mut quoted = String::with_capacity(value.len() + 2);
     quoted.push('"');
@@ -479,10 +481,12 @@ fn unix_ms(time: std::time::SystemTime) -> Option<u64> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn quote(value: &str) -> String {
         format!("'{value}'")
     }
 
+    #[cfg(unix)]
     fn words(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
     }
@@ -572,6 +576,7 @@ mod tests {
         assert!(check_env_override("", None).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn inherited_environment_only_sets_assignments_ahead_of_the_agent_argv() {
         let env = LaunchEnv {
@@ -599,6 +604,7 @@ mod tests {
     }
 
     /// The POSIX quoting the platforms use: bare when safe, single-quoted otherwise.
+    #[cfg(unix)]
     fn shell_quote(value: &str) -> String {
         if !value.is_empty()
             && value.chars().all(|ch| {
@@ -611,6 +617,7 @@ mod tests {
         format!("'{}'", value.replace('\'', "'\\''"))
     }
 
+    #[cfg(unix)]
     #[test]
     fn allow_listed_posix_command_is_one_plain_single_quoted_word() {
         let env = LaunchEnv {
