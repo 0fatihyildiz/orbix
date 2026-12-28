@@ -8,6 +8,7 @@ mod model;
 mod night;
 mod otel;
 mod pr;
+mod relay;
 mod sidebar;
 mod sound;
 mod tab_bar;
@@ -40,6 +41,7 @@ pub use self::{
     night::{NightAgentConfig, NightConfig, NightSourcesConfig},
     otel::OtelConfig,
     pr::PrConfig,
+    relay::{ListenAddress, RelayConfig},
     sidebar::{
         AgentSidebarToken, AgentsSidebarConfig, SidebarConfig, SidebarTokenStyle,
         SpaceSidebarToken, SpacesSidebarConfig,
@@ -146,6 +148,7 @@ impl Config {
             .chain(self.tasks.diagnostics())
             .chain(self.isolation_diagnostics())
             .chain(self.pr.diagnostics())
+            .chain(self.relay.diagnostics())
             .collect()
     }
 

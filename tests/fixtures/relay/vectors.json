@@ -1,0 +1,86 @@
+{
+  "aad_prefix": "orbix-relay/v1",
+  "hkdf_info": "orbix relay session v1",
+  "note": "Derived by src/relay/mod.rs; regenerate with ORBIX_RELAY_EMIT_VECTORS=<path> cargo test --bin orbix relay_vectors_emit. The browser section is what WebCrypto sealed: RELAY_UPDATE_VECTORS=1 bun test src/relay/web.",
+  "pairing": {
+    "key": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws",
+    "nonce": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI",
+    "proof": "c13EbbT4I1gNbZ4sN1hC5qb-VFEvbwUbCrrilPw6uO8",
+    "token": "ZuXsP8_VGZm4VD6KUKCnrA"
+  },
+  "session": {
+    "client_to_server": [
+      {
+        "envelope": {
+          "ct": "dAfU6ZhoR1h3H85FqKCWvzo_C9m6frSVq4CgiOohIP2WqWAdANIB8p9OSrF1tcYmJwlHVC0_oGuuFSRtA9Ku2VudfKjkGdxVoeKfgKth-_fLhDSt0BDvx2pJlk5nwXJeD77JRCYvVYqkxXOO-sui1l1_xDlJWW1uWhNbvEn_vvM",
+          "seq": 1,
+          "v": 1
+        },
+        "plaintext": "{\"type\":\"command\",\"id\":\"c1\",\"machine\":\"m1\",\"action\":{\"type\":\"approvals.answer\",\"target\":\"w1:p1\",\"answer\":\"yes\"}}",
+        "seq": 1
+      },
+      {
+        "envelope": {
+          "ct": "eDYLMDJy7hxEo570jFUqtsW6I2qG-WK5stYsKijrNBAET3jHfoLziBhxry8G426dETxleYo",
+          "seq": 2,
+          "v": 1
+        },
+        "plaintext": "{\"type\":\"result\",\"id\":\"c1\",\"ok\":true}",
+        "seq": 2
+      }
+    ],
+    "rotation": {
+      "envelope": {
+        "ct": "dH-C9kpuZmGQpaj54dMPiq947sZ4uTJw_gERQjkxt60Mp3SNtvcMr0-FnFZCTp6C",
+        "seq": 0,
+        "v": 1
+      },
+      "key": "ERERERERERERERERERERERERERERERERERERERERERE"
+    },
+    "salt": "WlpaWlpaWlpaWlpaWlpaWg",
+    "server_to_client": [
+      {
+        "envelope": {
+          "ct": "iVwA7N1oq0TiSXXSr__FOsiWI3zBUpzSEWEwZaUtmvuxx0TYToiCm0qcuylY7iJe8Be9RhSklrk",
+          "seq": 1,
+          "v": 1
+        },
+        "plaintext": "{\"type\":\"state\",\"fleet\":{\"machines\":[]}}",
+        "seq": 1
+      },
+      {
+        "envelope": {
+          "ct": "FkIre0u8X0eQcFtZD3Y-lRIfL1Xmr-pe7V_bfuCPNBsSt5pjKBY9UsG26zoDizv5XCV_bGLhPjnHJI8jsTWKCW3YRcQ",
+          "seq": 2,
+          "v": 1
+        },
+        "plaintext": "{\"type\":\"result\",\"id\":\"c1\",\"machine\":\"m1\",\"ok\":true}",
+        "seq": 2
+      }
+    ],
+    "server_to_reply": [
+      {
+        "envelope": {
+          "ct": "VfUTY2jFCcqHU3NTjpO0Dvwiikrt1Vq3WZq1uNUUFl-KBnWGKD_esYtbf0EkE40VGYb-C-3vxvOE2Fjp",
+          "seq": 1,
+          "v": 1
+        },
+        "plaintext": "{\"type\":\"accepted\",\"id\":\"c1\",\"machine\":\"m1\"}",
+        "seq": 1
+      }
+    ],
+    "sid": "paWlpaWlpaWlpaWlpaWlpQ"
+  },
+  "browser": {
+    "key": "ISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISE",
+    "salt": "Q0NDQ0NDQ0NDQ0NDQ0NDQw",
+    "sid": "ZWVlZWVlZWVlZWVlZWVlZQ",
+    "seq": 7,
+    "plaintext": "{\"type\":\"command\",\"id\":\"from-browser\",\"machine\":\"m1\",\"action\":{\"type\":\"approvals.answer\",\"target\":\"w1:p2\",\"answer\":\"no\"}}",
+    "envelope": {
+      "v": 1,
+      "seq": 7,
+      "ct": "dxiVbM5z9KGhqgj3LVAg5KDPjezA5C1Uzw5yM_HbA0WyqebiYzniGhyBVW7HejBX8SOheJP4F7Y065cCu6gUlVtDJJ5PQYucEkOR7XXCNQBKYnZ34waNcZ-o7k38oRmeWEjhzIKSmb0lGre5NF2rrKnEpq0ZbUtLa7_U4wxWnBgfzqOkRvih-FE"
+    }
+  }
+}

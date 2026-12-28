@@ -131,6 +131,11 @@ integration-assets-test:
     bun test src/integration/assets/orbix-agent-state.test.ts
     bun test src/integration/assets/opencode/orbix-agent-state.test.ts
     bun test src/integration/assets/opencode/orbix-tui-session.test.ts
+    bun test src/relay/web
+
+# Test the relay's browser crypto against the Rust vectors
+relay-web-test:
+    bun test src/relay/web
 
 # Regenerate the C API bindings with bindgen-cli 0.72.1
 libghostty-bindings *clang_args:

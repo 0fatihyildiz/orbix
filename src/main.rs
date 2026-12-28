@@ -55,6 +55,7 @@ mod pty;
 mod raw_input;
 mod recording;
 mod redact;
+mod relay;
 mod release_notes;
 mod remote;
 mod render_prof;

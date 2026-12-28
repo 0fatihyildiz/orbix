@@ -36,6 +36,7 @@ pub(super) fn command() -> Command {
         .subcommand(channel_command())
         .subcommand(machine::command())
         .subcommand(night_command())
+        .subcommand(relay_command())
         .subcommand(server_command())
         .subcommand(api_command())
         .subcommand(workspace_command())
@@ -170,6 +171,10 @@ fn channel_command() -> Command {
 
 fn night_command() -> Command {
     super::night::command()
+}
+
+fn relay_command() -> Command {
+    super::relay::command()
 }
 
 fn server_command() -> Command {

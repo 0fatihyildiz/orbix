@@ -22,6 +22,7 @@ const KNOWN_TOP_LEVEL_CONFIG_KEYS: &[&str] = &[
     "otel",
     "tasks",
     "pr",
+    "relay",
 ];
 
 pub fn app_dir_name() -> &'static str {

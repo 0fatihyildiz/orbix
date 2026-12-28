@@ -41,6 +41,7 @@ mod pr;
 pub(crate) mod projection;
 mod protocol_guard;
 mod record;
+mod relay;
 mod repo;
 mod reported_response;
 mod server;
@@ -174,6 +175,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "channel" => run_channel_command(&args[2..])?,
         "machine" => machine::run_machine_command(&args[2..])?,
         "night" => night::run_night_command(&args[2..])?,
+        "relay" => relay::run_relay_command(&args[2..])?,
         "workspace" => workspace::run_workspace_command(&args[2..])?,
         "worktree" => worktree::run_worktree_command(&args[2..])?,
         "tab" => tab::run_tab_command(&args[2..])?,
@@ -204,6 +206,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
 fn api_group(name: &str) -> Option<clap::Command> {
     Some(match name {
         "night" => night::command(),
+        "relay" => relay::command(),
         "workspace" => workspace_bindings::command(),
         "worktree" => worktree::command(),
         "tab" => tab::command(),

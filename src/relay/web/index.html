@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0f1115">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="referrer" content="no-referrer">
+<title>Orbix relay</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0f1115;
+  --panel: #171a21;
+  --edge: #262b35;
+  --text: #e6e9ef;
+  --muted: #8d95a5;
+  --accent: #7aa2f7;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --working: #7aa2f7;
+  --idle: #9ca3af;
+  --done: #4ade80;
+  --unknown: #6b7280;
+  --radius: 14px;
+  --tap: 48px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body {
+  font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+main { max-width: 720px; margin: 0 auto; padding: 0 16px 96px; }
+header {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 16px;
+  background: rgba(15, 17, 21, 0.92);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--edge);
+}
+header h1 { font-size: 1.05rem; font-weight: 600; margin: 0; letter-spacing: 0.01em; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--unknown); margin-right: 8px; vertical-align: 1px; }
+.dot.live { background: var(--ok); }
+.dot.connecting { background: var(--warn); }
+.dot.off { background: var(--danger); }
+.status { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
+.notice {
+  margin: 16px 0; padding: 14px 16px; border-radius: var(--radius);
+  background: var(--panel); border: 1px solid var(--edge); color: var(--text);
+  font-size: 0.95rem;
+}
+.notice.error { border-color: var(--danger); }
+.notice code { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; user-select: all; }
+.notice pre { white-space: pre-wrap; word-break: break-all; user-select: all; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 8px 0 0; color: var(--muted); }
+h2 {
+  font-size: 0.78rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted); margin: 24px 0 10px;
+}
+.card {
+  background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius);
+  padding: 14px 16px; margin: 0 0 12px;
+}
+.card.blocked { border-color: #5b3a1f; background: #1b1612; }
+.card h3 { margin: 0 0 2px; font-size: 1rem; font-weight: 600; }
+.card .sub { color: var(--muted); font-size: 0.85rem; }
+.card .sub b { color: var(--text); font-weight: 500; }
+pre.excerpt {
+  margin: 10px 0 0; padding: 10px 12px; border-radius: 10px;
+  background: #0b0d10; color: #cfd6e4; border: 1px solid var(--edge);
+  font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto;
+  user-select: text; -webkit-user-select: text;
+}
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.actions.three { grid-template-columns: 1fr 1fr 1fr; }
+button {
+  min-height: var(--tap); border-radius: 12px; border: 1px solid var(--edge);
+  background: #1f2430; color: var(--text); font: inherit; font-weight: 600; font-size: 0.95rem;
+  padding: 0 14px; cursor: pointer; width: 100%;
+}
+button:active { transform: translateY(1px); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.approve { background: #14361f; border-color: #1f6b38; }
+button.decline { background: #3a1717; border-color: #7a2a2a; }
+button.ghost { background: transparent; color: var(--muted); font-weight: 500; }
+button.wide { grid-column: 1 / -1; }
+.pill {
+  display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600;
+  background: var(--edge); color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em;
+}
+.pill.blocked { background: #3a2a10; color: var(--warn); }
+.pill.working { background: #1a2a4a; color: var(--working); }
+.pill.idle { background: #262b35; color: var(--idle); }
+.pill.done { background: #14361f; color: var(--done); }
+.pill.unknown { background: #262b35; color: var(--unknown); }
+.row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--edge); }
+.row:first-child { border-top: 0; }
+.row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .meta { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+.machine summary {
+  cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px;
+  min-height: var(--tap);
+}
+.machine summary::-webkit-details-marker { display: none; }
+.machine summary .title { flex: 1; font-weight: 600; }
+.machine summary .counts { color: var(--muted); font-size: 0.85rem; }
+.machine .ws { margin-top: 6px; }
+.ws .label { color: var(--muted); font-size: 0.8rem; margin: 10px 0 2px; text-transform: uppercase; letter-spacing: 0.06em; }
+.empty { color: var(--muted); padding: 16px 0; }
+footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 32px; }
+footer button { margin-top: 12px; }
+.toast {
+  position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  background: #1f2430; border: 1px solid var(--edge); color: var(--text);
+  padding: 10px 16px; border-radius: 999px; font-size: 0.9rem; max-width: 90vw;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.4); opacity: 0; transition: opacity 0.2s; pointer-events: none;
+}
+.toast.show { opacity: 1; }
+.toast.error { border-color: var(--danger); }
+@media (min-width: 640px) { main { padding-left: 24px; padding-right: 24px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="dot" id="dot"></span>Orbix relay</h1>
+  <div class="status" id="status">pairing…</div>
+</header>
+<main id="main"></main>
+<div class="toast" id="toast"></div>
+<!--__RELAY_SCRIPT__-->
+</body>
+</html>
