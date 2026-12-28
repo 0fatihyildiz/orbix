@@ -1522,6 +1522,9 @@ mod tests {
 
     #[test]
     fn a_run_that_ends_takes_its_budget_with_it() {
+        let _registry = crate::config::test_config_env_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let run = |id: &str| OrchestrateRun {
             run_id: id.into(),
             team: None,
