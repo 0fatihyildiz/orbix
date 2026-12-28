@@ -28,7 +28,7 @@ Three errors carry `level`, `reason`, and `remedies` beside their message and ex
 
 ## Repository trust
 
-Trust is per repository, keyed by the repository's common Git directory so every worktree shares it, and stored in `<state_dir>/repo-trust.json`.  If `<state_dir>/repo-trust.json` cannot be read or rewritten, `repo trust` and `repo untrust` answer `trust_store_unavailable`, and a repository whose trust cannot be read counts as untrusted.A repository Orbix has never seen is **trusted**: nothing changes for existing checkouts until you say otherwise.
+Trust is per repository, keyed by the repository's common Git directory so every worktree shares it, and stored in `<state_dir>/repo-trust.json`.  If `<state_dir>/repo-trust.json` cannot be read or rewritten, `repo trust` and `repo untrust` answer `trust_store_unavailable`, and a repository whose trust cannot be read counts as untrusted. A repository Orbix has never seen is **trusted**: nothing changes for existing checkouts until you say otherwise.
 
 ```bash
 orbix repo untrust ~/src/that-fork   # require the untrusted profile here
