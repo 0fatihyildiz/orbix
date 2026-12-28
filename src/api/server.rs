@@ -849,6 +849,9 @@ fn handle_request(
     if let Method::OrchestrateStatus(target) = request.method {
         return super::orchestrate::status(request.id, target, api_tx);
     }
+    if matches!(&request.method, Method::OrchestrateList(_)) {
+        return super::orchestrate::list(request.id);
+    }
     if let Method::OrchestrateStop(target) = request.method {
         return super::orchestrate::stop(request.id, target, api_tx);
     }

@@ -161,6 +161,7 @@ operations::define_operations! {
     PaneClose(PaneTarget) => "pane.close", true, true;
     OrchestrateRun(OrchestrateRunParams) => "orchestrate.run", true, false;
     OrchestrateStatus(OrchestrateTarget) => "orchestrate.status", false, false;
+    OrchestrateList(EmptyParams) => "orchestrate.list", false, false;
     OrchestrateStop(OrchestrateTarget) => "orchestrate.stop", true, false;
     PopupClose(EmptyParams) => "popup.close", true, false;
     EventsSubscribe(EventsSubscribeParams) => "events.subscribe", false, false;

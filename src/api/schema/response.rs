@@ -11,7 +11,9 @@ use super::integrations::{
     IntegrationInstallResult, IntegrationTarget, IntegrationUninstallResult,
 };
 use super::ledger::LedgerSummary;
-use super::orchestrate::{OrchestrateReportWorkers, OrchestrateRun, OrchestrateStatus};
+use super::orchestrate::{
+    OrchestrateReportWorkers, OrchestrateRun, OrchestrateRunSummary, OrchestrateStatus,
+};
 use super::otel::OtelStatus;
 use super::panes::{
     LayoutDescription, PaneEdgesResult, PaneFocusDirectionResult, PaneInfo, PaneLayoutSnapshot,
@@ -257,6 +259,10 @@ pub enum ResponseResult {
     },
     AgentSlots {
         slots: Vec<AgentSlotInfo>,
+    },
+    /// `orchestrate.list`: every run of this server, newest first.
+    OrchestrateList {
+        runs: Vec<OrchestrateRunSummary>,
     },
     ApprovalsList {
         approvals: Vec<ApprovalInfo>,

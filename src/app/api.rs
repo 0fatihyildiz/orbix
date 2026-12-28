@@ -1401,6 +1401,7 @@ impl App {
             Method::OrchestrateRun(_)
             | Method::OrchestrateFanout(_)
             | Method::OrchestrateStatus(_)
+            | Method::OrchestrateList(_)
             | Method::OrchestrateStop(_) => {
                 return responses::encode_error(
                     request.id,

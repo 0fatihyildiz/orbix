@@ -126,11 +126,13 @@ orbix pane read w1:p2 --source recent --lines 50
 | トークン | `token.create`、`token.list`、`token.revoke` |
 | 台帳 | `ledger.add`、`ledger.list`、`ledger.summary` |
 | OpenTelemetry | `otel.status` |
-| オーケストレーション | `orchestrate.run`、`orchestrate.fanout`、`orchestrate.status`、`orchestrate.stop` |
+| オーケストレーション | `orchestrate.run`、`orchestrate.fanout`、`orchestrate.status`、`orchestrate.list`、`orchestrate.stop` |
 | タスク | `task.add`、`task.list`、`task.claim`、`task.done`、`task.release` |
 | 予約 | `reserve.create`、`reserve.list`、`reserve.release` |
 | 分離 | `isolation.status`、`repo.status`、`repo.trust`、`repo.untrust` |
 | プルリクエスト | `pr.list`、`pr.view`、`pr.owner`、`pr.checks`、`pr.create`、`pr.assign`、`pr.diff`、`pr.route`、`pr.merge` |
+
+`orchestrate.list` はパラメータを取らず、このサーバーが開始したすべてのランを新しい順に `orchestrate_list` として返します: `runs[]` は `run_id`、`status`、`team?`、`worker_count`、`started_at` (Unix ミリ秒) です。`read` 権限が必要で、監査ログには記録されず、ワーカーごとの照会もしないため、フリートビューからポーリングできます。`orbix relay` はこれを使ってマシンごとの実行中ランと最近のランを表示します。
 
 `agent.wait` はサーバー所有でイベント駆動です。解決したペイン占有者に固定されるため、置換されたエージェントが待機を満たすことはありません。`agent.prompt` は `until` と `timeout_ms` を持つ省略可能な `wait` オブジェクトを受け付けます。これにより、プロンプト送信と待機開始を 1 つのリクエストで行い、別々の呼び出し間の競合を避けられます。解決したエージェントがすでに `blocked` の場合、`agent.prompt` は入力を送信せず、待機も開始せずに `agent_blocked` を返します。
 

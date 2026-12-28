@@ -12,9 +12,9 @@ use crate::api::schema::{
     AgentDelivery, AgentInboxParams, AgentMessageMode, AgentReadParams, AgentSendParams,
     AgentSpawnParams, AgentStartParams, AgentStatus, ErrorBody, FanoutParams, IsolationRequest,
     Method, OrchestrateLayout, OrchestrateReportWorkers, OrchestrateRun, OrchestrateRunParams,
-    OrchestrateStatus, OrchestrateTarget, OrchestrateWorker, OrchestrateWorkerReport,
-    OrchestrateWorkerSpec, OrchestrateWorktree, PaneTarget, ReadFormat, ReadSource, ResponseResult,
-    SplitDirection, WorktreeCreateParams, DEFAULT_FANOUT_KIND,
+    OrchestrateRunSummary, OrchestrateStatus, OrchestrateTarget, OrchestrateWorker,
+    OrchestrateWorkerReport, OrchestrateWorkerSpec, OrchestrateWorktree, PaneTarget, ReadFormat,
+    ReadSource, ResponseResult, SplitDirection, WorktreeCreateParams, DEFAULT_FANOUT_KIND,
 };
 use crate::api::ApiRequestSender;
 use crate::app::agents::valid_agent_team;
@@ -1191,6 +1191,31 @@ pub(crate) fn status(
     }
 }
 
+/// `orchestrate.list`: every run this server started, newest first, as a
+/// summary. Runs live in memory for the server's lifetime, so this is the
+/// whole history; nothing is looked up per worker.
+pub(crate) fn list(request_id: String) -> String {
+    let mut runs: Vec<OrchestrateRunSummary> = RUNS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .values()
+        .map(|run| OrchestrateRunSummary {
+            run_id: run.run_id.clone(),
+            status: run.status,
+            team: run.team.clone(),
+            worker_count: run.workers.len(),
+            started_at: run.created_at,
+        })
+        .collect();
+    runs.sort_by(|left, right| {
+        right
+            .started_at
+            .cmp(&left.started_at)
+            .then_with(|| left.run_id.cmp(&right.run_id))
+    });
+    encode_success(request_id, ResponseResult::OrchestrateList { runs })
+}
+
 /// Closes only the panes the run created and that still show the run's terminal.
 pub(crate) fn stop(
     request_id: String,
@@ -1413,6 +1438,70 @@ mod tests {
         RUNS.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove("budget-mark-test");
+    }
+
+    #[test]
+    fn list_reports_every_run_newest_first_without_workers() {
+        let run = |id: &str, status: OrchestrateStatus, team: Option<&str>, created_at: u64| {
+            OrchestrateRun {
+                run_id: id.into(),
+                team: team.map(str::to_owned),
+                layout: OrchestrateLayout::Auto,
+                status,
+                created_at,
+                workers: vec![],
+                report: None,
+            }
+        };
+        let mut older = run("list-older", OrchestrateStatus::Done, Some("backend"), 10);
+        older.workers.push(OrchestrateWorker {
+            name: "worker-a".into(),
+            kind: "pi".into(),
+            model: None,
+            pane_id: "w1:p2".into(),
+            terminal_id: "t2".into(),
+            workspace_id: None,
+            cwd: None,
+            worktree_path: None,
+            isolation: None,
+            task: "t".into(),
+            agent_status: None,
+            task_delivery: None,
+            reply: None,
+            reply_source: None,
+            error: None,
+        });
+        let newest = run("list-newest", OrchestrateStatus::Running, None, 30);
+        {
+            let mut runs = RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            runs.insert(older.run_id.clone(), older.clone());
+            runs.insert(newest.run_id.clone(), newest.clone());
+        }
+        let response = list("cli:orchestrate:list".into());
+        let listed: serde_json::Value = serde_json::from_str(&response).unwrap();
+        let mine: Vec<&serde_json::Value> = listed["result"]["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|run| {
+                run["run_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("list-")
+            })
+            .collect();
+        assert_eq!(mine.len(), 2, "{}", listed["result"]["runs"]);
+        assert_eq!(
+            mine[0],
+            &serde_json::json!({ "run_id": "list-newest", "status": "running", "worker_count": 0, "started_at": 30 })
+        );
+        assert_eq!(
+            mine[1],
+            &serde_json::json!({ "run_id": "list-older", "status": "done", "team": "backend", "worker_count": 1, "started_at": 10 })
+        );
+        let mut runs = RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        runs.remove("list-older");
+        runs.remove("list-newest");
     }
 
     #[test]

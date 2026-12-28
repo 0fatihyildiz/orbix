@@ -246,6 +246,20 @@ pub struct OrchestrateRun {
     pub report: Option<serde_json::Value>,
 }
 
+/// One run as `orchestrate.list` reports it: what a fleet view needs, without
+/// the workers or the report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct OrchestrateRunSummary {
+    pub run_id: String,
+    pub status: OrchestrateStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// Workers the run started, whatever became of them.
+    pub worker_count: usize,
+    /// Unix milliseconds, when the run was created.
+    pub started_at: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OrchestrateWorkerReport {
     pub name: String,

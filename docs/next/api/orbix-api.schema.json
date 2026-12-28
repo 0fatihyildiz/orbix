@@ -8534,6 +8534,22 @@
         {
           "properties": {
             "method": {
+              "const": "orchestrate.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "orchestrate.stop",
               "type": "string"
             },
@@ -12198,6 +12214,42 @@
           ],
           "type": "object"
         },
+        "OrchestrateRunSummary": {
+          "description": "One run as `orchestrate.list` reports it: what a fleet view needs, without\nthe workers or the report.",
+          "properties": {
+            "run_id": {
+              "type": "string"
+            },
+            "started_at": {
+              "description": "Unix milliseconds, when the run was created.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "$ref": "#/schemas/success_response/$defs/OrchestrateStatus"
+            },
+            "team": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "worker_count": {
+              "description": "Workers the run started, whatever became of them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "run_id",
+            "status",
+            "worker_count",
+            "started_at"
+          ],
+          "type": "object"
+        },
         "OrchestrateStatus": {
           "oneOf": [
             {
@@ -15267,6 +15319,26 @@
               "required": [
                 "type",
                 "slots"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "`orchestrate.list`: every run of this server, newest first.",
+              "properties": {
+                "runs": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/OrchestrateRunSummary"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "orchestrate_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "runs"
               ],
               "type": "object"
             },

@@ -172,6 +172,7 @@ impl Method {
             Self::OtelStatus(_) => ("Report the OpenTelemetry export configuration, headers redacted, and the exporter's counters.", "otel_status", &[]),
             Self::OrchestrateRun(_) => ("Start every worker of a JSON plan at its isolation level, in its own worktree when it has one, and collect a report.", "orchestrate_run", &["orchestrate_invalid_plan", "orchestrate_plan_invalid", "orchestrate_spawn_failed", "isolation_required", "isolation_unavailable"]),
             Self::OrchestrateStatus(_) => ("Report an orchestration run and its workers.", "orchestrate_run", &["orchestrate_run_not_found"]),
+            Self::OrchestrateList(_) => ("List every orchestration run of this server, newest first: id, status, team, worker count, and start time.", "orchestrate_list", &[]),
             Self::OrchestrateStop(_) => ("Stop a run and close the panes it created.", "orchestrate_stopped", &["orchestrate_run_not_found"]),
             Self::OrchestrateFanout(_) => ("Start `count` workers on one prompt as one run, named fan-<run>-N, each told its index and how task claims and reservations divide the work.", "orchestrate_report", &["orchestrate_invalid_plan", "orchestrate_spawn_failed"]),
             Self::PopupClose(_) => ("Close the attached client's popup.", "ok", &["popup_not_open"]),
