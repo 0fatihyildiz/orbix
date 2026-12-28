@@ -116,18 +116,18 @@ orbix night unschedule
 
 ## 中继
 
-`orbix relay` 是[手机审批](/docs/zh-cn/relay/)背后的自托管中继：一台机器运行监听器，手机打开一个一次性配对链接，此后它就能查看每台机器的智能体并回答被阻塞的那些，手机上不保存任何 Orbix 凭据。中继不添加套接字 API 方法；它通过本地套接字以 `relay` 行动者身份与自己的 Orbix 通信，因此每次应答都是一行审计日志。
+`orbix relay` 是[手机审批](/zh-cn/docs/relay/)背后的自托管中继：一台机器运行监听器，手机打开一个一次性配对链接，此后它就能查看每台机器的智能体并回答被阻塞的那些，手机上不保存任何 Orbix 凭据。中继不添加套接字 API 方法；它通过本地套接字以 `relay` 行动者身份与自己的 Orbix 通信，因此每次应答都是一行审计日志。
 
 ```bash
 orbix relay serve [--listen ADDR:PORT] [--json]   # 运行中继直到 Ctrl-C (默认 127.0.0.1:8787)
-orbix relay pair [--ttl DURATION] [--host HOST] [--json]   # 给手机或机器的一次性链接
+orbix relay pair [--ttl DURATION] [--host HOST] [--url BASE] [--json]   # 给手机或机器的一次性链接
 orbix relay status [--json]                        # 已配对的设备与待使用的链接
 orbix relay revoke <ID> [--json]                   # 忘掉一个设备
 orbix relay revoke --all [--invitations] [--json]  # 忘掉所有设备以及所有待使用的链接
 orbix relay link [--url URL] [--token KEY] [--name LABEL]   # 在另一台机器上：加入机群
 ```
 
-`serve --listen` 接受 `127.0.0.1:PORT` (仅本机)、`0.0.0.0:PORT` (局域网或 VPN) 或端口 `0` (任选空闲端口)；带 `--json` 时在开始监听后打印一行 `{"id","listen","url","loopback"}`。`pair` 打印 `http://<host>:<port>/#k=<key>` (若 `PATH` 中有 `qrencode` 还会打印二维码)，在 `[relay] pairing_ttl` (或 `--ttl`) 内有效且只能用于一台设备；`--host` 是手机能访问到的地址 (默认为监听地址，`0.0.0.0` 时为机器的局域网名)。`link` 在 `--url` 中接受完整的配对链接，或裸 URL 加 `--token`，把注册信息保存到 `<state_dir>/relay/link.json`，之后的运行不带参数即可重新连接；当中继不再认识它时以 `relay_link_revoked` 退出。配对、链接以及从手机访问，见[中继页面](/docs/zh-cn/relay/)。
+`serve --listen` 接受 `127.0.0.1:PORT` (仅本机)、`0.0.0.0:PORT` (局域网或 VPN) 或端口 `0` (任选空闲端口)；带 `--json` 时在开始监听后打印一行 `{"id","listen","url","loopback"}`。`pair` 打印 `http://<host>:<port>/#k=<key>` (若 `PATH` 中有 `qrencode` 还会打印二维码)，在 `[relay] pairing_ttl` (或 `--ttl`) 内有效且只能用于一台设备；`--host` 是手机能访问到的地址 (默认为监听地址，`0.0.0.0` 时为机器的局域网名)。`link` 在 `--url` 中接受完整的配对链接，或裸 URL 加 `--token`，把注册信息保存到 `<state_dir>/relay/link.json`，之后的运行不带参数即可重新连接；当中继不再认识它时以 `relay_link_revoked` 退出。配对、链接以及从手机访问，见[中继页面](/zh-cn/docs/relay/)。
 
 错误以 `orbix relay: <message> (<code>)` 打印，带 `--json` 时在 stderr 上输出 `{"error":{"code","message"}}` 信封，退出码为 1：`relay_not_running` (`pair`、`status`、`revoke` 在状态目录下找不到中继)、`relay_unreachable`、`relay_disabled` (`[relay] enabled = false`)、`relay_listen_invalid`、`relay_ttl_invalid`、`relay_full` (所有配对名额都已占用)、`relay_unknown_device`、`relay_link_revoked`。用法错误为退出码 2。
 
@@ -460,7 +460,7 @@ orbix agent interrupt <target>
 orbix agent send <to> <message> [--team] [--mode queue|hook|steer] [--no-inject] [--interrupt] [--wait] [--timeout MS]
 orbix agent broadcast <message> [--team TEAM] [--mode queue|hook|steer] [--no-inject] [--interrupt]
 orbix agent inbox [--all] [--wait] [--timeout MS] [--json]
-orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS]
+orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS] [--max-cost USD] [--park-max DURATION]
 orbix orchestrate status <run-id>
 orbix orchestrate stop <run-id>
 orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--driver TIER] [--isolation LEVEL] [--max-cost USD] [--park-max DURATION] [--no-wait] [--timeout MS] [--json]
@@ -490,7 +490,7 @@ orbix approvals classes [--kind K] [--json]
 
 `agent start --slot NAME`（以及 `agent spawn`）为 agent 提供独立身份：Orbix 以 `0700` 权限创建 `<config_dir>/slots/<kind>/<NAME>/`，并把该 kind 的配置主目录变量（`kinds[].config_dir_envs`）指向它来启动 agent，因此设置、凭据和会话按 slot 相互隔离。slot 名由字母、数字、`-`、`_`、`.` 组成，长度 1–64 个字符，且不能以 `.` 开头；否则返回 `invalid_agent_slot`。没有文档化主目录变量的 kind（`cursor`、`devin`、`agy`、`omp`、`mastracode`、`opencode`、`droid`、`amp`、`kilo`、`qodercli`、`maki`、`muse`）返回 `agent_slot_unsupported`。`agent_started` 和 `agent_spawned` 结果会报告 `slot` 和 `slot_dir`。`agent slots` 列出每个 slot 目录及其递归大小和最新文件时间（`last_used_ms`，Unix 毫秒），最近使用的排在前面；`--kind` 可限定为单个 kind，文本输出为制表符分隔的 `kind`、`name`、`bytes`、`last used`、`path`。
 
-每个启动的代理都携带一个隔离级别。`agent start` 和 `agent spawn` 上的 `--isolation LEVEL` 取 `inherit`（默认：仓库所要求的级别，受信任的仓库为 `none`）、`none`、`worktree`、`agent-sandbox`、`container` 或 `microvm`；`agent.spawn` 指定 `worktree` 时会先创建 worktree 并在其根窗格中启动代理。主机无法提供的级别会以 `isolation_unavailable` 失败且不会创建任何东西；在用 `orbix repo untrust` 标记的仓库中，显式指定更低的级别会以 `isolation_required` 失败。两个错误都在消息之外携带 `level`、`reason` 和 `remedies`。`agent get` 和 `pane list` 按窗格报告 `isolation`，`orbix isolation status [--json]` 列出此主机能提供的级别，`orbix repo trust|untrust|status [<PATH>] [--json]` 管理 `<state_dir>/repo-trust.json` 中的仓库信任。请参阅[隔离](/docs/zh-cn/isolation/)。
+每个启动的代理都携带一个隔离级别。`agent start` 和 `agent spawn` 上的 `--isolation LEVEL` 取 `inherit`（默认：仓库所要求的级别，受信任的仓库为 `none`）、`none`、`worktree`、`agent-sandbox`、`container` 或 `microvm`；`agent.spawn` 指定 `worktree` 时会先创建 worktree 并在其根窗格中启动代理。主机无法提供的级别会以 `isolation_unavailable` 失败且不会创建任何东西；在用 `orbix repo untrust` 标记的仓库中，显式指定更低的级别会以 `isolation_required` 失败。两个错误都在消息之外携带 `level`、`reason` 和 `remedies`。`agent get` 和 `pane list` 按窗格报告 `isolation`，`orbix isolation status [--json]` 列出此主机能提供的级别，`orbix repo trust|untrust|status [<PATH>] [--json]` 管理 `<state_dir>/repo-trust.json` 中的仓库信任。请参阅[隔离](/zh-cn/docs/isolation/)。
 
 启动的 agent 不会整体继承窗格 shell 的环境。Orbix 会输入一条基于允许列表的启动行（`env -i` 加上对 `PATH`、`HOME`、`TERM`、`LANG`、`LC_*`、`XDG_*`、`ORBIX_*`、`OTEL_*`、该 kind 的配置主目录变量以及少量基础变量的重新导出；完整列表见配置参考的 `[agents]` 部分），因此泄漏的 `ANTHROPIC_API_KEY` 或 `GITHUB_TOKEN` 不会再传到本应使用订阅登录的 agent。`--env NAME=VALUE` 为单次启动设置变量（这是有意传入密钥的方式），`--env NAME` 则把窗格 shell 中 `NAME` 的值传过去；两者都可重复使用，名称必须是 shell 安全的（否则返回 `invalid_env`），`[agents] env_passthrough` / `[agents.env]` 可对每次启动做同样的配置。`[agents] strip_env = false` 可恢复完整继承。
 
@@ -583,7 +583,7 @@ orbix reserve release <FILE>... [--json] | --all
 
 ## 拉取请求
 
-`orbix pr` 通过你自己的 `gh` 登录与 GitHub 交互，并把智能体需要的内容发送给拥有该分支的智能体。每条命令都作用于工作目录所在的仓库，未指定 `--branch` 时作用于检出的当前分支。首先会运行 `gh auth status`；失败时命令返回 `pr_provider_unavailable` 及其对治办法，其他什么都不做。所有权规则与围栏请参见[拉取请求](/docs/zh-cn/pull-requests/)。
+`orbix pr` 通过你自己的 `gh` 登录与 GitHub 交互，并把智能体需要的内容发送给拥有该分支的智能体。每条命令都作用于工作目录所在的仓库，未指定 `--branch` 时作用于检出的当前分支。首先会运行 `gh auth status`；失败时命令返回 `pr_provider_unavailable` 及其对治办法，其他什么都不做。所有权规则与围栏请参见[拉取请求](/zh-cn/docs/pull-requests/)。
 
 ```bash
 orbix pr create [--title TEXT] [--body-file FILE] [--draft] [--base BRANCH] [--branch NAME] [--json]
@@ -813,7 +813,7 @@ agent 命令（`agent get|read|explain|send-keys|rename|tag|focus|prompt|wait|se
 - 当多个活跃 agent 使用同名时，命令以退出码 3 结束并打印 `ambiguous_target`，每个窗格一个 `candidates` 条目（`pane_id`、`terminal_id`、`workspace_id`、`tab_id`、`cwd`、`agent_status`）；用窗格 ID 选定一个。不会有任何更改。
 - 其他任何形式——名字或窗格标题的子串、团队名——都不是目标：命令以 `agent_not_found` 退出码 1 结束。团队是 `agent send <TEAM> --team` 和 `agent broadcast --team` 的过滤器，从来不是单个目标。
 
-pane 命令（`pane … <pane_id>`）只接受精确的窗格 ID，因此永远不会返回 `ambiguous_target`。socket API 以同样的规则解析 agent 目标；见 [socket API](/docs/zh-cn/socket-api)。
+pane 命令（`pane … <pane_id>`）只接受精确的窗格 ID，因此永远不会返回 `ambiguous_target`。socket API 以同样的规则解析 agent 目标；见 [socket API](/zh-cn/docs/socket-api)。
 
 ## 读取来源
 

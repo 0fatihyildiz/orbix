@@ -42,7 +42,7 @@ orbix api describe agent.send       # 单个方法：schema、必填参数、错
 orbix api describe agent.send --json
 ```
 
-传入不是方法的名字时打印 `unknown_method` 并以退出码 2 结束。输出形状见 [CLI 参考](/docs/zh-cn/cli-reference)。
+传入不是方法的名字时打印 `unknown_method` 并以退出码 2 结束。输出形状见 [CLI 参考](/zh-cn/docs/cli-reference)。
 
 ## 你能控制什么
 
@@ -519,7 +519,7 @@ v1 没有 Orbix 管理的插件存储 API。`ORBIX_PLUGIN_CONFIG_DIR` 和 `ORBIX
 
 `token.create`（`grants`、`name?`、`workspace_id?`、`team?`、`ttl_ms?`）铸造一个令牌，并以 `token_created` 返回一次 `token` 字符串及其 `info`（`id`、`name`、`grants`、`workspace_id`、`team`、`created_at`、`expires_at`、`revoked_at`）；服务器只保存密钥的 SHA-256 摘要。`token.list` 以 `token_list` 返回每个令牌的 `info`，`token.revoke`（`id`）设置 `revoked_at` 并返回 `token_revoked`。三者都需要 `manage` 权限。
 
-`isolation.status`（`cwd?`）以 `isolation_status` 返回每个级别的 `available` 与 `refusal`（`level`、`reason`、`remedies`）、有文档化沙箱的代理种类、PATH 上的程序，以及仓库的信任状态；它需要 `read` 权限。`repo.status` 返回 `repo_status`；`repo.trust` 和 `repo.untrust` 需要 `manage`，会被记入审计日志，并以仓库的 `info`（`path`、`workdir`、`common_dir`、`trust`、`required_level`）返回 `repo_trust`/`repo_untrust`，在仓库之外返回 `repository_not_found`。`agent.start` 和 `agent.spawn` 接受 `isolation`（默认 `inherit`），并以在 `code` 和 `message` 旁平铺的 `level`、`reason`、`remedies` 返回 `isolation_required` 或 `isolation_unavailable`；每次容器删除都记为 `isolation.container_removed`。 服务器侧事件也会记入审计日志：Orbix 删除的每个容器记为 `isolation.container_removed`（随其窗格，或在服务器启动的垃圾清理中），恢复的代理因保存的隔离无法再提供而保持未启动时记为 `isolation_restore_failed`，`agent spawn --isolation worktree` 在启动失败后收回 worktree 时记为 `agent.spawn.worktree_removed`。
+`isolation.status`（`cwd?`）以 `isolation_status` 返回每个级别的 `available` 与 `refusal`（`level`、`reason`、`remedies`）、有文档化沙箱的代理种类、PATH 上的程序，以及仓库的信任状态；它需要 `read` 权限。`repo.status` 返回 `repo_status`；`repo.trust` 和 `repo.untrust` 需要 `manage`，会被记入审计日志，并以仓库的 `info`（`path`、`workdir`、`common_dir`、`trust`、`required_level`）返回 `repo_trust`/`repo_untrust`，在仓库之外返回 `repository_not_found`。`agent.start` 和 `agent.spawn` 接受 `isolation`（默认 `inherit`），并以在 `code` 和 `message` 旁平铺的 `level`、`reason`、`remedies` 返回 `isolation_required` 或 `isolation_unavailable` 或 `invalid_agent_argument`；每次容器删除都记为 `isolation.container_removed`。 服务器侧事件也会记入审计日志：Orbix 删除的每个容器记为 `isolation.container_removed`（随其窗格，或在服务器启动的垃圾清理中），恢复的代理因保存的隔离无法再提供而保持未启动时记为 `isolation_restore_failed`，`agent spawn --isolation worktree` 在启动失败后收回 worktree 时记为 `agent.spawn.worktree_removed`。
 
 客户端在信封的 `auth` 字段中出示令牌。未知、过期或已撤销的令牌返回 `invalid_token`；否则先像窗格一样检查令牌的权限（`token <id> lacks grant <grant> for <method>`），再检查其范围：带 `workspace_id` 的令牌在请求指名另一个工作区时被拒绝，在未指名其工作区的 `workspace.create`、`tab.create`、`worktree.create`、`worktree.open` 上也被拒绝；带 `team` 的令牌在请求指名另一个团队时被拒绝，未指名团队的请求会被写入它的团队，并且只能 `agent.send` 给自己的团队。令牌发出的请求以 `actor: {kind: "token", token_id}` 写入审计日志。
 
@@ -855,7 +855,7 @@ orbix agent wait w1:p1 --until blocked
 }
 ```
 
-agent 的 `target` 是精确的窗格 ID 或精确的 agent 名。当多个活跃 agent 使用同名时，所有解析目标的 `agent.*` 方法都返回 `ambiguous_target`，错误体中每个窗格一个 `candidates` 条目（`pane_id`、`terminal_id`、`workspace_id`、`tab_id`、`cwd`、`agent_status`）。名字或窗格标题的子串永远不会被匹配。CLI 遇到此错误以退出码 3 结束；退出码表见 [CLI 参考](/docs/zh-cn/cli-reference)。
+agent 的 `target` 是精确的窗格 ID 或精确的 agent 名。当多个活跃 agent 使用同名时，所有解析目标的 `agent.*` 方法都返回 `ambiguous_target`，错误体中每个窗格一个 `candidates` 条目（`pane_id`、`terminal_id`、`workspace_id`、`tab_id`、`cwd`、`agent_status`）。名字或窗格标题的子串永远不会被匹配。CLI 遇到此错误以退出码 3 结束；退出码表见 [CLI 参考](/zh-cn/docs/cli-reference)。
 
 ```json
 {
@@ -902,7 +902,7 @@ agent 的 `target` 是精确的窗格 ID 或精确的 agent 名。当多个活�
 | `display-message -p [-t TARGET] [-F FMT]` | 目标窗格的一行格式化输出 |
 | `kill-pane -t TARGET`、`kill-window -t TARGET`、`rename-window -t TARGET -n NAME` | `pane.close`、`tab.close`、`tab.rename` |
 
-目标、键名和格式遵循 tmux，连同子集一起列在 [CLI 参考](/docs/zh-cn/cli-reference) 中。子集之外的任何内容都以 `orbix tmux shim: unsupported <arguments>` 退出码 1 结束；不会被静默忽略。
+目标、键名和格式遵循 tmux，连同子集一起列在 [CLI 参考](/zh-cn/docs/cli-reference) 中。子集之外的任何内容都以 `orbix tmux shim: unsupported <arguments>` 退出码 1 结束；不会被静默忽略。
 
 ## 协议稳定性
 

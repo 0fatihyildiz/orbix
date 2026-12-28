@@ -20,10 +20,11 @@ Every agent Orbix starts carries an isolation level. The level is launch policy 
 
 `orbix isolation status [--json]` reports which levels this host can provide, which agent kinds document a sandbox, whether `docker`, `podman`, `bwrap`, and `socat` are on PATH, and the trust state of the repository around you. `agent get` and `pane list` report each pane's `isolation`: `level`, `source` (`explicit` or `inherit`), and for `container` and `microvm` the `runtime`, `image`, and host `workdir`.
 
-Two errors carry `level`, `reason`, and `remedies` beside their message and exit 1:
+Three errors carry `level`, `reason`, and `remedies` beside their message and exit 1:
 
 - `isolation_required`: the repository is untrusted and the caller named a lower level than it requires.
-- `isolation_unavailable`: the host cannot provide the level — no image or launcher configured, the runtime not on PATH or not answering `info`, a sandbox dependency missing, a kind without a documented sandbox, or an agent argument that would switch the sandbox off again.
+- `isolation_unavailable`: the host cannot provide the level — no image or launcher configured, the runtime not on PATH or not answering `info`, a sandbox dependency missing, or a kind without a documented sandbox.
+- `invalid_agent_argument`: an agent argument would switch the sandbox `agent-sandbox` switched on back off (`--settings` or `--dangerously-skip-permissions` for Claude Code; `--sandbox`, `--ask-for-approval`, `-c`, `--config`, `--profile`, and their `--flag=value` forms for Codex). Drop the argument, or choose `--isolation none` and pass the vendor's own flags.
 
 ## Repository trust
 

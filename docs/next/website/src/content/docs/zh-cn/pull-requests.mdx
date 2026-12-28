@@ -7,7 +7,7 @@ description: 通过你自己的 gh 打开、检查并合并拉取请求，并把
 
 ## 提供方
 
-每条命令都通过 GitHub CLI `gh` 与 GitHub 交互。`gh` 由 Orbix 服务器以你的登录（`gh auth login` 或 `GH_TOKEN`）运行。在其他任何事之前，`gh auth status` 必须成功；否则命令返回 `pr_provider_unavailable` 及其对治办法，其他什么都不做。每次 `gh` 调用都有超时，在你运行 `orbix pr` 的工作目录中执行，并且只从服务器继承 `HOME`、`PATH`、区域与用户变量以及 `GH_*`，绝不继承 Orbix 自己的套接字或窗格变量。提示已被禁用，因此 `pr create` 永远不会等待回答：请先推送分支，或者传入 `--branch` 让 `gh` 跳过推送。配置中的 `[pr]` 表（见[配置](/docs/zh-cn/configuration/#拉取请求)）设定基础分支、差异上限以及 `pr checks --watch` 的轮询。
+每条命令都通过 GitHub CLI `gh` 与 GitHub 交互。`gh` 由 Orbix 服务器以你的登录（`gh auth login` 或 `GH_TOKEN`）运行。在其他任何事之前，`gh auth status` 必须成功；否则命令返回 `pr_provider_unavailable` 及其对治办法，其他什么都不做。每次 `gh` 调用都有超时，在你运行 `orbix pr` 的工作目录中执行，并且只从服务器继承 `HOME`、`PATH`、区域与用户变量以及 `GH_*`，绝不继承 Orbix 自己的套接字或窗格变量。提示已被禁用，因此 `pr create` 永远不会等待回答：请先推送分支，或者传入 `--branch` 让 `gh` 跳过推送。配置中的 `[pr]` 表（见[配置](/zh-cn/docs/configuration/#拉取请求)）设定基础分支、差异上限以及 `pr checks --watch` 的轮询。
 
 ## 谁拥有分支
 

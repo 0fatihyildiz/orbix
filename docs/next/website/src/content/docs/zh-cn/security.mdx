@@ -115,7 +115,7 @@ Git 拒绝在属于其他用户的仓库中操作。`orbix worktree` 命令遵�
 
 审批、沙箱和自动批准设置属于各个 agent，原样传递。Orbix 不在窗格外添加沙箱。如果需要隔离，请在 VM 或容器中运行 agent，或者用宿主机可见的沙箱工具包装它，并设置 `ORBIX_AGENT` 以保持检测有效。参见 [VM 与沙箱包装器](/zh-cn/docs/agents/#虚拟机与沙箱包装器)。
 
-隔离级别是启动策略，而不是 Orbix 自己的沙箱：`--isolation agent-sandbox` 通过厂商文档化的开关启用厂商自己的沙箱，`container` 和 `microvm` 用你配置并信任的运行时或启动器包裹启动，`worktree` 只是检出。Orbix 会拒绝主机无法提供的级别且绝不降级，但它不会验证厂商的沙箱、容器镜像或启动器实际隔离了什么：挂载了 Docker 套接字的镜像，或 `network = "default"`，有多开放取决于你的设置。容器随其窗格一起删除，并在服务器启动时回收；每次删除都会记入审计日志。保存的隔离在恢复时绝不会被打折：以 `agent-sandbox`、`container` 或 `microvm` 保存的代理要么通过同样的包裹器恢复，要么根本不恢复；无法再提供该级别的主机会让它保持未启动，并留下 `isolation_restore_failed` 通知和一条审计日志。请参阅[隔离](/docs/zh-cn/isolation/)。
+隔离级别是启动策略，而不是 Orbix 自己的沙箱：`--isolation agent-sandbox` 通过厂商文档化的开关启用厂商自己的沙箱，`container` 和 `microvm` 用你配置并信任的运行时或启动器包裹启动，`worktree` 只是检出。Orbix 会拒绝主机无法提供的级别且绝不降级，但它不会验证厂商的沙箱、容器镜像或启动器实际隔离了什么：挂载了 Docker 套接字的镜像，或 `network = "default"`，有多开放取决于你的设置。容器随其窗格一起删除，并在服务器启动时回收；每次删除都会记入审计日志。保存的隔离在恢复时绝不会被打折：以 `agent-sandbox`、`container` 或 `microvm` 保存的代理要么通过同样的包裹器恢复，要么根本不恢复；无法再提供该级别的主机会让它保持未启动，并留下 `isolation_restore_failed` 通知和一条审计日志。请参阅[隔离](/zh-cn/docs/isolation/)。
 
 ## 夜间模式无人值守地运行智能体
 

@@ -227,7 +227,7 @@ orbix agent tag <TARGET> --clear
 ## 运行计划
 
 ```bash
-orbix orchestrate run <plan.json|-> [--no-wait] [--timeout <MS>]
+orbix orchestrate run <plan.json|-> [--no-wait] [--timeout <MS>] [--max-cost USD] [--park-max DURATION]
 orbix orchestrate status <RUN-ID>
 orbix orchestrate stop <RUN-ID>
 ```
@@ -315,7 +315,7 @@ orbix reserve release src/config.rs src/config/
 
 工作者用 `task list` 挑选任务，用 `task claim <id>` 认领，并在修改前用 `reserve <paths> --task <id>` 预留将要改动的路径。第一个认领者获胜：第二个会得到指明持有者的 `task_already_claimed`，且什么都不会改变；只有持有者（或窗格外的人类）可以 `task done` 或 `task release`。当某个请求路径与另一个持有者的预留相等、位于其之下或其之上时，`reserve` 返回带 `conflicts[]`（路径、持有者、窗格、任务、开始时间、过期时间）的 `reservation_conflict`，且该次调用不会预留任何路径；工作者会改选其他路径或其他任务，而不是等待。预留会在 `[tasks] reservation_ttl` 到期、被释放、持有者的窗格关闭或其智能体被释放时结束，因此死掉的工作者永远不会卡住列表。
 
-持有者由调用方推导，绝不信任请求体：在窗格内运行的命令以该窗格及其智能体名称作为持有者，无论 `--agent` 写的是什么。想要分派工作的 lead 在自己的窗格内写入列表，然后告诉每个工作者去认领；`agent send` 和 `agent broadcast` 负责传递指令。完整的命令与套接字参考见 [CLI 参考](/docs/zh-cn/cli-reference#任务与预留) 和 [套接字 API](/docs/zh-cn/socket-api#原始方法)。
+持有者由调用方推导，绝不信任请求体：在窗格内运行的命令以该窗格及其智能体名称作为持有者，无论 `--agent` 写的是什么。想要分派工作的 lead 在自己的窗格内写入列表，然后告诉每个工作者去认领；`agent send` 和 `agent broadcast` 负责传递指令。完整的命令与套接字参考见 [CLI 参考](/zh-cn/docs/cli-reference#任务与预留) 和 [套接字 API](/zh-cn/docs/socket-api#原始方法)。
 
 要在同一个提示词上把多个工作者作为一次运行启动，请使用 fan-out：
 
@@ -339,7 +339,7 @@ orbix orchestrate stop r2
 | `path_outside_repo` / `reservation_invalid_path` | `..`、仓库之外的绝对路径或空路径。 |
 | `invalid_params` / `tasks_unavailable` | `reserve release` 没有路径或 `all`；列表文件无法读取或写入。 |
 
-认领与预留只是 OS 用户边界内的协调提示，不是锁；见[安全](/docs/zh-cn/security#认领与预留只是提示)。
+认领与预留只是 OS 用户边界内的协调提示，不是锁；见[安全](/zh-cn/docs/security#认领与预留只是提示)。
 
 ## 错误码
 

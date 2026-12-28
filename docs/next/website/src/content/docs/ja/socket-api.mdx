@@ -42,7 +42,7 @@ orbix api describe agent.send       # 1 メソッド: スキーマ、必須パ�
 orbix api describe agent.send --json
 ```
 
-メソッドでない名前を指定すると `unknown_method` を表示して終了コード 2 で終了します。出力の形は [CLI リファレンス](/docs/ja/cli-reference) を参照してください。
+メソッドでない名前を指定すると `unknown_method` を表示して終了コード 2 で終了します。出力の形は [CLI リファレンス](/ja/docs/cli-reference) を参照してください。
 
 ## 制御できるもの
 
@@ -523,7 +523,7 @@ v1 には Orbix が管理するプラグインストレージ API はありま�
 
 `token.create`（`grants`、`name?`、`workspace_id?`、`team?`、`ttl_ms?`）はトークンを発行し、`token` 文字列を一度だけ、その `info`（`id`、`name`、`grants`、`workspace_id`、`team`、`created_at`、`expires_at`、`revoked_at`）とともに `token_created` で返します。サーバーはシークレットの SHA-256 ダイジェストのみを保存します。`token.list` はすべてのトークンの `info` を `token_list` で返し、`token.revoke`（`id`）は `revoked_at` を設定して `token_revoked` を返します。3 つとも `manage` グラントが必要です。
 
-`isolation.status`（`cwd?`）は `isolation_status` を返します。各レベルの `available` と `refusal`（`level`、`reason`、`remedies`）、サンドボックスを文書化しているエージェントの種類、PATH 上のプログラム、リポジトリの信頼状態を含み、`read` グラントが必要です。`repo.status` は `repo_status` を返します。`repo.trust` と `repo.untrust` は `manage` が必要で監査ログに記録され、リポジトリの `info`（`path`、`workdir`、`common_dir`、`trust`、`required_level`）とともに `repo_trust`/`repo_untrust` を返し、リポジトリの外では `repository_not_found` を返します。`agent.start` と `agent.spawn` は `isolation`（既定 `inherit`）を受け取り、`isolation_required` または `isolation_unavailable` を、`code` と `message` に平たん化された `level`、`reason`、`remedies` とともに返します。コンテナの削除はすべて `isolation.container_removed` として記録されます。 サーバー側のイベントも監査ログに記録されます。Orbix が削除するすべてのコンテナは `isolation.container_removed`（ペインと一緒、またはサーバー起動時のガベージ パス）、復元されたエージェントの保存された分離をもう提供できず起動しないままにした場合は `isolation_restore_failed`、`agent spawn --isolation worktree` の起動失敗後に worktree を取り戻した場合は `agent.spawn.worktree_removed` です。
+`isolation.status`（`cwd?`）は `isolation_status` を返します。各レベルの `available` と `refusal`（`level`、`reason`、`remedies`）、サンドボックスを文書化しているエージェントの種類、PATH 上のプログラム、リポジトリの信頼状態を含み、`read` グラントが必要です。`repo.status` は `repo_status` を返します。`repo.trust` と `repo.untrust` は `manage` が必要で監査ログに記録され、リポジトリの `info`（`path`、`workdir`、`common_dir`、`trust`、`required_level`）とともに `repo_trust`/`repo_untrust` を返し、リポジトリの外では `repository_not_found` を返します。`agent.start` と `agent.spawn` は `isolation`（既定 `inherit`）を受け取り、`isolation_required` または `isolation_unavailable` または `invalid_agent_argument` を、`code` と `message` に平たん化された `level`、`reason`、`remedies` とともに返します。コンテナの削除はすべて `isolation.container_removed` として記録されます。 サーバー側のイベントも監査ログに記録されます。Orbix が削除するすべてのコンテナは `isolation.container_removed`（ペインと一緒、またはサーバー起動時のガベージ パス）、復元されたエージェントの保存された分離をもう提供できず起動しないままにした場合は `isolation_restore_failed`、`agent spawn --isolation worktree` の起動失敗後に worktree を取り戻した場合は `agent.spawn.worktree_removed` です。
 
 クライアントはエンベロープの `auth` フィールドでトークンを提示します。不明・期限切れ・失効したトークンは `invalid_token` を返します。それ以外の場合はトークンのグラントがペインと同様に確認され（`token <id> lacks grant <grant> for <method>`）、続いてスコープが確認されます。`workspace_id` のトークンは別のワークスペースを名指しするリクエストと、自分のワークスペースを名指ししない `workspace.create`、`tab.create`、`worktree.create`、`worktree.open` で拒否されます。`team` のトークンは別のチームを名指しするリクエストで拒否され、チームを名指ししないリクエストには自分のチームが書き込まれ、`agent.send` は自分のチームにしか送れません。トークンが行うリクエストは `actor: {kind: "token", token_id}` としてジャーナルに記録されます。
 
@@ -861,7 +861,7 @@ orbix agent wait w1:p1 --until blocked
 }
 ```
 
-エージェントの `target` は完全なペイン ID か完全なエージェント名です。その名前を持つライブエージェントが複数あるとき、ターゲットを解決するすべての `agent.*` メソッドは `ambiguous_target` を返し、エラーボディにはペインごとに 1 つの `candidates` エントリ（`pane_id`、`terminal_id`、`workspace_id`、`tab_id`、`cwd`、`agent_status`）が入ります。名前やペインタイトルの部分文字列が一致することはありません。CLI はこのエラーで終了コード 3 になります。終了コードの表は [CLI リファレンス](/docs/ja/cli-reference) にあります。
+エージェントの `target` は完全なペイン ID か完全なエージェント名です。その名前を持つライブエージェントが複数あるとき、ターゲットを解決するすべての `agent.*` メソッドは `ambiguous_target` を返し、エラーボディにはペインごとに 1 つの `candidates` エントリ（`pane_id`、`terminal_id`、`workspace_id`、`tab_id`、`cwd`、`agent_status`）が入ります。名前やペインタイトルの部分文字列が一致することはありません。CLI はこのエラーで終了コード 3 になります。終了コードの表は [CLI リファレンス](/ja/docs/cli-reference) にあります。
 
 ```json
 {
@@ -908,7 +908,7 @@ orbix agent wait w1:p1 --until blocked
 | `display-message -p [-t TARGET] [-F FMT]` | 対象ペインのフォーマット済み 1 行 |
 | `kill-pane -t TARGET`、`kill-window -t TARGET`、`rename-window -t TARGET -n NAME` | `pane.close`、`tab.close`、`tab.rename` |
 
-ターゲット、キー名、フォーマットは tmux に従い、サブセットとともに [CLI リファレンス](/docs/ja/cli-reference) に記載されています。サブセット外はすべて `orbix tmux shim: unsupported <arguments>` で終了コード 1 になり、黙って無視されるものはありません。
+ターゲット、キー名、フォーマットは tmux に従い、サブセットとともに [CLI リファレンス](/ja/docs/cli-reference) に記載されています。サブセット外はすべて `orbix tmux shim: unsupported <arguments>` で終了コード 1 になり、黙って無視されるものはありません。
 
 ## プロトコルの安定性
 

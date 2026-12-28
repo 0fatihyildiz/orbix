@@ -3,7 +3,7 @@ title: 隔离（Isolation）
 description: 为每次代理启动携带显式的隔离级别，继承代理自身的沙箱，并在主机无法提供该级别时拒绝启动。
 ---
 
-Orbix 启动的每个代理都携带一个隔离级别。该级别是 Orbix 在你的操作系统用户账户内部记录、检查并强制执行的启动策略，它绝不会悄悄降级。主机无法提供的级别会在创建任何东西之前以 `isolation_unavailable` 使启动失败。Orbix 自身不做任何沙箱隔离。请参阅[安全](/docs/zh-cn/security/)。
+Orbix 启动的每个代理都携带一个隔离级别。该级别是 Orbix 在你的操作系统用户账户内部记录、检查并强制执行的启动策略，它绝不会悄悄降级。主机无法提供的级别会在创建任何东西之前以 `isolation_unavailable` 使启动失败。Orbix 自身不做任何沙箱隔离。请参阅[安全](/zh-cn/docs/security/)。
 
 ## 级别（Levels）
 
@@ -23,7 +23,8 @@ Orbix 启动的每个代理都携带一个隔离级别。该级别是 Orbix 在�
 两个错误在消息之外携带 `level`、`reason` 和 `remedies`，并以退出码 1 结束：
 
 - `isolation_required`：仓库不受信任，而调用者指定的级别低于它的要求。
-- `isolation_unavailable`：主机无法提供该级别——未配置镜像或启动器、运行时不在 PATH 上或不应答 `info`、缺少沙箱依赖、该种类没有文档化的沙箱，或某个代理参数会再次关闭沙箱。
+- `isolation_unavailable`：主机无法提供该级别——未配置镜像或启动器、运行时不在 PATH 上或不应答 `info`、缺少沙箱依赖，或该种类没有文档化的沙箱。
+- `invalid_agent_argument`：某个代理参数会再次关闭 `agent-sandbox` 已开启的沙箱 (Claude Code 的 `--settings` 或 `--dangerously-skip-permissions`；Codex 的 `--sandbox`、`--ask-for-approval`、`-c`、`--config`、`--profile` 及其 `--flag=value` 形式)。请去掉该参数，或选择 `--isolation none` 并传入供应商自己的标志。
 
 ## 仓库信任（Repository trust）
 
@@ -70,7 +71,7 @@ Orbix 不会推送或构建镜像，也不会安装运行时。如果运行时�
 
 - Orbix 自身不做任何沙箱隔离。`agent-sandbox` 委托给厂商的沙箱；`container` 和 `microvm` 委托给你配置并信任的运行时或启动器。
 - `worktree` 只是检出。代理以你的用户身份、带着你的凭据运行。
-- 级别作为启动策略在操作系统用户边界内部被记录和强制执行。任何以你的用户身份运行的东西都能丢掉该策略，如[安全](/docs/zh-cn/security/)所述。
+- 级别作为启动策略在操作系统用户边界内部被记录和强制执行。任何以你的用户身份运行的东西都能丢掉该策略，如[安全](/zh-cn/docs/security/)所述。
 - 隔离级别随会话保存。服务器重启后 Orbix 恢复的代理会通过同样的包裹器恢复：从保存的启动器、镜像、网络和只读标志重建，并先在此主机上确认可提供。当该级别无法再提供时（运行时或启动器消失、平台变更、该种类失去沙箱），代理不会被启动：它的名字不响应任何请求，窗格以普通 shell 启动并带有一行 `isolation_restore_failed` 通知，`pane get` 以 `restore_error` 报告同一段文字，拒绝以 `isolation_restore_failed` 记入审计日志。恢复的窗格不拥有任何容器，因此垃圾清理会删除前一个服务器留下的东西。
 
 有两样东西留在包裹器之外。结构化驱动器（`--driver acp|native`）把桥接进程作为窗格的程序运行，并且必须连接到本服务器的套接字，因此在 `container` 和 `microvm` 下改用智能体自己的终端界面，显式指定该层级会以 `driver_unavailable` 拒绝。此外，`orbix pane resume` 绝不会把程序的裸恢复命令输入到曾以隔离方式运行的窗格中：提示里携带的是智能体自己的 argv 而不是包裹器，因此答案是 `isolation_required`；请以该隔离级别重新启动智能体。

@@ -116,18 +116,18 @@ orbix night unschedule
 
 ## リレー
 
-`orbix relay` は[モバイル承認](/docs/ja/relay/)の背後にあるセルフホストのリレーです。1 台のマシンでリスナーを実行し、電話が 1 回限りのペアリングリンクを開くと、それ以降は電話に Orbix の資格情報を置かずにすべてのマシンのエージェントを確認し、ブロック中のものに回答できます。リレーはソケット API のメソッドを追加しません。ローカルのソケットを通じて自分の Orbix に `relay` アクターとして話すため、回答はそれぞれ 1 行の監査ログになります。
+`orbix relay` は[モバイル承認](/ja/docs/relay/)の背後にあるセルフホストのリレーです。1 台のマシンでリスナーを実行し、電話が 1 回限りのペアリングリンクを開くと、それ以降は電話に Orbix の資格情報を置かずにすべてのマシンのエージェントを確認し、ブロック中のものに回答できます。リレーはソケット API のメソッドを追加しません。ローカルのソケットを通じて自分の Orbix に `relay` アクターとして話すため、回答はそれぞれ 1 行の監査ログになります。
 
 ```bash
 orbix relay serve [--listen ADDR:PORT] [--json]   # Ctrl-C までリレーを実行 (既定 127.0.0.1:8787)
-orbix relay pair [--ttl DURATION] [--host HOST] [--json]   # 電話またはマシン用の 1 回限りのリンク
+orbix relay pair [--ttl DURATION] [--host HOST] [--url BASE] [--json]   # 電話またはマシン用の 1 回限りのリンク
 orbix relay status [--json]                        # ペアリング済みデバイスと保留中のリンク
 orbix relay revoke <ID> [--json]                   # デバイスを 1 つ忘れる
 orbix relay revoke --all [--invitations] [--json]  # すべてのデバイスと保留中のリンクを忘れる
 orbix relay link [--url URL] [--token KEY] [--name LABEL]   # 別のマシンで: フリートに参加
 ```
 
-`serve --listen` には `127.0.0.1:PORT` (このマシンのみ)、`0.0.0.0:PORT` (LAN や VPN)、空きポートを選ぶ `0` を指定できます。`--json` ではリッスンを開始した時点で `{"id","listen","url","loopback"}` を 1 行出力します。`pair` は `http://<host>:<port>/#k=<key>` を表示します (`qrencode` が `PATH` にあれば QR コードも)。有効期間は `[relay] pairing_ttl` (または `--ttl`)、使えるのは 1 台だけです。`--host` は電話から到達できるアドレスです (既定はリッスンアドレス、`0.0.0.0` ならマシンの LAN 名)。`link` は `--url` にペアリングリンク全体を渡すか、URL と `--token` を組み合わせて指定し、登録を `<state_dir>/relay/link.json` に保存します。以降は引数なしで再接続し、リレーが認識しなくなると `relay_link_revoked` で終了します。ペアリング、リンク、電話からの到達方法は[リレーのページ](/docs/ja/relay/)を参照してください。
+`serve --listen` には `127.0.0.1:PORT` (このマシンのみ)、`0.0.0.0:PORT` (LAN や VPN)、空きポートを選ぶ `0` を指定できます。`--json` ではリッスンを開始した時点で `{"id","listen","url","loopback"}` を 1 行出力します。`pair` は `http://<host>:<port>/#k=<key>` を表示します (`qrencode` が `PATH` にあれば QR コードも)。有効期間は `[relay] pairing_ttl` (または `--ttl`)、使えるのは 1 台だけです。`--host` は電話から到達できるアドレスです (既定はリッスンアドレス、`0.0.0.0` ならマシンの LAN 名)。`link` は `--url` にペアリングリンク全体を渡すか、URL と `--token` を組み合わせて指定し、登録を `<state_dir>/relay/link.json` に保存します。以降は引数なしで再接続し、リレーが認識しなくなると `relay_link_revoked` で終了します。ペアリング、リンク、電話からの到達方法は[リレーのページ](/ja/docs/relay/)を参照してください。
 
 エラーは `orbix relay: <message> (<code>)`、`--json` では stderr に `{"error":{"code","message"}}` エンベロープとして出力され、終了コードは 1 です: `relay_not_running` (`pair`、`status`、`revoke` が状態ディレクトリにリレーを見つけられない)、`relay_unreachable`、`relay_disabled` (`[relay] enabled = false`)、`relay_listen_invalid`、`relay_ttl_invalid`、`relay_full` (ペアリングの枠がすべて使用中)、`relay_unknown_device`、`relay_link_revoked`。使い方の誤りは終了コード 2 です。
 
@@ -460,7 +460,7 @@ orbix agent interrupt <target>
 orbix agent send <to> <message> [--team] [--mode queue|hook|steer] [--no-inject] [--interrupt] [--wait] [--timeout MS]
 orbix agent broadcast <message> [--team TEAM] [--mode queue|hook|steer] [--no-inject] [--interrupt]
 orbix agent inbox [--all] [--wait] [--timeout MS] [--json]
-orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS]
+orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS] [--max-cost USD] [--park-max DURATION]
 orbix orchestrate status <run-id>
 orbix orchestrate stop <run-id>
 orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--driver TIER] [--isolation LEVEL] [--max-cost USD] [--park-max DURATION] [--no-wait] [--timeout MS] [--json]
@@ -490,7 +490,7 @@ orbix approvals classes [--kind K] [--json]
 
 `agent start --slot NAME`（および `agent spawn`）は、エージェントに専用の ID を与えます。Orbix は `<config_dir>/slots/<kind>/<NAME>/` をモード `0700` で作成し、その kind の設定ホーム用環境変数（`kinds[].config_dir_envs`）をこのディレクトリに向けてエージェントを起動するため、設定・資格情報・セッションがスロットごとに分かれます。スロット名は英数字・`-`・`_`・`.` の 1〜64 文字で、`.` で始まる名前は使えません。それ以外は `invalid_agent_slot` を返します。ホーム用変数が文書化されていない kind（`cursor`、`devin`、`agy`、`omp`、`mastracode`、`opencode`、`droid`、`amp`、`kilo`、`qodercli`、`maki`、`muse`）は `agent_slot_unsupported` を返します。`agent_started` と `agent_spawned` の結果は `slot` と `slot_dir` を報告します。`agent slots` は各スロットディレクトリを再帰的な合計サイズと最新ファイルの時刻（`last_used_ms`、Unix ミリ秒）とともに、最近使ったものから順に一覧します。`--kind` で 1 つの kind に絞り込み、テキスト出力はタブ区切りの `kind`、`name`、`bytes`、`last used`、`path` です。
 
-起動されるエージェントはすべて分離レベルを持ちます。`agent start` と `agent spawn` の `--isolation LEVEL` は `inherit`（既定。リポジトリに要求されるレベル。信頼されるリポジトリでは `none`）、`none`、`worktree`、`agent-sandbox`、`container`、`microvm` のいずれかです。`worktree` を指定した `agent.spawn` は先に worktree を作成し、そのルート ペインでエージェントを起動します。ホストが提供できないレベルは `isolation_unavailable` で失敗し、何も作成されません。`orbix repo untrust` で印を付けたリポジトリでは、明示的に低いレベルは `isolation_required` で失敗します。どちらのエラーもメッセージに加えて `level`、`reason`、`remedies` を持ちます。`agent get` と `pane list` はペインごとの `isolation` を報告し、`orbix isolation status [--json]` はこのホストが提供できるものを列挙し、`orbix repo trust|untrust|status [<PATH>] [--json]` は `<state_dir>/repo-trust.json` のリポジトリ信頼を管理します。[Isolation](/docs/ja/isolation/) を参照してください。
+起動されるエージェントはすべて分離レベルを持ちます。`agent start` と `agent spawn` の `--isolation LEVEL` は `inherit`（既定。リポジトリに要求されるレベル。信頼されるリポジトリでは `none`）、`none`、`worktree`、`agent-sandbox`、`container`、`microvm` のいずれかです。`worktree` を指定した `agent.spawn` は先に worktree を作成し、そのルート ペインでエージェントを起動します。ホストが提供できないレベルは `isolation_unavailable` で失敗し、何も作成されません。`orbix repo untrust` で印を付けたリポジトリでは、明示的に低いレベルは `isolation_required` で失敗します。どちらのエラーもメッセージに加えて `level`、`reason`、`remedies` を持ちます。`agent get` と `pane list` はペインごとの `isolation` を報告し、`orbix isolation status [--json]` はこのホストが提供できるものを列挙し、`orbix repo trust|untrust|status [<PATH>] [--json]` は `<state_dir>/repo-trust.json` のリポジトリ信頼を管理します。[Isolation](/ja/docs/isolation/) を参照してください。
 
 起動したエージェントは、ペインのシェルの環境をまるごと継承しません。Orbix は許可リストに基づく起動行（`env -i` と、`PATH`、`HOME`、`TERM`、`LANG`、`LC_*`、`XDG_*`、`ORBIX_*`、`OTEL_*`、その kind の設定ホーム用変数など、いくつかの基本変数の再設定。完全な一覧は設定リファレンスの `[agents]` セクション）を入力するため、漏れた `ANTHROPIC_API_KEY` や `GITHUB_TOKEN` がサブスクリプションログインを使うべきエージェントに届くことはありません。`--env NAME=VALUE` は 1 回の起動だけ変数を設定し（意図的にキーを渡す方法）、`--env NAME` はペインのシェルの `NAME` の値を渡します。どちらも繰り返せます。名前はシェルで安全なものでなければならず（そうでなければ `invalid_env`）、`[agents] env_passthrough` と `[agents.env]` ですべての起動に対して同じことを設定できます。`[agents] strip_env = false` にすると完全な継承に戻ります。
 
@@ -583,7 +583,7 @@ orbix reserve release <FILE>... [--json] | --all
 
 ## プルリクエスト
 
-`orbix pr` は自分の `gh` ログインを通じて GitHub とやり取りし、エージェントに必要なものをブランチを所有するエージェントに送ります。各コマンドは作業ディレクトリのリポジトリを対象とし、`--branch` がなければチェックアウトの現在ブランチを対象にします。最初に `gh auth status` が実行され、失敗するとコマンドは `pr_provider_unavailable` とその対処を返し、他には何も起こりません。所有ルールとフェンスについては[プルリクエスト](/docs/ja/pull-requests/)を参照してください。
+`orbix pr` は自分の `gh` ログインを通じて GitHub とやり取りし、エージェントに必要なものをブランチを所有するエージェントに送ります。各コマンドは作業ディレクトリのリポジトリを対象とし、`--branch` がなければチェックアウトの現在ブランチを対象にします。最初に `gh auth status` が実行され、失敗するとコマンドは `pr_provider_unavailable` とその対処を返し、他には何も起こりません。所有ルールとフェンスについては[プルリクエスト](/ja/docs/pull-requests/)を参照してください。
 
 ```bash
 orbix pr create [--title TEXT] [--body-file FILE] [--draft] [--base BRANCH] [--branch NAME] [--json]
@@ -813,7 +813,7 @@ MCP クライアントにはコマンド `orbix`、引数 `mcp` として登録�
 - その名前を持つライブエージェントが複数あるとき、コマンドは終了コード 3 で終了し、ペインごとに 1 つの `candidates` エントリ（`pane_id`、`terminal_id`、`workspace_id`、`tab_id`、`cwd`、`agent_status`）を添えて `ambiguous_target` を表示します。ペイン ID で 1 つ選んでください。何も変更されません。
 - それ以外 — 名前やペインタイトルの部分文字列、チーム名 — はターゲットではありません。コマンドは `agent_not_found` で終了コード 1 になります。チームは `agent send <TEAM> --team` と `agent broadcast --team` のフィルタであり、単一のターゲットにはなりません。
 
-ペインコマンド（`pane … <pane_id>`）は完全なペイン ID のみを受け付けるため、`ambiguous_target` を返すことはありません。ソケット API もエージェントのターゲットを同じ規則で解決します。[socket API](/docs/ja/socket-api) を参照してください。
+ペインコマンド（`pane … <pane_id>`）は完全なペイン ID のみを受け付けるため、`ambiguous_target` を返すことはありません。ソケット API もエージェントのターゲットを同じ規則で解決します。[socket API](/ja/docs/socket-api) を参照してください。
 
 ## 読み取りソース
 

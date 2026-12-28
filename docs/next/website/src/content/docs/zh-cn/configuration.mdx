@@ -132,7 +132,7 @@ OTEL_SERVICE_NAME = "orbix"
 
 `strip_env = true`（默认）会从空环境启动 agent，只重新导出 `PATH`、`HOME`、`SHELL`、`TERM`、`TERM_PROGRAM`、`COLORTERM`、`LANG`、`LC_*`、`TZ`、`TMPDIR`、`TEMP`、`TMP`、`USER`、`LOGNAME`、`PWD`、`OLDPWD`、`XDG_*`、`SSH_AUTH_SOCK`、`SSH_AGENT_PID`、`DISPLAY`、`WAYLAND_DISPLAY`、`EDITOR`、`VISUAL`、`PAGER`、`LESS`、`MANPAGER`、`NO_COLOR`、`FORCE_COLOR`、`DO_NOT_TRACK`、`ORBIX_*`、`OTEL_*`、该 kind 自己的配置主目录变量，以及在 Windows 上的 `SystemRoot`、`PATHEXT`、`APPDATA`、`LOCALAPPDATA` 等进程基础变量。其余一切（`*_API_KEY`、`*_TOKEN`、`*_SECRET`、`ANTHROPIC_*`、`OPENAI_*`、`GEMINI_*`、`GOOGLE_*`、`AWS_*`、`GITHUB_TOKEN`）都会被丢弃。`env_passthrough` 用于添加精确名称或以 `*` 结尾的前缀 glob；两者都不是的条目会作为配置诊断报告并被忽略。`[agents.env]` 为每个启动的 agent 设置固定的 `KEY = "value"`。仅针对一次启动，可用 `agent start --env NAME=VALUE` 设置变量，用 `--env NAME` 传入窗格 shell 中的值。`strip_env = false` 可恢复完整继承。重载服务器配置后生效。会话恢复时重新启动的 agent 同样通过该允许列表启动，并使用其启动时的身份 slot。
 
-`[isolation]` 设置不受信任仓库所要求的级别（`untrusted_profile`，默认 `container`）以及包裹启动的配置文件：`[isolation.container]`（`runtime`、`image`、`network`、`mount_read_only`、`env_passthrough`）和 `[isolation.microvm]`（`command`）。在设置 `image`（microVM 还需 `command`）之前，容器和 microVM 隔离不可用。请参阅[隔离](/docs/zh-cn/isolation/)。
+`[isolation]` 设置不受信任仓库所要求的级别（`untrusted_profile`，默认 `container`）以及包裹启动的配置文件：`[isolation.container]`（`runtime`、`image`、`network`、`mount_read_only`、`env_passthrough`）和 `[isolation.microvm]`（`command`）。在设置 `image`（microVM 还需 `command`）之前，容器和 microVM 隔离不可用。请参阅[隔离](/zh-cn/docs/isolation/)。
 
 ## 审批
 
@@ -160,7 +160,7 @@ allow = ["trust-folder"]
 reservation_ttl = "24h"
 ```
 
-`reservation_ttl` 是不带 `--ttl` 时 `orbix reserve` 保留路径的时长，取值为 `"30m"`、`"24h"`、`"7d"` 之类的时长字符串；`"0"` 表示永不过期。预留也会在被释放、持有者的窗格关闭或其智能体被释放时结束。无法解析的值会作为配置诊断报告，并使用默认值。该键也列在[配置参考](/docs/zh-cn/config-reference)中。
+`reservation_ttl` 是不带 `--ttl` 时 `orbix reserve` 保留路径的时长，取值为 `"30m"`、`"24h"`、`"7d"` 之类的时长字符串；`"0"` 表示永不过期。预留也会在被释放、持有者的窗格关闭或其智能体被释放时结束。无法解析的值会作为配置诊断报告，并使用默认值。该键也列在[配置参考](/zh-cn/docs/config-reference)中。
 
 ## 拉取请求
 
@@ -175,7 +175,7 @@ checks_poll = "15s"
 checks_timeout = "20m"
 ```
 
-`provider` 为 `gh`，这是唯一的提供方；其他值会作为配置诊断报告，并继续使用 `gh`。`base` 是省略 `--base` 时 `pr create` 所针对的分支；未设置时使用仓库的默认分支。`diff_max_bytes` 是 `pr diff` 提交给所属智能体的差异上限，超出的部分通过保存于 `<state_dir>/pr/<number>.diff`（权限 `0600`）的完整差异来指引。`checks_poll` 是 `pr checks --watch` 两次 `gh pr checks` 调用之间的等待时间，`checks_timeout` 是最长等待时间（`0` 表示不限）；两者都是带单一单位（如 `15s`、`1m`、`20m`）的时长，无法解析的值会作为诊断报告并使用默认值。每次 `gh` 调用都在干净的环境中运行，只传递 `HOME`、`PATH`、区域与用户变量以及 `GH_*`（因此 `GH_TOKEN` 有效，`GITHUB_TOKEN` 无效：请改名为 `GH_TOKEN`），绝不传递 Orbix 自己的套接字或窗格变量。这些键也列在[配置参考](/docs/zh-cn/config-reference)中。参见[拉取请求](/docs/zh-cn/pull-requests/)。
+`provider` 为 `gh`，这是唯一的提供方；其他值会作为配置诊断报告，并继续使用 `gh`。`base` 是省略 `--base` 时 `pr create` 所针对的分支；未设置时使用仓库的默认分支。`diff_max_bytes` 是 `pr diff` 提交给所属智能体的差异上限，超出的部分通过保存于 `<state_dir>/pr/<number>.diff`（权限 `0600`）的完整差异来指引。`checks_poll` 是 `pr checks --watch` 两次 `gh pr checks` 调用之间的等待时间，`checks_timeout` 是最长等待时间（`0` 表示不限）；两者都是带单一单位（如 `15s`、`1m`、`20m`）的时长，无法解析的值会作为诊断报告并使用默认值。每次 `gh` 调用都在干净的环境中运行，只传递 `HOME`、`PATH`、区域与用户变量以及 `GH_*`（因此 `GH_TOKEN` 有效，`GITHUB_TOKEN` 无效：请改名为 `GH_TOKEN`），绝不传递 Orbix 自己的套接字或窗格变量。这些键也列在[配置参考](/zh-cn/docs/config-reference)中。参见[拉取请求](/zh-cn/docs/pull-requests/)。
 
 ## 远程连接
 
@@ -725,4 +725,4 @@ pairing_ttl = "10m"
 max_clients = 8
 ```
 
-`[relay]` 用于[手机审批](/docs/zh-cn/relay/)，只由 `orbix relay` 命令读取；在运行 `orbix relay serve` 之前不会有任何监听。`enabled = false` 会让该机器上的 `serve` 与 `link` 以 `relay_disabled` 拒绝。`listen` 是 `serve --listen` 的默认地址：仅本机用环回 `ip:port`，局域网或 VPN 用 `0.0.0.0:PORT` (或 `[::]:PORT`)；其他任何地址或端口 `0` 会作为诊断报告，且 `serve` 会拒绝运行。`pairing_ttl` 是未使用配对链接的有效期，形如 `10m`。`max_clients` 是同时配对的手机与已链接机器的上限 (未使用的链接也占一个名额)；上限为 64。
+`[relay]` 用于[手机审批](/zh-cn/docs/relay/)，只由 `orbix relay` 命令读取；在运行 `orbix relay serve` 之前不会有任何监听。`enabled = false` 会让该机器上的 `serve` 与 `link` 以 `relay_disabled` 拒绝。`listen` 是 `serve --listen` 的默认地址：仅本机用环回 `ip:port`，局域网或 VPN 用 `0.0.0.0:PORT` (或 `[::]:PORT`)；其他任何地址或端口 `0` 会作为诊断报告，且 `serve` 会拒绝运行。`pairing_ttl` 是未使用配对链接的有效期，形如 `10m`。`max_clients` 是同时配对的手机与已链接机器的上限 (未使用的链接也占一个名额)；上限为 64。

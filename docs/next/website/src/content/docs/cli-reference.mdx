@@ -134,7 +134,7 @@ orbix night unschedule
 
 ```bash
 orbix relay serve [--listen ADDR:PORT] [--json]   # run the relay until Ctrl-C (default 127.0.0.1:8787)
-orbix relay pair [--ttl DURATION] [--host HOST] [--json]   # a one-use link for a phone or machine
+orbix relay pair [--ttl DURATION] [--host HOST] [--url BASE] [--json]   # a one-use link for a phone or machine
 orbix relay status [--json]                        # paired devices and pending links
 orbix relay revoke <ID> [--json]                   # forget one device
 orbix relay revoke --all [--invitations] [--json]  # forget every device, and every pending link
@@ -502,7 +502,7 @@ orbix agent interrupt <target>
 orbix agent send <to> <message> [--team] [--mode queue|hook|steer] [--no-inject] [--interrupt] [--wait] [--timeout MS]
 orbix agent broadcast <message> [--team TEAM] [--mode queue|hook|steer] [--no-inject] [--interrupt]
 orbix agent inbox [--all] [--wait] [--timeout MS] [--json]
-orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS]
+orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS] [--max-cost USD] [--park-max DURATION] [--max-cost USD] [--park-max DURATION]
 orbix orchestrate status <run-id>
 orbix orchestrate stop <run-id>
 orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--driver TIER] [--isolation LEVEL] [--max-cost USD] [--park-max DURATION] [--no-wait] [--timeout MS] [--json]
