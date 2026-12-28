@@ -25,6 +25,7 @@ mod pr;
 mod protocol;
 mod protocol_guard;
 mod record;
+mod relay;
 mod sessions;
 mod surface;
 mod targets;

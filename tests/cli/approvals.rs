@@ -4,7 +4,7 @@ const TEAM: &str = "backend";
 
 /// A Claude Code Bash approval, in the shape `claude.toml` matches: the tool
 /// header, the question, and the numbered options with the cursor on the first.
-const CLAUDE_BASH_DIALOG: &str = "Bash(git status)\n  ⎿  Will run 1 command\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again for: git status\n  3. No, and tell Claude what to do differently (esc)\n";
+pub(super) const CLAUDE_BASH_DIALOG: &str = "Bash(git status)\n  ⎿  Will run 1 command\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again for: git status\n  3. No, and tell Claude what to do differently (esc)\n";
 /// The same dialog for a web fetch, which no `bash` rule covers.
 const CLAUDE_WEB_DIALOG: &str =
     "WebFetch(https://example.invalid)\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n";
@@ -12,7 +12,7 @@ const CLAUDE_WEB_DIALOG: &str =
 const CLAUDE_HEADERLESS_DIALOG: &str =
     "Do you want to proceed?\n❯ 1. Yes\n  2. No, and tell Claude what to do differently (esc)\n";
 
-const PLAIN_PI_DIALOG: &str = "fake dialog: allow the step?\n";
+pub(super) const PLAIN_PI_DIALOG: &str = "fake dialog: allow the step?\n";
 
 /// Fake agents that answer like a dialog: each reports idle, clears the launch
 /// line off its screen, prints the dialog file named by its first argument
@@ -20,7 +20,7 @@ const PLAIN_PI_DIALOG: &str = "fake dialog: allow the step?\n";
 /// (Enter is dropped), clears its screen, and reports idle again, so one key is
 /// enough to leave `blocked`. The idle report comes first so screen detection,
 /// not the report, is what marks the dialog `blocked`.
-fn write_fake_agents(bin: &Path, answers: &Path, dialogs: &Path, kinds: &[&str]) {
+pub(super) fn write_fake_agents(bin: &Path, answers: &Path, dialogs: &Path, kinds: &[&str]) {
     use std::os::unix::fs::PermissionsExt;
 
     fs::create_dir_all(bin).unwrap();
