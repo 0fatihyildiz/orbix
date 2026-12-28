@@ -409,6 +409,50 @@ fn pr_needs_gh_logged_in_and_acts_only_through_it() {
     cleanup_spawned_orbix(server.orbix, server.base);
 }
 
+/// `--branch` reaches `gh pr` as a bare word. A value that reads as one of `gh`'s
+/// own options (`--web` opens a browser on the server's desktop, `--watch` holds
+/// the call, `-R` retargets the repository) is refused before that call exists.
+#[test]
+fn a_branch_that_would_read_as_a_gh_option_never_reaches_the_pr_call() {
+    let server = Server::start("branch-option", None);
+    server.fixture("view.json", r#"{"number":7,"title":"t","author":{"login":"octocat"},"url":"","headRefName":"main","baseRefName":"dev","state":"OPEN"}"#);
+    server.fixture("checks.json", "[]");
+    server.fixture("diff.txt", "");
+    for args in [
+        vec!["pr", "view", "--branch", "--web"],
+        vec!["pr", "view", "--branch", "--jq", ".url"],
+        vec!["pr", "checks", "--branch", "--watch"],
+        vec!["pr", "checks", "--branch", "--fail-fast"],
+        vec!["pr", "diff", "--branch", "-R"],
+        vec!["pr", "list", "--branch", "--web"],
+    ] {
+        let refused = server.error_in_repo(&args);
+        assert_eq!(refused["error"]["code"], "invalid_params", "{args:?}");
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("is not a valid Git branch name"),
+            "{args:?}: {message}"
+        );
+    }
+    assert!(
+        server.gh_calls().is_empty(),
+        "no pr call reached gh: {:?}",
+        server.gh_args()
+    );
+    // An ordinary branch still goes through, as the bare word it is.
+    server.fixture(
+        "view.json",
+        r#"{"number":7,"title":"t","author":{"login":"octocat"},"url":"","headRefName":"feature/login","baseRefName":"main","state":"OPEN"}"#,
+    );
+    let viewed = server.json_in_repo(&["pr", "view", "--branch", "feature/login"]);
+    assert_eq!(viewed["result"]["type"], "pr_view");
+    assert_eq!(
+        server.gh_calls(),
+        ["pr view feature/login --json number,title,author,url,headRefName,baseRefName,state,isDraft,headRefOid,additions,deletions,changedFiles"]
+    );
+    cleanup_spawned_orbix(server.orbix, server.base);
+}
+
 #[test]
 fn pr_owner_is_the_assigned_agent_then_the_worktree_agent_then_the_team() {
     let server = Server::start("owners", Some(("feat/login", "checkout")));

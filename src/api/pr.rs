@@ -38,6 +38,7 @@ const DEFAULT_LIST_LIMIT: u64 = 30;
 const MIN_POLL: Duration = Duration::from_millis(250);
 
 /// A refusal: an error code, its message, and the panes an ambiguity lists.
+#[derive(Debug)]
 struct Refusal {
     code: &'static str,
     message: String,
@@ -177,9 +178,23 @@ fn cleaned(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
+/// The branch a request names: trimmed, and a valid Git branch name. A value that
+/// starts with `-` is refused here, since every `gh` invocation takes the branch as
+/// a bare word, where it would otherwise pass as one of `gh`'s own options.
+fn named_branch(branch: Option<&str>) -> Result<Option<&str>, Refusal> {
+    match cleaned(branch) {
+        Some(branch) if valid_branch(branch) => Ok(Some(branch)),
+        Some(branch) => Err(Refusal::new(
+            "invalid_params",
+            format!("branch {branch:?} is not a valid Git branch name"),
+        )),
+        None => Ok(None),
+    }
+}
+
 /// The branch a request names, else the current branch of the checkout.
 fn branch_of(dir: &Path, branch: Option<&str>) -> Result<String, Refusal> {
-    match cleaned(branch) {
+    match named_branch(branch)? {
         Some(branch) => Ok(branch.to_owned()),
         None => {
             if crate::workspace::git_space_metadata(dir).is_none() {
@@ -214,7 +229,7 @@ fn not_found(error: ProviderError, branch: Option<&str>) -> Refusal {
 /// `gh pr view [branch] --json …`.
 fn pr_info(provider: &Provider, branch: Option<&str>) -> Result<PrInfo, Refusal> {
     let mut args = vec!["pr", "view"];
-    args.extend(cleaned(branch));
+    args.extend(named_branch(branch)?);
     args.extend(["--json", gh::PR_FIELDS]);
     let output = provider
         .gh(&args, MAX_JSON_BYTES)
@@ -244,7 +259,7 @@ fn pr_info(provider: &Provider, branch: Option<&str>) -> Result<PrInfo, Refusal>
 /// "no checks reported", which is an empty list here.
 fn pr_checks(provider: &Provider, branch: Option<&str>) -> Result<Vec<PrCheck>, Refusal> {
     let mut args = vec!["pr", "checks"];
-    args.extend(cleaned(branch));
+    args.extend(named_branch(branch)?);
     args.extend(["--json", gh::CHECK_FIELDS]);
     let output = provider
         .gh(&args, MAX_JSON_BYTES)
@@ -531,7 +546,7 @@ fn deliver(
 fn list(params: PrListParams) -> Answer {
     let (_, provider) = ready(&params.cwd)?;
     let mut args = vec!["pr", "list", "--state", "open"];
-    if let Some(branch) = cleaned(params.branch.as_deref()) {
+    if let Some(branch) = named_branch(params.branch.as_deref())? {
         args.extend(["--head", branch]);
     }
     if let Some(author) = cleaned(params.author.as_deref()) {
@@ -725,15 +740,15 @@ fn create(params: PrCreateParams) -> Answer {
 }
 
 /// The diff of a pull request as text.
-fn pr_diff(provider: &Provider, branch: Option<&str>) -> Result<String, ProviderError> {
+fn pr_diff(provider: &Provider, branch: Option<&str>) -> Result<String, Refusal> {
     let mut args = vec!["pr", "diff"];
-    args.extend(cleaned(branch));
+    args.extend(named_branch(branch)?);
     let output = provider.gh(&args, MAX_DIFF_BYTES)?;
     if !output.exited_with(0) {
-        return Err(ProviderError::Failed(format!(
+        return Err(Refusal::from(ProviderError::Failed(format!(
             "`gh pr diff` failed ({})",
             output.stderr_quote()
-        )));
+        ))));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -1096,4 +1111,40 @@ fn merge(ctx: &Ctx, params: PrMergeParams) -> Answer {
         auto: params.auto,
         delete_branch: params.delete_branch,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every `gh` call takes the branch as a bare word, so a value that reads as
+    /// one of `gh`'s own options must be refused before it reaches the command.
+    #[test]
+    fn a_branch_that_would_read_as_a_gh_option_is_refused() {
+        for branch in [
+            "--web",
+            "--watch",
+            "--fail-fast",
+            "-R",
+            "--repo",
+            "--jq",
+            "--template",
+            "-Rowner/other",
+            " --web ",
+        ] {
+            let refusal = named_branch(Some(branch)).expect_err(branch);
+            assert_eq!(refusal.code, "invalid_params", "{branch:?}");
+            assert!(
+                refusal.message.contains("is not a valid Git branch name"),
+                "{branch:?}: {}",
+                refusal.message
+            );
+        }
+        for branch in ["feature/x", "fix-1", "a", "  release  "] {
+            let named = named_branch(Some(branch)).unwrap();
+            assert_eq!(named, Some(branch.trim()), "{branch:?}");
+        }
+        assert_eq!(named_branch(None).unwrap(), None);
+        assert_eq!(named_branch(Some("  ")).unwrap(), None);
+    }
 }
