@@ -639,6 +639,259 @@ fn agent_start_defaults_to_the_terminal_and_takes_the_flag() {
     cleanup_spawned_orbix(orbix, base);
 }
 
+/// A committed repository under `base`, for spawns that create a worktree.
+fn committed_repo(base: &Path) -> PathBuf {
+    let repo = base.join("repo");
+    create_committed_repo(&repo);
+    repo
+}
+
+/// Replaces the fake adapter with an `npx` whose adapter exits at once, so
+/// every bridge reports `adapter_exited` before any state.
+fn failing_adapter(bin: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let npx = bin.join("npx");
+    fs::write(&npx, "#!/bin/sh\nexit 3\n").unwrap();
+    fs::set_permissions(&npx, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn journal(socket_path: &Path) -> Vec<String> {
+    fs::read_to_string(
+        socket_path
+            .parent()
+            .unwrap()
+            .join("state")
+            .join(app_dir_name())
+            .join("audit.jsonl"),
+    )
+    .unwrap_or_default()
+    .lines()
+    .map(str::to_string)
+    .collect()
+}
+
+fn worktree_count(socket_path: &Path, repo: &Path) -> usize {
+    run_cli_json_in_dir(socket_path, &["worktree", "list"], repo)["result"]["worktrees"]
+        .as_array()
+        .map(|worktrees| {
+            worktrees
+                .iter()
+                .filter(|entry| entry["is_linked_worktree"] == true)
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// A worktree spawn gets what a split gets: the bridge awaited (an explicit
+/// tier that fails answers `driver_handshake_failed` and leaves nothing
+/// behind), the terminal fallback of `auto`, and its own budget.
+#[test]
+fn a_worktree_spawn_awaits_its_bridge_and_falls_back_like_a_split() {
+    let base = unique_test_dir();
+    let (bin, home) = adapters(&base);
+    failing_adapter(&bin);
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let orbix = spawn_driver_server(&config_home, &runtime_dir, &socket_path, &bin, &home, &[]);
+    let repo = committed_repo(&base);
+    run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", repo.to_str().unwrap()],
+    );
+
+    // An explicit tier does not fall back: the spawn fails once its bridge did.
+    let refused = run_cli(
+        &socket_path,
+        &[
+            "agent",
+            "spawn",
+            "worker",
+            "--kind",
+            "claude",
+            "--driver",
+            "acp",
+            "--isolation",
+            "worktree",
+            "--cwd",
+            repo.to_str().unwrap(),
+            "--timeout",
+            "15000",
+        ],
+    );
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap_or_else(|err| {
+        panic!(
+            "not an error response ({err}): {}",
+            String::from_utf8_lossy(&refused.stderr)
+        )
+    });
+    assert_eq!(error["error"]["code"], "driver_handshake_failed", "{error}");
+    // The fake adapter exits at once: the bridge reports `adapter_exited`, or
+    // under load its channel is already closed when the server reads it.
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("adapter_exited") || message.contains("closed its channel"),
+        "{error}"
+    );
+    // The pane's release travels to the app loop beside the api's answer.
+    let released = wait_until(Duration::from_secs(5), Duration::from_millis(50), || {
+        let listed = run_cli_json(&socket_path, &["agent", "list"]);
+        listed["result"]["agents"].as_array().unwrap().is_empty()
+    });
+    assert!(released, "the failed launch left a named agent behind");
+    assert_eq!(
+        worktree_count(&socket_path, &repo),
+        0,
+        "the worktree went with the failed spawn"
+    );
+
+    // `auto` falls back to the terminal in the worktree's root pane.
+    let spawned = run_cli_json(
+        &socket_path,
+        &[
+            "agent",
+            "spawn",
+            "worker",
+            "--kind",
+            "claude",
+            "--driver",
+            "auto",
+            "--isolation",
+            "worktree",
+            "--cwd",
+            repo.to_str().unwrap(),
+            "--timeout",
+            "15000",
+        ],
+    );
+    assert_eq!(
+        spawned["result"]["agent"]["driver"]["tier"], "pty",
+        "{spawned}"
+    );
+    assert_eq!(spawned["result"]["isolation"]["level"], "worktree");
+    let agent = run_cli_json(&socket_path, &["agent", "get", "worker"]);
+    assert_eq!(agent["result"]["agent"]["driver"]["tier"], "pty");
+    assert_eq!(worktree_count(&socket_path, &repo), 1);
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+/// `--max-cost` caps a spawned agent's spend on either path: once the fake
+/// adapter reports its 0.02, a budget of 0.01 closes the pane.
+#[test]
+fn a_spawned_agents_budget_closes_its_pane_on_the_split_and_the_worktree_path() {
+    for path in ["split", "worktree"] {
+        let worktree = path == "worktree";
+        let base = unique_test_dir();
+        let (bin, home) = adapters(&base);
+        let config_home = base.join("config");
+        let runtime_dir = base.join("runtime");
+        let socket_path = runtime_dir.join("orbix.sock");
+        let orbix = spawn_driver_server(&config_home, &runtime_dir, &socket_path, &bin, &home, &[]);
+        let repo = committed_repo(&base);
+        run_cli_json(
+            &socket_path,
+            &["workspace", "create", "--cwd", repo.to_str().unwrap()],
+        );
+        let mut spawn = vec![
+            "agent",
+            "spawn",
+            "worker",
+            "--kind",
+            "claude",
+            "--driver",
+            "acp",
+            "--max-cost",
+            "0.01",
+            "--timeout",
+            "15000",
+        ];
+        if worktree {
+            spawn.extend(["--isolation", "worktree", "--cwd", repo.to_str().unwrap()]);
+        }
+        let spawned = run_cli_json(&socket_path, &spawn);
+        assert_eq!(
+            spawned["result"]["agent"]["driver"]["tier"], "acp",
+            "{path}: {spawned}"
+        );
+        let pane_id = spawned["result"]["pane"]["pane_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        wait_for_worker(&socket_path, "idle");
+        run_cli_json(
+            &socket_path,
+            &["agent", "prompt", "worker", "run the numbers"],
+        );
+        let closed = wait_until(Duration::from_secs(20), Duration::from_millis(100), || {
+            let listed = run_cli_json(&socket_path, &["agent", "list"]);
+            listed["result"]["agents"].as_array().unwrap().is_empty()
+        });
+        assert!(closed, "{path}: the pane stayed past its budget");
+        let line = journal(&socket_path)
+            .iter()
+            .find(|line| line.contains("\"method\":\"budget.exceeded\""))
+            .unwrap_or_else(|| panic!("{path}: no breach was journaled"))
+            .clone();
+        let record: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            record["params"]["budget"],
+            format!("agent:{pane_id}"),
+            "{path}: {record}"
+        );
+        assert_eq!(record["params"]["spent_usd"], "0.02", "{record}");
+        // The checkout is the user's, as after any pane close; only its pane went.
+        assert_eq!(worktree_count(&socket_path, &repo), usize::from(worktree));
+
+        cleanup_spawned_orbix(orbix, base);
+    }
+}
+
+/// ACP has no model flag: `--driver acp --model` is refused and nothing is
+/// started, so no agent ever reports a model its adapter did not get.
+#[test]
+fn the_acp_tier_refuses_a_model() {
+    let base = unique_test_dir();
+    let (bin, home) = adapters(&base);
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let orbix = spawn_driver_server(&config_home, &runtime_dir, &socket_path, &bin, &home, &[]);
+    run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+
+    let refused = run_cli(
+        &socket_path,
+        &[
+            "agent", "spawn", "worker", "--kind", "claude", "--driver", "acp", "--model", "sonnet",
+        ],
+    );
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "invalid_agent_argument", "{error}");
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("takes no --model"),
+        "{error}"
+    );
+    let listed = run_cli_json(&socket_path, &["agent", "list"]);
+    assert_eq!(
+        listed["result"]["agents"].as_array().unwrap().len(),
+        0,
+        "nothing was left behind"
+    );
+    // `auto` with a model lands on the native tier, which takes it.
+    let spawned = spawn_worker(&socket_path, &["--model", "sonnet"]);
+    assert_eq!(spawned["result"]["agent"]["driver"]["tier"], "native");
+    assert_eq!(spawned["result"]["agent"]["model"], "sonnet");
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
 #[test]
 fn a_drivers_usage_report_lands_in_the_ledger() {
     let base = unique_test_dir();

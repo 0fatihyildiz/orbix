@@ -905,9 +905,17 @@ fn spawn_worker(
         }
     });
     budget::add_panes(run_id, [(pane_id.clone(), pane.terminal_id.clone())]);
-    // A worktree worker starts in its new workspace's root pane instead of a split.
+    // A worktree worker starts in its new workspace's root pane instead of a
+    // split, through the same tail as a split: the bridge awaited, the
+    // fallback of `auto`, and the pane's own budget.
     if in_worktree {
-        match start_agent_in_pane(request_id, &pane, start, team, api_tx) {
+        let started = start_agent_in_pane(request_id, &pane, start.clone(), team.clone(), api_tx)
+            .and_then(|started| {
+                crate::api::agent_spawn::finish_spawn(
+                    request_id, &pane, start, started, team, None, api_tx, drivers,
+                )
+            });
+        match started {
             Ok(started) => {
                 let isolation = checkout_isolation(started.isolation);
                 with_run(run_id, |run| {

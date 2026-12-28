@@ -101,8 +101,10 @@ pub(crate) fn spawn_agent(
                 env,
                 isolation,
                 driver,
+                max_cost,
             },
             api_tx,
+            drivers,
             security,
         );
     }
@@ -166,45 +168,22 @@ pub(crate) fn spawn_agent(
             return response;
         }
     };
-    let started = match await_bridge(drivers, &started.agent) {
-        Ok(()) => started,
-        Err(message) => {
-            // Only `auto` falls back, and only to the terminal; an explicit
-            // tier fails the spawn with nothing left running.
-            let fallback = AgentStartParams {
-                driver: DriverPreference::Pty,
-                ..start_params
-            };
-            let retried = if driver == DriverPreference::Auto {
-                start_agent_in_pane(&request_id, &pane, fallback, team, api_tx)
-            } else {
-                Err(String::new())
-            };
-            match retried {
-                Ok(started) => started,
-                Err(_) => {
-                    close_pane(&request_id);
-                    return encode_error(&request_id, BRIDGE_HANDSHAKE_FAILED, message);
-                }
-            }
+    let started = match finish_spawn(
+        &request_id,
+        &pane,
+        start_params,
+        started,
+        team,
+        max_cost,
+        api_tx,
+        drivers,
+    ) {
+        Ok(started) => started,
+        Err(response) => {
+            close_pane(&request_id);
+            return response;
         }
     };
-    // The budget is this pane's alone; a cost entry in it beyond the limit closes it.
-    let default = crate::config::Config::load()
-        .config
-        .budgets
-        .default_max_cost_micros();
-    if let Some(max_cost) =
-        crate::ledger::budget::effective_limit(max_cost, crate::ledger::Usd::from_micros(default))
-    {
-        crate::ledger::budget::register(
-            &format!("agent:{}", pane.pane_id),
-            crate::ledger::budget::BudgetKind::Agent,
-            None,
-            [(pane.pane_id.clone(), pane.terminal_id.clone())],
-            max_cost,
-        );
-    }
     encode_success(
         request_id,
         ResponseResult::AgentSpawned {
@@ -233,6 +212,76 @@ struct WorktreeSpawn {
     env: std::collections::HashMap<String, Option<String>>,
     isolation: IsolationRequest,
     driver: DriverPreference,
+    max_cost: Option<crate::ledger::Usd>,
+}
+
+/// Finishes a spawn in `pane` once the app started its agent, as `agent
+/// spawn` does for a split and for a worktree's root pane alike: waits for a
+/// structured launch's bridge, falls back to the terminal in the same pane
+/// when `auto` asked for the tier, and registers the pane's own budget
+/// (`--max-cost`, else `[budgets] default_max_cost`). `Err` is the response to
+/// answer once the caller removed what it created.
+pub(super) fn finish_spawn(
+    request_id: &str,
+    pane: &PaneInfo,
+    params: AgentStartParams,
+    started: StartedAgent,
+    team: Option<String>,
+    max_cost: Option<crate::ledger::Usd>,
+    api_tx: &ApiRequestSender,
+    drivers: &crate::driver::DriverHub,
+) -> Result<StartedAgent, String> {
+    let started = match await_bridge(drivers, &started.agent) {
+        Ok(()) => started,
+        Err(message) => {
+            // Only `auto` falls back, and only to the terminal; an explicit
+            // tier fails the spawn with nothing left running.
+            if params.driver != DriverPreference::Auto {
+                return Err(launch_failed(request_id, &message, None));
+            }
+            start_agent_in_pane(
+                request_id,
+                pane,
+                AgentStartParams {
+                    driver: DriverPreference::Pty,
+                    ..params
+                },
+                team,
+                api_tx,
+            )
+            .map_err(|fallback| launch_failed(request_id, &message, Some(&fallback)))?
+        }
+    };
+    // The budget is this pane's alone; a cost entry in it beyond the limit closes it.
+    let default = crate::config::Config::load()
+        .config
+        .budgets
+        .default_max_cost_micros();
+    if let Some(max_cost) =
+        crate::ledger::budget::effective_limit(max_cost, crate::ledger::Usd::from_micros(default))
+    {
+        crate::ledger::budget::register(
+            &format!("agent:{}", pane.pane_id),
+            crate::ledger::budget::BudgetKind::Agent,
+            None,
+            [(pane.pane_id.clone(), pane.terminal_id.clone())],
+            max_cost,
+        );
+    }
+    Ok(started)
+}
+
+/// The response for a structured launch that failed and left nothing running:
+/// the handshake's own reason first, then the terminal fallback's error when
+/// `auto` tried one and it failed too.
+fn launch_failed(request_id: &str, handshake: &str, fallback: Option<&str>) -> String {
+    let message = match fallback.and_then(error_code) {
+        Some(code) => {
+            format!("{handshake}; the terminal fallback in the same pane then failed with {code}")
+        }
+        None => handshake.to_owned(),
+    };
+    encode_error(request_id, BRIDGE_HANDSHAKE_FAILED, message)
 }
 
 /// The journal method of a worktree removed after the agent meant to run in it failed
@@ -246,6 +295,7 @@ fn spawn_in_worktree(
     request_id: &str,
     spawn: WorktreeSpawn,
     api_tx: &ApiRequestSender,
+    drivers: &crate::driver::DriverHub,
     security: &Security,
 ) -> String {
     let WorktreeSpawn {
@@ -262,6 +312,7 @@ fn spawn_in_worktree(
         env,
         isolation,
         driver,
+        max_cost,
     } = spawn;
     let created = dispatch(
         request_id,
@@ -301,7 +352,27 @@ fn spawn_in_worktree(
         driver,
         isolation,
     };
-    match start_agent_in_pane(request_id, &root_pane, start_params, team, api_tx) {
+    // The root pane gets what a split gets: the bridge awaited, the fallback
+    // of `auto`, and its own budget.
+    match start_agent_in_pane(
+        request_id,
+        &root_pane,
+        start_params.clone(),
+        team.clone(),
+        api_tx,
+    )
+    .and_then(|started| {
+        finish_spawn(
+            request_id,
+            &root_pane,
+            start_params,
+            started,
+            team,
+            max_cost,
+            api_tx,
+            drivers,
+        )
+    }) {
         Ok(started) => encode_success(
             request_id.to_owned(),
             ResponseResult::AgentSpawned {
@@ -638,10 +709,10 @@ pub(super) fn finish_agent_start(
                     api_tx,
                 ) {
                     Ok(result) => encode_success(request_id, result),
-                    Err(error) => error,
+                    Err(error) => launch_failed(&request_id, &message, Some(&error)),
                 }
             }
-            _ => encode_error(&request_id, BRIDGE_HANDSHAKE_FAILED, message),
+            _ => launch_failed(&request_id, &message, None),
         },
     }
 }
