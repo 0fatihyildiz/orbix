@@ -612,6 +612,39 @@ pub(crate) fn configure_background_command(command: &mut std::process::Command) 
     configure_background_command_platform(command);
 }
 
+/// Prepares a process whose whole tree a timeout must end, as a probe's must:
+/// on Unix it starts in a process group of its own, on Windows suspended, so
+/// [`process_tree_guard`] can put it in a kill-on-close job before it runs.
+#[cfg(unix)]
+pub(crate) fn prepare_process_tree(command: &mut std::process::Command) {
+    isolate_process_group(command);
+}
+
+#[cfg(windows)]
+pub(crate) fn prepare_process_tree(command: &mut std::process::Command) {
+    crate::platform::windows::configure_status_command(command);
+}
+
+/// Holds the tree of a process prepared by [`prepare_process_tree`] together;
+/// dropping it ends the tree.
+#[cfg(windows)]
+pub(crate) fn process_tree_guard(
+    child: &std::process::Child,
+) -> std::io::Result<crate::platform::windows::ProcessTreeGuard> {
+    crate::platform::windows::process_tree_guard(child)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn process_tree_guard(
+    _child: &std::process::Child,
+) -> std::io::Result<ProcessTreeGuard> {
+    Ok(ProcessTreeGuard {})
+}
+
+/// Where a process group already ends the tree: nothing to hold.
+#[cfg(not(windows))]
+pub(crate) struct ProcessTreeGuard;
+
 /// Starts `command` in a process group of its own, so a timeout can end it
 /// together with everything it spawned. A Windows child is ended alone.
 #[cfg_attr(not(unix), allow(unused_variables))]

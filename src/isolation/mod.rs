@@ -45,8 +45,14 @@ pub(crate) fn run_with_timeout(
         .stderr(Stdio::piped());
     // A process group of its own, so a timeout ends what the program forked too,
     // not only the program: a microVM launcher that hangs is gone with its VM.
-    crate::platform::isolate_process_group(process);
+    crate::platform::prepare_process_tree(process);
     let mut child = process.spawn()?;
+    let mut tree = Some(
+        crate::platform::process_tree_guard(&child).inspect_err(|_| {
+            let _ = child.kill();
+            let _ = child.wait();
+        })?,
+    );
     let readers = (
         child.stdout.take().map(drain),
         child.stderr.take().map(drain),
@@ -59,6 +65,7 @@ pub(crate) fn run_with_timeout(
                 std::thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
+                tree.take();
                 crate::platform::kill_process_tree(&mut child);
                 let _ = child.wait();
                 finish(readers);
@@ -68,6 +75,7 @@ pub(crate) fn run_with_timeout(
                 ));
             }
             Err(err) => {
+                tree.take();
                 crate::platform::kill_process_tree(&mut child);
                 let _ = child.wait();
                 finish(readers);
@@ -232,30 +240,34 @@ pub(crate) struct HostCapabilities {
 
 impl HostCapabilities {
     /// The host as the last probe within [`PROBE_CACHE_TTL`] saw it for the same
-    /// config and depth, else a fresh probe. Only a host that answered is reused: a
-    /// missing runtime or a daemon that did not answer `info` is asked again, so
-    /// starting one and retrying at once works.
+    /// config and depth, else a fresh probe. A host that did not answer is reused
+    /// for that long too: a daemon that hangs would otherwise be asked again by
+    /// every launch, each time for the whole probe, and every refusal is logged
+    /// once, at the probe that found it.
     pub(crate) fn probed(config: &IsolationConfig, deep: bool) -> Self {
         if let Some((cached, cached_deep, at, host)) = PROBE_CACHE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
         {
-            if cached == config
-                && *cached_deep == deep
-                && at.elapsed() < PROBE_CACHE_TTL
-                && host.answered()
-            {
+            if cached == config && *cached_deep == deep && at.elapsed() < PROBE_CACHE_TTL {
                 return host.clone();
             }
         }
         let host = Self::probe(config, deep);
-        if host.answered() {
-            *PROBE_CACHE
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                Some((config.clone(), deep, Instant::now(), host.clone()));
+        if !host.answered() {
+            tracing::warn!(
+                detail = host
+                    .runtime_detail
+                    .as_deref()
+                    .unwrap_or("the runtime did not answer"),
+                "isolation runtime probe found nothing; not asked again for the cache's lifetime"
+            );
         }
+        *PROBE_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some((config.clone(), deep, Instant::now(), host.clone()));
         host
     }
 
@@ -798,6 +810,51 @@ mod tests {
         );
         assert!(output.status.success());
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "hi");
+    }
+
+    /// A daemon that hangs is asked once per cache lifetime, not once per
+    /// launch: the entry it left is reused like an answered one.
+    #[test]
+    fn a_probe_that_found_nothing_is_reused_for_the_burst_too() {
+        let config = IsolationConfig {
+            container: ContainerIsolationConfig {
+                image: format!(
+                    "hung-probe-{}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0)
+                ),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let hung = HostCapabilities {
+            docker: ToolProbe::find("docker-no-such-runtime-for-this-test"),
+            podman: ToolProbe::find("podman-no-such-runtime-for-this-test"),
+            bubblewrap: ToolProbe::find("bwrap"),
+            socat: ToolProbe::find("socat"),
+            runtime_ready: Some(false),
+            runtime_detail: Some("the daemon did not answer".into()),
+        };
+        *PROBE_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some((config.clone(), true, Instant::now(), hung));
+        let started = Instant::now();
+        let host = HostCapabilities::probed(&config, true);
+        assert_eq!(host.runtime_ready, Some(false), "the kept probe came back");
+        assert_eq!(
+            host.runtime_detail.as_deref(),
+            Some("the daemon did not answer")
+        );
+        assert!(
+            started.elapsed() < PROBE_CACHE_TTL,
+            "nothing was asked again"
+        );
+        // A shallow probe of the same config is a different question.
+        let shallow = HostCapabilities::probed(&config, false);
+        assert_eq!(shallow.runtime_ready, None);
     }
 
     #[test]

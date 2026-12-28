@@ -1764,7 +1764,7 @@ mod tests {
     #[tokio::test]
     async fn pane_resume_is_not_refused_for_a_worktree_launch() {
         use crate::api::schema::IsolationLevel;
-        let (mut app, pane_id, _bytes) = app_with_shell_pane();
+        let (mut app, _pane_id, _bytes) = app_with_shell_pane();
         let root = app.state.workspaces[0].tabs[0].root_pane;
         let terminal_id = app.state.workspaces[0].tabs[0].panes[&root]
             .attached_terminal_id

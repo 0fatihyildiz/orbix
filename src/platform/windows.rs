@@ -1336,40 +1336,83 @@ pub(crate) struct StatusCommandGuard {
     job: usize,
 }
 
-impl StatusCommandGuard {
-    pub(crate) fn new(child: &tokio::process::Child) -> std::io::Result<Self> {
-        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if job.is_null() {
-            return Err(std::io::Error::last_os_error());
-        }
-
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let limits_size = match u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()) {
-            Ok(size) => size,
-            Err(_) => {
-                unsafe {
-                    CloseHandle(job);
-                }
-                return Err(std::io::Error::other("job limits size exceeds u32"));
-            }
-        };
-        if unsafe {
-            SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                std::ptr::from_ref(&limits).cast(),
-                limits_size,
-            )
-        } == 0
-        {
-            let error = std::io::Error::last_os_error();
+/// A job that ends every process in it when its last handle closes.
+fn kill_on_close_job() -> std::io::Result<HANDLE> {
+    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if job.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let limits_size = match u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()) {
+        Ok(size) => size,
+        Err(_) => {
             unsafe {
                 CloseHandle(job);
             }
-            return Err(error);
+            return Err(std::io::Error::other("job limits size exceeds u32"));
         }
+    };
+    if unsafe {
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&limits).cast(),
+            limits_size,
+        )
+    } == 0
+    {
+        let error = std::io::Error::last_os_error();
+        unsafe {
+            CloseHandle(job);
+        }
+        return Err(error);
+    }
+    Ok(job)
+}
 
+/// The tree of a process that was started suspended by
+/// [`super::prepare_process_tree`]: everything it spawns joins the job, and
+/// dropping this ends the whole tree. A timeout ends a probe's helper processes
+/// the way a process group does on Unix.
+pub(crate) struct ProcessTreeGuard {
+    job: usize,
+}
+
+pub(crate) fn process_tree_guard(child: &std::process::Child) -> std::io::Result<ProcessTreeGuard> {
+    use std::os::windows::io::AsRawHandle as _;
+
+    let job = kill_on_close_job()?;
+    if unsafe { AssignProcessToJobObject(job, child.as_raw_handle().cast()) } == 0 {
+        let error = std::io::Error::last_os_error();
+        unsafe {
+            CloseHandle(job);
+        }
+        return Err(error);
+    }
+    if let Err(error) = resume_suspended_process(Some(child.id())) {
+        unsafe {
+            CloseHandle(job);
+        }
+        return Err(error);
+    }
+    Ok(ProcessTreeGuard { job: job as usize })
+}
+
+impl Drop for ProcessTreeGuard {
+    fn drop(&mut self) {
+        if self.job != 0 {
+            // KILL_ON_JOB_CLOSE ends the process and every descendant in the job.
+            unsafe {
+                CloseHandle(self.job as HANDLE);
+            }
+        }
+    }
+}
+
+impl StatusCommandGuard {
+    pub(crate) fn new(child: &tokio::process::Child) -> std::io::Result<Self> {
+        let job = kill_on_close_job()?;
         let Some(process) = child.raw_handle() else {
             unsafe {
                 CloseHandle(job);
