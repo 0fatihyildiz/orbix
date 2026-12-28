@@ -178,6 +178,14 @@ impl Method {
             Method::LedgerList(_) => READ,
             Method::LedgerSummary(_) => READ,
             Method::OtelStatus(_) => READ,
+            Method::TaskAdd(_) => audited(SPAWN),
+            Method::TaskList(_) => READ,
+            Method::TaskClaim(_) => audited(SPAWN),
+            Method::TaskDone(_) => audited(SPAWN),
+            Method::TaskRelease(_) => audited(SPAWN),
+            Method::ReserveCreate(_) => audited(SPAWN),
+            Method::ReserveList(_) => READ,
+            Method::ReserveRelease(_) => audited(SPAWN),
         }
     }
 
@@ -324,6 +332,14 @@ mod tests {
         ("ledger.list", Grant::Read, false),
         ("ledger.summary", Grant::Read, false),
         ("otel.status", Grant::Read, false),
+        ("task.add", Grant::Spawn, true),
+        ("task.list", Grant::Read, false),
+        ("task.claim", Grant::Spawn, true),
+        ("task.done", Grant::Spawn, true),
+        ("task.release", Grant::Spawn, true),
+        ("reserve.create", Grant::Spawn, true),
+        ("reserve.list", Grant::Read, false),
+        ("reserve.release", Grant::Spawn, true),
     ];
 
     #[test]

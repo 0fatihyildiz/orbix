@@ -46,17 +46,20 @@ pub(crate) fn session_dir_name(session: Option<&str>, socket_override: Option<&s
     }
 }
 
-/// `<state_dir>/mail/<session>` of the running server.
-pub(crate) fn spool_dir() -> PathBuf {
+/// The running server's session name: an explicitly selected session, else a
+/// digest of the socket path override, else the default session. State keyed
+/// by pane or terminal ids, which are only unique inside one server, carries it.
+pub(crate) fn session_name() -> String {
     let session = crate::session::explicit_session_requested()
         .then(crate::session::active_name)
         .flatten();
     let socket_override = std::env::var(crate::api::SOCKET_PATH_ENV_VAR).ok();
-    spool_dir_under(
-        &crate::config::state_dir(),
-        session.as_deref(),
-        socket_override.as_deref(),
-    )
+    session_dir_name(session.as_deref(), socket_override.as_deref())
+}
+
+/// `<state_dir>/mail/<session>` of the running server.
+pub(crate) fn spool_dir() -> PathBuf {
+    spool_dir_under(&crate::config::state_dir(), Some(&session_name()), None)
 }
 
 pub(crate) fn spool_dir_under(

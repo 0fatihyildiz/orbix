@@ -10,6 +10,7 @@ mod otel;
 mod sidebar;
 mod sound;
 mod tab_bar;
+mod tasks;
 mod theme;
 mod window_title;
 mod write;
@@ -42,6 +43,7 @@ pub use self::{
     },
     sound::SoundConfig,
     tab_bar::TabBarRightEntryConfig,
+    tasks::TasksConfig,
     theme::{parse_color, CustomThemeColors, ModeThemeColors, ThemeConfig, THEME_NAMES},
     window_title::{WindowTitlePart, WindowTitleTemplate, WindowTitleToken},
 };
@@ -136,6 +138,7 @@ impl Config {
             .chain(self.approvals.diagnostics())
             .chain(self.budgets.diagnostics())
             .chain(self.otel.diagnostics())
+            .chain(self.tasks.diagnostics())
             .collect()
     }
 

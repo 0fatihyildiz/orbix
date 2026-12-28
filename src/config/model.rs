@@ -6,7 +6,7 @@ use serde::{de, Deserialize, Deserializer, Serialize};
 use super::{
     ActionKeybinds, ApprovalsConfig, BindingConfig, BudgetsConfig, CommandKeybindConfig,
     IndexedKeybind, Keybinds, NightConfig, OtelConfig, SidebarConfig, SoundConfig,
-    TabBarRightEntryConfig, ThemeConfig, DEFAULT_MOBILE_WIDTH_THRESHOLD,
+    TabBarRightEntryConfig, TasksConfig, ThemeConfig, DEFAULT_MOBILE_WIDTH_THRESHOLD,
     DEFAULT_MOUSE_SCROLL_LINES, DEFAULT_SCROLLBACK_LIMIT_BYTES,
 };
 
@@ -331,6 +331,7 @@ pub struct Config {
     pub approvals: ApprovalsConfig,
     pub budgets: BudgetsConfig,
     pub otel: OtelConfig,
+    pub tasks: TasksConfig,
 }
 
 #[derive(Debug)]

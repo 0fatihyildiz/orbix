@@ -17,6 +17,7 @@ pub mod response;
 pub mod server;
 pub mod session;
 pub mod tabs;
+pub mod tasks;
 pub mod tokens;
 pub mod workspaces;
 pub mod worktrees;
@@ -37,6 +38,7 @@ pub use response::*;
 pub use server::*;
 pub use session::*;
 pub use tabs::*;
+pub use tasks::*;
 pub use tokens::*;
 pub use workspaces::*;
 pub use worktrees::*;
@@ -189,6 +191,14 @@ operations::define_operations! {
     LedgerList(LedgerListParams) => "ledger.list", false, false;
     LedgerSummary(LedgerSummaryParams) => "ledger.summary", false, false;
     OtelStatus(OtelStatusParams) => "otel.status", false, false;
+    TaskAdd(TaskAddParams) => "task.add", false, false;
+    TaskList(TaskListParams) => "task.list", false, false;
+    TaskClaim(TaskClaimParams) => "task.claim", false, false;
+    TaskDone(TaskDoneParams) => "task.done", false, false;
+    TaskRelease(TaskReleaseParams) => "task.release", false, false;
+    ReserveCreate(ReserveCreateParams) => "reserve.create", false, false;
+    ReserveList(ReserveListParams) => "reserve.list", false, false;
+    ReserveRelease(ReserveReleaseParams) => "reserve.release", false, false;
 }
 
 #[cfg(test)]

@@ -79,6 +79,8 @@ pub(crate) struct AppPolicy {
     pub(crate) background_updates: bool,
     /// Record Orbix-created worktrees in the on-disk registry.
     pub(crate) persist_worktree_registry: bool,
+    /// Keep task lists and reservations under `<state_dir>/tasks`.
+    pub(crate) persist_tasks: bool,
 }
 
 impl AppPolicy {
@@ -88,6 +90,7 @@ impl AppPolicy {
         persist_plugin_registry: true,
         background_updates: true,
         persist_worktree_registry: true,
+        persist_tasks: true,
     };
 
     #[cfg(test)]
@@ -97,6 +100,7 @@ impl AppPolicy {
         persist_plugin_registry: false,
         background_updates: false,
         persist_worktree_registry: false,
+        persist_tasks: false,
     };
 
     #[cfg(unix)]
@@ -106,6 +110,7 @@ impl AppPolicy {
         persist_plugin_registry: true,
         background_updates: true,
         persist_worktree_registry: true,
+        persist_tasks: true,
     };
 }
 
@@ -561,6 +566,15 @@ impl App {
             agent_env_policy,
             approvals_policy: config.approvals.clone(),
             mail_spool_dir: crate::app::mail_spool::spool_dir(),
+            tasks: if policy.persist_tasks {
+                crate::tasks::TaskStore::open(
+                    crate::config::state_dir().join("tasks"),
+                    crate::app::mail_spool::session_name(),
+                    config.tasks.effective_reservation_ttl_ms(),
+                )
+            } else {
+                crate::tasks::TaskStore::detached()
+            },
             pending_mail: Default::default(),
             approvals: crate::approvals::BlockedEpisodes::default(),
             latest_release_notes,
@@ -754,6 +768,8 @@ impl App {
         app.refresh_restored_workspace_git_metadata();
         // Spooled hook mail outlives the server; its pending counts start from disk.
         app.refresh_pending_mail();
+        // Reservations outlive it too; the ones whose pane did not come back end here.
+        app.refresh_reservations();
         Ok(app)
     }
 
@@ -819,6 +835,7 @@ impl App {
         app.refresh_restored_workspace_git_metadata();
         // Spooled hook mail outlives the server; its pending counts start from disk.
         app.refresh_pending_mail();
+        app.refresh_reservations();
         Ok(app)
     }
 
@@ -1102,6 +1119,12 @@ impl App {
 
         if !invalid_section("approvals") {
             self.state.approvals_policy = config.approvals.clone();
+        }
+
+        if !invalid_section("tasks") {
+            self.state
+                .tasks
+                .set_default_ttl_ms(config.tasks.effective_reservation_ttl_ms());
         }
 
         if !invalid_section("theme") {

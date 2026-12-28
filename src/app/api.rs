@@ -13,6 +13,7 @@ mod recording;
 pub(super) mod responses;
 mod session;
 mod tabs;
+mod tasks;
 mod workspaces;
 mod worktrees;
 
@@ -815,6 +816,9 @@ impl App {
                 self.state.agent_inboxes.remove(&terminal_id);
                 self.state.approvals.remove(&terminal_id);
                 self.discard_mail_spool(update.ws_idx, update.pane_id);
+                // A released agent no longer speaks for its pane, so its file
+                // reservations end as its inbox does.
+                self.state.tasks.release_terminal(&terminal_id);
             } else {
                 if update.state == crate::detect::AgentState::Idle {
                     self.deliver_pending_agent_messages(update.ws_idx, update.pane_id);
@@ -1359,6 +1363,16 @@ impl App {
                 return self.handle_pane_send_input(request.id, params);
             }
             Method::PaneClose(target) => return self.handle_pane_close(request.id, target),
+            Method::TaskAdd(params) => return self.handle_task_add(request.id, params),
+            Method::TaskList(params) => return self.handle_task_list(request.id, params),
+            Method::TaskClaim(params) => return self.handle_task_claim(request.id, params),
+            Method::TaskDone(params) => return self.handle_task_done(request.id, params),
+            Method::TaskRelease(params) => return self.handle_task_release(request.id, params),
+            Method::ReserveCreate(params) => return self.handle_reserve_create(request.id, params),
+            Method::ReserveList(params) => return self.handle_reserve_list(request.id, params),
+            Method::ReserveRelease(params) => {
+                return self.handle_reserve_release(request.id, params)
+            }
             Method::OrchestrateRun(_)
             | Method::OrchestrateStatus(_)
             | Method::OrchestrateStop(_) => {

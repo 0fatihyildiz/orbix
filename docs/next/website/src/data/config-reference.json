@@ -1511,6 +1511,18 @@
       ]
     },
     {
+      "id": "tasks",
+      "title": "Tasks and reservations",
+      "keys": [
+        {
+          "key": "tasks.reservation_ttl",
+          "type": "string",
+          "default": "\"24h\"",
+          "description": "How long `orbix reserve` keeps a path when `--ttl` is not given, as a duration such as \"30m\", \"24h\", or \"7d\". \"0\" never expires. An unparsable value is reported as a config diagnostic and the default applies."
+        }
+      ]
+    },
+    {
       "id": "scrollback",
       "title": "Scrollback",
       "keys": [

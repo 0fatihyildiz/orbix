@@ -46,6 +46,7 @@ mod spec;
 mod status;
 pub(crate) mod tab;
 mod target;
+mod tasks;
 mod title;
 pub(crate) mod tmux;
 mod token;
@@ -161,6 +162,8 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "otel" => otel::run_otel_command(&args[2..])?,
         "token" => token::run_token_command(&args[2..])?,
         "record" => record::run_record_command(&args[2..])?,
+        "task" => tasks::run_task_command(&args[2..])?,
+        "reserve" => tasks::run_reserve_command(&args[2..])?,
         "status" => status::run_status_command(&args[2..])?,
         "completion" | "completions" => completion::run_completion_command(&args[2..])?,
         "config" => run_config_command(&args[2..])?,
@@ -206,6 +209,8 @@ fn api_group(name: &str) -> Option<clap::Command> {
         "record" => record::command(),
         "ledger" => ledger::command(),
         "otel" => otel::command(),
+        "task" => tasks::task_command(),
+        "reserve" => tasks::reserve_command(),
         _ => return None,
     })
 }

@@ -5147,6 +5147,94 @@
           ],
           "type": "object"
         },
+        "ReserveCreateParams": {
+          "description": "`reserve.create`: reserve every path for the caller, or nothing when any\nof them conflicts with another holder's reservation.",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "caller_pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "paths": {
+              "description": "Repo-relative paths; an absolute path must lie inside the repository.",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "task": {
+              "description": "The task the paths are reserved for; it must exist in the scope.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ttl_ms": {
+              "description": "Lifetime in milliseconds; `0` never expires. Default `[tasks] reservation_ttl`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cwd",
+            "paths"
+          ],
+          "type": "object"
+        },
+        "ReserveListParams": {
+          "description": "`reserve.list`: every active reservation of the caller's repository list.",
+          "properties": {
+            "cwd": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
+        },
+        "ReserveReleaseParams": {
+          "description": "`reserve.release`: give paths back. The holder releases its own paths, or\nevery one of them with `all`; the human outside a pane releases anyone's.",
+          "properties": {
+            "all": {
+              "type": "boolean"
+            },
+            "caller_pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "paths": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
+        },
         "ServerLiveHandoffParams": {
           "properties": {
             "expected_protocol": {
@@ -5654,6 +5742,147 @@
             "tab_id"
           ],
           "type": "object"
+        },
+        "TaskAddParams": {
+          "description": "`task.add`: one open task in the caller's repository list.",
+          "properties": {
+            "cwd": {
+              "description": "Absolute working directory of the caller; the list is the repository's\n(git common directory), else this directory.",
+              "type": "string"
+            },
+            "notes": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "priority": {
+              "default": 0,
+              "format": "int64",
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cwd",
+            "title"
+          ],
+          "type": "object"
+        },
+        "TaskClaimParams": {
+          "description": "`task.claim`: the first claimant wins; anyone else gets `task_already_claimed`.",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "caller_pane_id": {
+              "description": "The pane the caller runs in; the holder is that pane and its agent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cwd",
+            "task_id"
+          ],
+          "type": "object"
+        },
+        "TaskDoneParams": {
+          "description": "`task.done`: the holder marks the task finished, with an optional summary.",
+          "properties": {
+            "caller_pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "summary": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "task_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cwd",
+            "task_id"
+          ],
+          "type": "object"
+        },
+        "TaskListParams": {
+          "description": "`task.list`: the tasks of the caller's repository list.",
+          "properties": {
+            "cwd": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/schemas/request/$defs/TaskStatusFilter",
+              "default": "open"
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
+        },
+        "TaskReleaseParams": {
+          "description": "`task.release`: the holder gives a claimed task back to the list.",
+          "properties": {
+            "caller_pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cwd",
+            "task_id"
+          ],
+          "type": "object"
+        },
+        "TaskStatusFilter": {
+          "description": "Which tasks `task.list` returns.",
+          "oneOf": [
+            {
+              "enum": [
+                "open",
+                "claimed",
+                "done"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "all",
+              "description": "Every task, whatever its status.",
+              "type": "string"
+            }
+          ]
         },
         "ToastOrbixPosition": {
           "enum": [
@@ -8176,6 +8405,134 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/OtelStatusParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "task.add",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/TaskAddParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "task.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/TaskListParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "task.claim",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/TaskClaimParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "task.done",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/TaskDoneParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "task.release",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/TaskReleaseParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "reserve.create",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/ReserveCreateParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "reserve.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/ReserveListParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "reserve.release",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/ReserveReleaseParams"
             }
           },
           "required": [
@@ -12394,6 +12751,59 @@
             }
           ]
         },
+        "Reservation": {
+          "description": "One active file reservation: a repo-relative path held by one holder until\n`expires_at`. Any path equal to it, under it, or above it conflicts with it\nwhile it is active, unless the same holder asks.",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expires_at": {
+              "description": "Unix milliseconds; absent when the reservation does not expire.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "holder": {
+              "description": "The agent's name, else the pane id, else `user`.",
+              "type": "string"
+            },
+            "pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "Repo-relative, `/`-separated.",
+              "type": "string"
+            },
+            "since": {
+              "description": "Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "task": {
+              "description": "The task the reservation serves, when given.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "path",
+            "holder",
+            "since"
+          ],
+          "type": "object"
+        },
         "ResponseResult": {
           "oneOf": [
             {
@@ -14252,6 +14662,117 @@
               "type": "object"
             },
             {
+              "description": "The task after `task.add`, `task.claim`, `task.done`, or `task.release`.",
+              "properties": {
+                "task": {
+                  "$ref": "#/schemas/success_response/$defs/TaskRecord"
+                },
+                "type": {
+                  "const": "task_record",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "task"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "scope": {
+                  "description": "The scope the list belongs to: the repository's git common directory, else the directory itself.",
+                  "type": "string"
+                },
+                "tasks": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/TaskRecord"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "task_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "scope",
+                "tasks"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Every requested path after `reserve.create`; a conflict is an error and reserves nothing.",
+              "properties": {
+                "reservations": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/Reservation"
+                  },
+                  "type": "array"
+                },
+                "scope": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "reservations_placed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "scope",
+                "reservations"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "reservations": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/Reservation"
+                  },
+                  "type": "array"
+                },
+                "scope": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "reservation_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "scope",
+                "reservations"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "released": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/Reservation"
+                  },
+                  "type": "array"
+                },
+                "scope": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "reservations_released",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "scope",
+                "released"
+              ],
+              "type": "object"
+            },
+            {
               "properties": {
                 "type": {
                   "const": "ok",
@@ -14508,6 +15029,116 @@
             "agent_status"
           ],
           "type": "object"
+        },
+        "TaskHolder": {
+          "description": "Who holds a task or a reservation: the agent's name when the caller's pane\nhas one, and that pane. The server derives both from the authenticated\ncaller; a request from inside a pane cannot name another holder. The human\noutside any pane has neither, or an agent name stated with `--agent`.",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "TaskRecord": {
+          "description": "One task of a list. Notes and summaries are redacted before they are stored.",
+          "properties": {
+            "claimed_at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "claimed_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/TaskHolder"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "created_at": {
+              "description": "Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "done_at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Short and stable within the scope, like `t3`.",
+              "type": "string"
+            },
+            "notes": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "priority": {
+              "description": "Higher comes first in `task.list`.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "status": {
+              "$ref": "#/schemas/success_response/$defs/TaskStatus"
+            },
+            "summary": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "title",
+            "priority",
+            "created_at"
+          ],
+          "type": "object"
+        },
+        "TaskStatus": {
+          "description": "Where a task is.",
+          "oneOf": [
+            {
+              "const": "open",
+              "description": "Nobody holds it.",
+              "type": "string"
+            },
+            {
+              "const": "claimed",
+              "description": "One holder claimed it and has not finished it.",
+              "type": "string"
+            },
+            {
+              "const": "done",
+              "description": "The holder finished it.",
+              "type": "string"
+            }
+          ]
         },
         "TokenInfo": {
           "description": "A token as listed; never the secret or its digest.",

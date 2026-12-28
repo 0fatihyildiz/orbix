@@ -10,7 +10,7 @@ pub(crate) const MAX_AGENT_START_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const AGENT_START_SETTLE_DELAY: Duration = Duration::from_secs(3);
 const INVALID_AGENT_TIMEOUT_MESSAGE: &str =
     "agent start timeout must be greater than 3000ms and at most 300000ms";
-const INVALID_AGENT_NAME_MESSAGE: &str = "agent name must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
+pub(crate) const INVALID_AGENT_NAME_MESSAGE: &str = "agent name must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
 
 pub(crate) const INVALID_AGENT_TEAM_MESSAGE: &str = "agent team must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)";
 const INVALID_AGENT_SLOT_MESSAGE: &str = "agent slot must be 1-64 characters of letters, digits, '-', '_' or '.' and must not start with '.'";
@@ -31,7 +31,7 @@ pub(crate) fn valid_agent_team(name: &str) -> bool {
     valid_agent_name(name)
 }
 
-fn valid_agent_name(name: &str) -> bool {
+pub(crate) fn valid_agent_name(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some('a'..='z'))
         && name.len() <= 32

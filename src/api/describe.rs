@@ -164,6 +164,14 @@ impl Method {
             Self::TokenCreate(_) => ("Mint a scoped API token and print it once.", "token_created", &["invalid_grants", "invalid_agent_name", "workspace_not_found", "team_not_found", "tokens_unavailable"]),
             Self::TokenList(_) => ("List the API tokens and their scopes.", "token_list", &["tokens_unavailable"]),
             Self::TokenRevoke(_) => ("Revoke an API token.", "token_revoked", &["token_not_found", "tokens_unavailable"]),
+            Self::TaskAdd(_) => ("Add one open task to the caller's repository list.", "task_record", &["invalid_cwd", "invalid_task_title", "tasks_unavailable"]),
+            Self::TaskList(_) => ("List the tasks of the caller's repository list by status, highest priority first.", "task_list", &["invalid_cwd", "tasks_unavailable"]),
+            Self::TaskClaim(_) => ("Claim a task for the caller; the first claimant wins and nothing changes for anyone else.", "task_record", &["invalid_cwd", "invalid_agent_name", "task_not_found", "task_already_claimed", "task_already_done", "tasks_unavailable"]),
+            Self::TaskDone(_) => ("Mark a claimed task done with a summary; only its holder or the human outside a pane may.", "task_record", &["invalid_cwd", "task_not_found", "task_not_claimed", "task_claimed_by_other", "tasks_unavailable"]),
+            Self::TaskRelease(_) => ("Give a claimed task back to the list; only its holder or the human outside a pane may.", "task_record", &["invalid_cwd", "task_not_found", "task_already_done", "task_claimed_by_other", "tasks_unavailable"]),
+            Self::ReserveCreate(_) => ("Reserve repo-relative paths for the caller until they expire; one conflict with another holder reserves nothing.", "reservations_placed", &["invalid_cwd", "invalid_agent_name", "path_outside_repo", "reservation_invalid_path", "reservation_conflict", "task_not_found", "tasks_unavailable"]),
+            Self::ReserveList(_) => ("List every active reservation of the caller's repository list.", "reservation_list", &["invalid_cwd", "tasks_unavailable"]),
+            Self::ReserveRelease(_) => ("Release the caller's reservations by repo-relative path, or every one of them with `all`.", "reservations_released", &["invalid_cwd", "path_outside_repo", "reservation_invalid_path", "tasks_unavailable"]),
         };
         MethodDoc {
             summary,

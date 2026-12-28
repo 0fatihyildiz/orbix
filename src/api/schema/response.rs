@@ -26,6 +26,7 @@ use super::recording::RecordingInfo;
 use super::server::ServerCapabilities;
 use super::session::SessionSnapshot;
 use super::tabs::TabInfo;
+use super::tasks::{Reservation, TaskRecord};
 use super::tokens::TokenInfo;
 use super::workspaces::WorkspaceInfo;
 use super::worktrees::{WorktreeInfo, WorktreePruneEntry, WorktreeSourceInfo};
@@ -425,6 +426,28 @@ pub enum ResponseResult {
     ClientShellSurfaceSet {
         active: bool,
         projection_revision: u64,
+    },
+    /// The task after `task.add`, `task.claim`, `task.done`, or `task.release`.
+    TaskRecord {
+        task: TaskRecord,
+    },
+    TaskList {
+        /// The scope the list belongs to: the repository's git common directory, else the directory itself.
+        scope: String,
+        tasks: Vec<TaskRecord>,
+    },
+    /// Every requested path after `reserve.create`; a conflict is an error and reserves nothing.
+    ReservationsPlaced {
+        scope: String,
+        reservations: Vec<Reservation>,
+    },
+    ReservationList {
+        scope: String,
+        reservations: Vec<Reservation>,
+    },
+    ReservationsReleased {
+        scope: String,
+        released: Vec<Reservation>,
     },
     Ok {},
 }

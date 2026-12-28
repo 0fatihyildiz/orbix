@@ -644,6 +644,8 @@ impl AppState {
                 if let Some(mail) = self.pending_mail.remove(terminal_id.as_str()) {
                     crate::app::mail_spool::discard(&self.mail_spool_dir, &mail.pane);
                 }
+                // Its file reservations end with it.
+                self.tasks.release_terminal(terminal_id.as_str());
                 if !self.terminal_runtime_shutdowns.contains(&terminal_id) {
                     self.terminal_runtime_shutdowns.push(terminal_id);
                 }

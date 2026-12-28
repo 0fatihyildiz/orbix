@@ -979,6 +979,8 @@ pub struct AppState {
     pub pending_mail: std::collections::HashMap<String, crate::app::mail_spool::SpooledMail>,
     /// When each agent became blocked and which dialog was last answered for it.
     pub approvals: crate::approvals::BlockedEpisodes,
+    /// The per-repository task lists and file reservations of `task.*` and `reserve.*`.
+    pub tasks: crate::tasks::TaskStore,
     /// `[worktrees] max_per_repo`; `0` is unlimited.
     pub worktree_max_per_repo: usize,
     /// Where Orbix-created worktrees are recorded (`<state_dir>/worktrees.json`).
@@ -1244,6 +1246,7 @@ impl AppState {
             mail_spool_dir: std::path::PathBuf::from("/tmp/orbix-mail"),
             pending_mail: std::collections::HashMap::new(),
             approvals: crate::approvals::BlockedEpisodes::default(),
+            tasks: crate::tasks::TaskStore::detached(),
             worktree_max_per_repo: 0,
             worktree_registry_path: std::path::PathBuf::from("/tmp/orbix-worktrees.json"),
             resume_trust_path: std::path::PathBuf::from("/tmp/orbix-resume-trust.json"),

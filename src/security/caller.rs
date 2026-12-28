@@ -137,6 +137,11 @@ pub(crate) fn param_caller_pane_id(method: &Method) -> Option<&str> {
         Method::PaneCurrent(params) => params.caller_pane_id.as_deref(),
         Method::AgentSend(params) => params.from_pane_id.as_deref(),
         Method::AgentBroadcast(params) => params.from_pane_id.as_deref(),
+        Method::TaskClaim(params) => params.caller_pane_id.as_deref(),
+        Method::TaskDone(params) => params.caller_pane_id.as_deref(),
+        Method::TaskRelease(params) => params.caller_pane_id.as_deref(),
+        Method::ReserveCreate(params) => params.caller_pane_id.as_deref(),
+        Method::ReserveRelease(params) => params.caller_pane_id.as_deref(),
         _ => None,
     }
 }
@@ -212,6 +217,11 @@ pub(crate) fn stamp(method: &mut Method, caller: Option<&Caller>, caller_pid: Op
             params.from_pane_id = caller.clone();
             params.caller_pid = caller_pid;
         }
+        Method::TaskClaim(params) => params.caller_pane_id = caller.clone(),
+        Method::TaskDone(params) => params.caller_pane_id = caller.clone(),
+        Method::TaskRelease(params) => params.caller_pane_id = caller.clone(),
+        Method::ReserveCreate(params) => params.caller_pane_id = caller.clone(),
+        Method::ReserveRelease(params) => params.caller_pane_id = caller.clone(),
         _ => {}
     }
 }

@@ -25,6 +25,7 @@ mod record;
 mod sessions;
 mod surface;
 mod targets;
+mod tasks;
 mod teams;
 mod tmux;
 mod tokens;
