@@ -271,7 +271,8 @@ pub(crate) fn run_orchestration(
         .config
         .budgets
         .default_max_cost_micros();
-    start_run(&request_id, params, api_tx)
+    let run_id = next_run_id();
+    start_run(&request_id, params, run_id, api_tx)
 }
 
 /// `orchestrate.fanout`: one run of `count` workers on one prompt. The run id is
@@ -318,8 +319,8 @@ pub(crate) fn fanout(
             timeout_override_ms: None,
             team: params.team,
             layout: params.layout,
-            wait: params.wait && !params.no_wait,
-            timeout: params.timeout_override_ms.or(params.timeout),
+            wait: params.wait,
+            timeout: params.timeout,
             workers,
             caller_pane_id: params.caller_pane_id,
             caller_pid: params.caller_pid,
@@ -327,6 +328,7 @@ pub(crate) fn fanout(
             park_max_ms: None,
             default_max_cost_micros: 0,
         },
+        run_id,
         api_tx,
     )
 }
@@ -340,7 +342,7 @@ fn fanout_task(run_id: &str, index: u32, count: u32, prompt: &str) -> String {
          claim it with `orbix task claim <id>` (a task_already_claimed answer means pick another), \
          then reserve the files you will change with `orbix reserve <paths>`: a reservation_conflict \
          means another worker holds that path, so choose another task or path, never edit it, and \
-         never wait. When your part is done, run `orbix task done <id> --summary <what you did>`.\n\n{prompt}"
+         never wait. When your part is done, run `orbix task done <id> --summary <what you did>`. Your prompt: {prompt}"
     )
 }
 
@@ -349,10 +351,10 @@ fn fanout_task(run_id: &str, index: u32, count: u32, prompt: &str) -> String {
 fn start_run(
     request_id: &str,
     mut params: OrchestrateRunParams,
+    run_id: String,
     api_tx: &ApiRequestSender,
 ) -> String {
     let speaker = settle_speaker(&mut params, request_id, api_tx);
-    let run_id = next_run_id();
     register(run_id.clone(), &params);
     if params.wait {
         return execute(request_id, &run_id, &params, &speaker, api_tx);
