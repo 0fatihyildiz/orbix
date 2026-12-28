@@ -1806,8 +1806,15 @@ mod tests {
                     assert_eq!(failure.code(), "invalid_agent_argument", "{kind} {args:?}");
                     let refusal = failure.refusal();
                     assert_eq!(refusal.level, IsolationLevel::AgentSandbox);
+                    // The reason names the argument that switches the sandbox off,
+                    // wherever in the line the vendor's parser reads it.
+                    let agent = crate::detect::identify_agent(kind).unwrap();
+                    let conflict = args
+                        .iter()
+                        .find(|arg| crate::isolation::sandbox_conflicting_arg(agent, arg))
+                        .unwrap();
                     assert!(
-                        refusal.reason.contains(args[0]),
+                        refusal.reason.contains(conflict),
                         "{kind} {args:?}: {}",
                         refusal.reason
                     );
