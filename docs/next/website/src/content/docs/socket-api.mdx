@@ -126,7 +126,7 @@ Raw socket method names use dot notation:
 | Popup | `popup.close` |
 | Recording | `record.start`, `record.stop`, `record.status` |
 | Layout | `layout.export`, `layout.apply`, `layout.set_split_ratio` |
-| Agent | `agent.list`, `agent.kinds`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.send`, `agent.broadcast`, `agent.inbox`, `agent.mail_take`, `agent.rename`, `agent.tag`, `agent.focus`, `agent.start`, `agent.spawn`, `agent.view.set`, `agent.view.clear` |
+| Agent | `agent.list`, `agent.kinds`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.interrupt`, `agent.wait`, `agent.send`, `agent.broadcast`, `agent.inbox`, `agent.mail_take`, `agent.rename`, `agent.tag`, `agent.focus`, `agent.start`, `agent.spawn`, `agent.view.set`, `agent.view.clear` |
 | Approvals | `approvals.list`, `approvals.answer` |
 | Orchestration | `orchestrate.run`, `orchestrate.status`, `orchestrate.stop` |
 | Token | `token.create`, `token.list`, `token.revoke` |
@@ -829,6 +829,29 @@ Use `seq` when a hook may send updates out of order. For the same `source`, repo
 
 Programs can tell Orbix how to bring them back with the [OSC 7577 Program Resume protocol](https://www.superlogical.com/rex/docs/build/program-resume). Orbix sets a fresh `OSC7577_TOKEN` in every pane it spawns (32 characters of `[A-Za-z0-9_-]`, never the token of Orbix's own environment; not set while the server runs as root unless `ORBIX_OSC7577_ALLOW_ELEVATED` is). A report `ESC ] 7577 ; pid=<pid>:time=<unix-seconds>:argv=<base64>,<base64>…:mac=<hex>` is accepted only when `mac` is the SHA-256 of the body before `:mac=`, a `:`, and the pane token, and `time` is within 60 seconds of the server clock; anything else is ignored without touching the stored record. An accepted report replaces the pane's previous one (last write wins), and `clear=1` from the same `pid` removes it. The stored report is exposed as `resume_hint` (`argv`, `pid`, `time`, `received_at`) on every pane in `pane.list`, `pane.get`, and `pane.current`, and on `agent.get` and `agent.list`; it never contains the token. Orbix never runs a hint by itself; `pane.resume` queues one on request (see the CLI reference's `pane resume`).
 
+
+## Structured drivers
+
+`agent.start` and `agent.spawn` take `driver`: `auto`, `acp`, `native`, or `pty` (the default is `pty` for `agent.start` and `auto` for `agent.spawn`). The tier the launch got is on every agent as `driver`:
+
+```json
+"driver": {
+  "tier": "acp",
+  "session_id": "sess_abc123",
+  "capabilities": {"permissions": true, "resume": true, "cost": true},
+  "cost": {"usd": 0.02, "tokens_in": 100, "tokens_out": 20, "model": "claude-sonnet-4-5"},
+  "connected": true
+}
+```
+
+`tier` is `pty` for an agent in its own terminal UI, whose `capabilities` are all `false`; `driver` is absent for an agent Orbix only detected. `session_id` appears once the agent reported one and is saved with the session, so a restart resumes it over the same tier. `cost` is the last usage or cost report of the tier, every figure optional. `connected` is `true` while the pane's bridge is linked to this server; it is omitted when `false`. `agent.kinds` lists each kind's documented `acp` and `native` commands.
+
+- `agent.prompt` to a structured driver delivers `text` as one user turn over the protocol and answers `agent_prompted` once the bridge took it; a turn in progress makes the bridge queue it. `agent.send` takes the same path in every mode and whatever the agent's state: `queue`, `steer`, and `hook` all become one user turn (`injected`), never a spooled hook message.
+- `approvals.list` entries for a structured driver carry `options[]` of `{id, label, kind?}` — the choices the agent itself offered — and no `answer_keys`; `excerpt` is the request's summary. `approvals.answer` takes exactly one of `answer`, `keys`, or `option`; `option` names an option id, `answer: "yes"`/`"no"` pick the agent's `allow_once`/`allow_always` or `reject_once`/`reject_always` option, and `keys` is refused with `approval_answer_unsupported`. The `approval_answered` result carries the chosen `option` label and empty `keys`.
+- `agent.interrupt` (`target`) cancels the turn of a structured driver over its protocol and answers `agent_info`; for an agent in a terminal it sends Ctrl-C. It needs `write` and is journaled like `agent.prompt`.
+- `driver_unavailable` answers a kind without the requested tier, a tier whose program is not on `PATH`, or any structured tier on Windows; `driver_handshake_failed` answers a bridge that failed or did not come up within 10 seconds. Only `auto` falls back to the terminal, in the same pane.
+
+The bridge itself (`orbix driver run`, started by the server inside the pane) speaks a private newline-delimited JSON control channel over `<state_dir>/drivers/<session>/<pane>.sock`; it is not part of this API and is described under [security](/docs/security/#driver-bridges-are-authenticated-by-peer-credentials).
 
 ## Event subscriptions
 

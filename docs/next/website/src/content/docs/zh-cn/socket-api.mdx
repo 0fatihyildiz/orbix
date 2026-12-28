@@ -118,7 +118,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | 弹窗 | `popup.close` |
 | 录制 | `record.start`、`record.stop`、`record.status` |
 | 布局 | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
-| 智能体 | `agent.list`、`agent.kinds`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.wait`、`agent.send`、`agent.broadcast`、`agent.inbox`、`agent.mail_take`、`agent.rename`、`agent.tag`、`agent.focus`、`agent.start`、`agent.spawn`、`agent.view.set`、`agent.view.clear` |
+| 智能体 | `agent.list`、`agent.kinds`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.interrupt`、`agent.wait`、`agent.send`、`agent.broadcast`、`agent.inbox`、`agent.mail_take`、`agent.rename`、`agent.tag`、`agent.focus`、`agent.start`、`agent.spawn`、`agent.view.set`、`agent.view.clear` |
 | 审批 | `approvals.list`、`approvals.answer` |
 | 事件 | `events.subscribe`、`events.wait` |
 | 集成 | `integration.install`、`integration.uninstall` |
@@ -670,6 +670,29 @@ workspace 的 get/list 响应会公开生成的 `tokens` 映射,空间侧边栏�
 
 程序可以通过 [OSC 7577 Program Resume 协议](https://www.superlogical.com/rex/docs/build/program-resume) 告知 Orbix 如何将自己恢复。Orbix 为它启动的每个窗格设置一个新的 `OSC7577_TOKEN`（32 个 `[A-Za-z0-9_-]` 字符；绝不使用 Orbix 自身环境中的 token；当服务器以 root 运行时，除非设置了 `ORBIX_OSC7577_ALLOW_ELEVATED`，否则不会设置）。报告 `ESC ] 7577 ; pid=<pid>:time=<unix-seconds>:argv=<base64>,<base64>…:mac=<hex>` 仅在 `mac` 等于 `:mac=` 之前的正文、一个 `:` 和窗格 token 拼接后的 SHA-256，且 `time` 与服务器时钟相差 60 秒以内时才会被接受；其他任何情况都会被忽略，且不会改动已保存的记录。被接受的报告会替换窗格之前的记录（后写覆盖），来自同一 `pid` 的 `clear=1` 会将其移除。保存的报告以 `resume_hint`（`argv`、`pid`、`time`、`received_at`）的形式随 `pane.list`、`pane.get`、`pane.current` 中的每个窗格以及 `agent.get`、`agent.list` 一起暴露；它绝不包含 token。Orbix 绝不会自行运行提示；`pane.resume` 只在收到请求时重新排队（见 CLI 参考中的 `pane resume`）。
 
+
+## 结构化驱动器
+
+`agent.start` 和 `agent.spawn` 接受 `driver`:取值为 `auto`、`acp`、`native` 或 `pty`(`agent.start` 的默认值为 `pty`,`agent.spawn` 的默认值为 `auto`)。启动获得的层级记录在每个智能体的 `driver` 上:
+
+```json
+"driver": {
+  "tier": "acp",
+  "session_id": "sess_abc123",
+  "capabilities": {"permissions": true, "resume": true, "cost": true},
+  "cost": {"usd": 0.02, "tokens_in": 100, "tokens_out": 20, "model": "claude-sonnet-4-5"},
+  "connected": true
+}
+```
+
+对于运行在自身终端界面中的智能体,`tier` 为 `pty`,其 `capabilities` 全为 `false`;对于 Orbix 仅检测到的智能体,`driver` 不存在。`session_id` 在智能体报告后出现,并随会话一起保存,因此重启后会在同一层级上恢复。`cost` 是该层级最近一次用量或成本报告,每一项都是可选的。当窗格的桥接器连接到此服务器时 `connected` 为 `true`;为 `false` 时省略。`agent.kinds` 列出每种类型公开的 `acp` 和 `native` 命令。
+
+- 向结构化驱动器发送 `agent.prompt` 会把 `text` 作为一个用户轮次通过协议传递,并在桥接器接收后返回 `agent_prompted`;若轮次正在进行,桥接器会将其排队。`agent.send` 在每种模式下、无论智能体处于何种状态都走相同的路径:`queue`、`steer` 和 `hook` 都会变成一个用户轮次(`injected`),而不会被存入钩子假脱机。
+- 结构化驱动器的 `approvals.list` 条目带有 `options[]`(`{id, label, kind?}`),即智能体自己提供的选项,并且没有 `answer_keys`;`excerpt` 是请求的摘要。`approvals.answer` 接受 `answer`、`keys`、`option` 三者之一;`option` 指明一个选项 id,`answer: "yes"`/`"no"` 选择智能体的 `allow_once`/`allow_always` 或 `reject_once`/`reject_always` 选项,`keys` 会被拒绝并返回 `approval_answer_unsupported`。`approval_answered` 结果带有所选 `option` 的标签和空的 `keys`。
+- `agent.interrupt`(`target`)通过协议取消结构化驱动器的轮次并返回 `agent_info`;对于终端中的智能体则发送 Ctrl-C。它需要 `write` 权限,并且像 `agent.prompt` 一样被记入日志。
+- `driver_unavailable` 用于没有所请求层级的种类、其程序不在 `PATH` 上的层级,或 Windows 上的任何结构化层级;`driver_handshake_failed` 用于失败或在 10 秒内未出现的桥接器。只有 `auto` 会回退到终端,且在同一窗格中进行。
+
+桥接器本身(`orbix driver run`,由服务器在窗格内启动)通过 `<state_dir>/drivers/<session>/<pane>.sock` 上的私有换行分隔 JSON 控制通道通信;它不属于此 API,在[安全](/zh-cn/docs/security/#驱动器桥接器通过同行凭据认证)中说明。
 
 ## 事件订阅
 

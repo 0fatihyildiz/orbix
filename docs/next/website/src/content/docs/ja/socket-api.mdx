@@ -118,7 +118,7 @@ orbix pane read w1:p2 --source recent --lines 50
 | ポップアップ | `popup.close` |
 | 録画 | `record.start`、`record.stop`、`record.status` |
 | レイアウト | `layout.export`、`layout.apply`、`layout.set_split_ratio` |
-| エージェント | `agent.list`、`agent.kinds`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.wait`、`agent.send`、`agent.broadcast`、`agent.inbox`、`agent.mail_take`、`agent.rename`、`agent.tag`、`agent.focus`、`agent.start`、`agent.spawn`、`agent.view.set`、`agent.view.clear` |
+| エージェント | `agent.list`、`agent.kinds`、`agent.get`、`agent.read`、`agent.explain`、`agent.send_keys`、`agent.prompt`、`agent.interrupt`、`agent.wait`、`agent.send`、`agent.broadcast`、`agent.inbox`、`agent.mail_take`、`agent.rename`、`agent.tag`、`agent.focus`、`agent.start`、`agent.spawn`、`agent.view.set`、`agent.view.clear` |
 | 承認 | `approvals.list`、`approvals.answer` |
 | イベント | `events.subscribe`、`events.wait` |
 | インテグレーション | `integration.install`、`integration.uninstall` |
@@ -674,6 +674,29 @@ workspace の get/list 応答は結果の `tokens` マップを公開し、ス�
 
 プログラムは [OSC 7577 Program Resume プロトコル](https://www.superlogical.com/rex/docs/build/program-resume) で自分を再開する方法を Orbix に伝えられます。Orbix は起動する各ペインに新しい `OSC7577_TOKEN` を設定します（`[A-Za-z0-9_-]` 32 文字。Orbix 自身の環境のトークンは使わず、サーバーが root で動く場合は `ORBIX_OSC7577_ALLOW_ELEVATED` がない限り設定しません）。レポート `ESC ] 7577 ; pid=<pid>:time=<unix-seconds>:argv=<base64>,<base64>…:mac=<hex>` は、`mac` が `:mac=` より前の本文、`:`、ペインのトークンを連結したものの SHA-256 であり、`time` がサーバー時計から 60 秒以内のときだけ受け入れます。それ以外は保存済みのレコードに触れず無視されます。受け入れられたレポートはペインの以前のものを置き換え（後勝ち）、同じ `pid` の `clear=1` が取り除きます。保存されたレポートは `pane.list`、`pane.get`、`pane.current` の各ペインと、`agent.get`、`agent.list` に `resume_hint`（`argv`、`pid`、`time`、`received_at`）として公開されます。トークンは決して含まれません。Orbix がヒントを勝手に実行することはありません。`pane.resume` は要求があったときだけ再投入します（CLI リファレンスの `pane resume` を参照）。
 
+
+## 構造化ドライバー
+
+`agent.start` と `agent.spawn` は `driver` を受け付けます。値は `auto`、`acp`、`native`、`pty` です(`agent.start` の既定は `pty`、`agent.spawn` の既定は `auto` です)。起動時に選ばれたティアは、すべてのエージェントの `driver` に入ります。
+
+```json
+"driver": {
+  "tier": "acp",
+  "session_id": "sess_abc123",
+  "capabilities": {"permissions": true, "resume": true, "cost": true},
+  "cost": {"usd": 0.02, "tokens_in": 100, "tokens_out": 20, "model": "claude-sonnet-4-5"},
+  "connected": true
+}
+```
+
+`tier` は、エージェントが独自のターミナル UI で動いている場合 `pty` で、その `capabilities` はすべて `false` です。Orbix が検出しただけのエージェントには `driver` がありません。`session_id` はエージェントが報告した時点で現れ、セッションとともに保存されるため、再起動後は同じティアで再開されます。`cost` はそのティアの最新の使用量またはコストの報告で、各数値は省略可能です。`connected` はペインのブリッジがこのサーバーに接続されている間 `true` で、`false` のときは省略されます。`agent.kinds` は各種類の公開されている `acp` と `native` のコマンドを示します。
+
+- 構造化ドライバーへの `agent.prompt` は `text` をプロトコル経由で 1 回のユーザーターンとして渡し、ブリッジが受け取った時点で `agent_prompted` を返します。ターン進行中はブリッジがキューに入れます。`agent.send` はどのモードでも、またエージェントの状態にかかわらず同じ経路を通ります。`queue`、`steer`、`hook` はすべて 1 回のユーザーターン(`injected`)になり、フック用にスプールされるメッセージにはなりません。
+- 構造化ドライバーの `approvals.list` の項目は、エージェント自身が提示した選択肢の `options[]`(`{id, label, kind?}`)を持ち、`answer_keys` はありません。`excerpt` はリクエストの要約です。`approvals.answer` は `answer`、`keys`、`option` のうちちょうど 1 つを受け付けます。`option` はオプション id を指し、`answer: "yes"`/`"no"` はエージェントの `allow_once`/`allow_always` または `reject_once`/`reject_always` オプションを選び、`keys` は `approval_answer_unsupported` で拒否されます。`approval_answered` の結果には選ばれた `option` のラベルと空の `keys` が入ります。
+- `agent.interrupt`(`target`)は構造化ドライバーのターンをプロトコル経由でキャンセルし `agent_info` を返します。ターミナルのエージェントには Ctrl-C を送ります。`write` を必要とし、`agent.prompt` と同様にジャーナルに記録されます。
+- `driver_unavailable` は要求されたティアを持たない種類、プログラムが `PATH` にないティア、Windows 上のすべての構造化ティアに返されます。`driver_handshake_failed` は失敗したブリッジや 10 秒以内に現れなかったブリッジに返されます。ターミナルへフォールバックするのは `auto` だけで、同じペイン内で行われます。
+
+ブリッジ自体(サーバーがペイン内で起動する `orbix driver run`)は `<state_dir>/drivers/<session>/<pane>.sock` 上のプライベートな改行区切り JSON の制御チャネルを話します。これはこの API の一部ではなく、[セキュリティ](/ja/docs/security/#ドライバーブリッジはピア資格情報で認証される) で説明されています。
 
 ## イベント購読
 
