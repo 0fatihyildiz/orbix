@@ -36,6 +36,11 @@ pub(crate) struct HandoffRuntimeState {
     /// unwrapped, and from manifests written before this field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation_container: Option<crate::isolation::container::ContainerHandle>,
+    /// The strongest isolation this pane's shell ran a launch at, so the
+    /// replacement server still refuses `pane resume` for it. Absent from
+    /// manifests written before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolated_launch_level: Option<crate::api::schema::IsolationLevel>,
 }
 
 #[cfg(unix)]

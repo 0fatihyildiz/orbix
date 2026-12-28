@@ -611,6 +611,9 @@ fn restore_tab(
         // The container the pane's launch runs in came with the pane; the
         // replacement server owns its removal from here on.
         #[cfg(unix)]
+        let imported_runtime_isolated_level = imported_runtime
+            .as_ref()
+            .and_then(|imported| imported.state.isolated_launch_level);
         let handoff_isolation_container = imported_runtime
             .as_mut()
             .and_then(|imported| imported.state.isolation_container.take());
@@ -779,6 +782,12 @@ fn restore_tab(
                 #[cfg(unix)]
                 if let Some(container) = handoff_isolation_container {
                     terminal.set_isolation_container(Some(container));
+                }
+                // The shell's remembered level crossed with the pane: its
+                // earlier hints are still there, so `pane resume` keeps refusing.
+                #[cfg(unix)]
+                if imported_runtime_isolated_level.is_some() {
+                    terminal.isolated_launch_level = imported_runtime_isolated_level;
                 }
                 runtime.sync_detection_authority(&terminal);
                 panes.insert(*id, PaneState::new(terminal_id.clone()));

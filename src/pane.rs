@@ -2583,6 +2583,7 @@ impl PaneRuntime {
             agent_state: None,
             program_status: None,
             isolation_container: None,
+            isolated_launch_level: None,
         }
     }
 
@@ -2812,6 +2813,7 @@ impl PaneRuntime {
             // Taken by the restore before the runtime is built; a pane owns
             // its container, a runtime does not.
             isolation_container: _,
+            isolated_launch_level: _,
         } = state;
         let pane_id = PaneId::from_raw(pane_id);
         use std::os::fd::FromRawFd;

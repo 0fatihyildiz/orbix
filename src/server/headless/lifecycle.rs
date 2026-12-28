@@ -90,6 +90,7 @@ impl HeadlessServer {
                 // The pane keeps its container across the replacement, so the
                 // handle goes with it: a later close still removes the container.
                 handoff_runtime.isolation_container = terminal.isolation_container.clone();
+                handoff_runtime.isolated_launch_level = terminal.isolated_launch_level;
             }
             let has_agent_session = self
                 .app
