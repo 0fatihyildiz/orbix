@@ -1079,6 +1079,7 @@ impl App {
                         code: "unsupported_in_app_mode".into(),
                         message: "live handoff is only supported by the headless server".into(),
                         candidates: Vec::new(),
+                        isolation: None,
                     },
                 };
                 return serde_json::to_string(&response).unwrap_or_else(|_| "{}".to_string());
@@ -1246,6 +1247,14 @@ impl App {
                     "invalid_request",
                     "agent.kinds is answered by the api server",
                 )
+            }
+            Method::IsolationStatus(params) => {
+                return self.handle_isolation_status(request.id, params)
+            }
+            Method::RepoStatus(params) => return self.handle_repo_status(request.id, params),
+            Method::RepoTrust(params) => return self.handle_repo_trust(request.id, params, true),
+            Method::RepoUntrust(params) => {
+                return self.handle_repo_trust(request.id, params, false)
             }
             Method::AgentSlots(_) => {
                 return responses::encode_error(

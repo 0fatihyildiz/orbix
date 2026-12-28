@@ -378,6 +378,7 @@ impl App {
                     time: hint.time,
                     received_at: hint.received_at_ms,
                 }),
+            isolation: terminal.agent_isolation.clone(),
         })
     }
 

@@ -101,6 +101,7 @@ fn agent_explain(params: bindings::Explain) -> std::io::Result<i32> {
                         code: "agent_explain_file_read_failed".into(),
                         message: format!("failed to read agent explain file {path}: {err}"),
                         candidates: Vec::new(),
+                        isolation: None,
                     },
                 };
                 let response = serde_json::to_string(&response).map_err(std::io::Error::other)?;
@@ -270,6 +271,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
         args: agent_args,
         slot,
         env,
+        isolation,
         timeout_ms,
         driver,
     } = params;
@@ -309,6 +311,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
                 args: agent_args.clone(),
                 slot: slot.clone(),
                 env: env.clone(),
+                isolation,
                 timeout_ms,
                 driver,
             }),

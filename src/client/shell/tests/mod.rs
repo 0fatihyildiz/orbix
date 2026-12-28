@@ -209,6 +209,7 @@ fn pane_scroll_result(
             mouse: crate::api::schema::PaneMouseMode::Auto,
             revision: 0,
             resume_hint: None,
+            isolation: None,
         },
     }
 }

@@ -161,6 +161,7 @@ fn failure(id: &str, message: &str) -> Vec<u8> {
             code: "surface_rejected".into(),
             message: message.into(),
             candidates: Vec::new(),
+            isolation: None,
         },
     })
     .unwrap()

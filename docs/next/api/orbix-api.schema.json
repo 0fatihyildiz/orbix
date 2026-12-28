@@ -16,6 +16,7 @@
           "type": "string"
         },
         "ErrorBody": {
+          "description": "What an `isolation_required` or `isolation_unavailable` error carries besides its\nmessage: the level, why it was refused, and what would make it available.",
           "properties": {
             "candidates": {
               "description": "For `ambiguous_target`: every pane the target matched.",
@@ -27,8 +28,20 @@
             "code": {
               "type": "string"
             },
+            "level": {
+              "$ref": "#/schemas/error_response/$defs/IsolationLevel"
+            },
             "message": {
               "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "remedies": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -36,6 +49,36 @@
             "message"
           ],
           "type": "object"
+        },
+        "IsolationLevel": {
+          "description": "How far an agent is kept from the host it runs on. Orbix records and enforces\nthe level as launch policy; it sandboxes nothing itself.",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "A plain pane in the checkout.",
+              "type": "string"
+            },
+            {
+              "const": "worktree",
+              "description": "The agent works in its own Git worktree checkout. A checkout, not a sandbox.",
+              "type": "string"
+            },
+            {
+              "const": "agent-sandbox",
+              "description": "The agent's own sandbox, switched on through its vendor's documented flags.",
+              "type": "string"
+            },
+            {
+              "const": "container",
+              "description": "The launch is wrapped in `docker run` or `podman run` from the container profile.",
+              "type": "string"
+            },
+            {
+              "const": "microvm",
+              "description": "The launch is wrapped in the configured microVM launcher, which takes the same\narguments as the container runtime.",
+              "type": "string"
+            }
+          ]
         },
         "TargetCandidate": {
           "description": "One pane an ambiguous target matched; `ambiguous_target` lists every one so the\ncaller can pick a pane id.",
@@ -844,6 +887,88 @@
           },
           "type": "array"
         },
+        "IsolationInfo": {
+          "description": "The isolation a pane's agent was started with, as `agent get` and `pane list`\nreport it.",
+          "properties": {
+            "image": {
+              "description": "The image the agent runs in, for `container` and `microvm`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "level": {
+              "$ref": "#/schemas/event/$defs/IsolationLevel"
+            },
+            "runtime": {
+              "description": "The launcher that wraps the launch: `docker`, `podman`, or the configured\nmicroVM command, for `container` and `microvm`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/schemas/event/$defs/IsolationSource"
+            },
+            "workdir": {
+              "description": "The host path mounted at `/work`, for `container` and `microvm`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "level",
+            "source"
+          ],
+          "type": "object"
+        },
+        "IsolationLevel": {
+          "description": "How far an agent is kept from the host it runs on. Orbix records and enforces\nthe level as launch policy; it sandboxes nothing itself.",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "A plain pane in the checkout.",
+              "type": "string"
+            },
+            {
+              "const": "worktree",
+              "description": "The agent works in its own Git worktree checkout. A checkout, not a sandbox.",
+              "type": "string"
+            },
+            {
+              "const": "agent-sandbox",
+              "description": "The agent's own sandbox, switched on through its vendor's documented flags.",
+              "type": "string"
+            },
+            {
+              "const": "container",
+              "description": "The launch is wrapped in `docker run` or `podman run` from the container profile.",
+              "type": "string"
+            },
+            {
+              "const": "microvm",
+              "description": "The launch is wrapped in the configured microVM launcher, which takes the same\narguments as the container runtime.",
+              "type": "string"
+            }
+          ]
+        },
+        "IsolationSource": {
+          "description": "Where the level a pane runs at came from.",
+          "oneOf": [
+            {
+              "const": "explicit",
+              "description": "The caller named the level.",
+              "type": "string"
+            },
+            {
+              "const": "inherit",
+              "description": "The caller passed `inherit` (or nothing) and the repository's trust decided.",
+              "type": "string"
+            }
+          ]
+        },
         "ManagedBy": {
           "description": "Who created a worktree checkout. Kinds other than `user` come from Orbix automation\n(`orchestrate run` workers, night runs) and are the only ones `worktree prune` removes.",
           "enum": [
@@ -905,6 +1030,17 @@
                 "manage"
               ],
               "description": "What a CLI run inside this pane may do through the api. Every grant for a\npane created without pane context; a subset for a pane an agent created."
+            },
+            "isolation": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/event/$defs/IsolationInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The isolation the pane's agent was started with, when it carries one."
             },
             "label": {
               "type": [
@@ -1835,6 +1971,11 @@
               ],
               "description": "Grants for the new pane, a subset of what the caller may give; the\ncaller's grants without `manage` when omitted."
             },
+            "isolation": {
+              "$ref": "#/schemas/request/$defs/IsolationRequest",
+              "default": "inherit",
+              "description": "Isolation, as for `agent.start`. `worktree` creates the worktree first and\nstarts the agent in its root pane instead of a split."
+            },
             "kind": {
               "type": "string"
             },
@@ -1924,6 +2065,11 @@
               },
               "description": "Environment overrides. A value sets the variable for the agent; `null` passes the\npane shell's value through the environment allow-list.",
               "type": "object"
+            },
+            "isolation": {
+              "$ref": "#/schemas/request/$defs/IsolationRequest",
+              "default": "inherit",
+              "description": "Isolation the agent runs with: `inherit` (the repository's required level,\n`none` for a trusted one) or an explicit level. A level this host cannot\nprovide fails with `isolation_unavailable`; nothing is downgraded."
             },
             "kind": {
               "type": "string"
@@ -3063,6 +3209,39 @@
           ],
           "type": "object"
         },
+        "IsolationRequest": {
+          "description": "What a caller asks for: the repository's required level, or an explicit level.",
+          "oneOf": [
+            {
+              "enum": [
+                "none",
+                "worktree",
+                "agent-sandbox",
+                "container",
+                "microvm"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "inherit",
+              "description": "The level `[isolation] untrusted_profile` requires of an untrusted repository,\nelse `none`.",
+              "type": "string"
+            }
+          ]
+        },
+        "IsolationStatusParams": {
+          "description": "`isolation.status`: the host's capabilities, for the repository around `cwd`.",
+          "properties": {
+            "cwd": {
+              "description": "Directory the repository lookup starts from; the CLI sends its working\ndirectory, the server its own when absent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "LayoutApplyParams": {
           "properties": {
             "focus": {
@@ -3513,6 +3692,11 @@
                 "string",
                 "null"
               ]
+            },
+            "isolation": {
+              "$ref": "#/schemas/request/$defs/IsolationRequest",
+              "default": "inherit",
+              "description": "Isolation the worker runs with, as for `agent.start`: `inherit` by default.\n`worktree` creates the worker's worktree (a default detached one when the plan\nnames none) and starts the agent in its root pane."
             },
             "kind": {
               "type": "string"
@@ -5256,6 +5440,18 @@
           "required": [
             "version"
           ],
+          "type": "object"
+        },
+        "RepoTargetParams": {
+          "description": "`repo.trust`, `repo.untrust`, and `repo.status`: the repository around\n`path`, else around the server process's working directory.",
+          "properties": {
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           "type": "object"
         },
         "ReserveCreateParams": {
@@ -8391,6 +8587,70 @@
         {
           "properties": {
             "method": {
+              "const": "isolation.status",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/IsolationStatusParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "repo.status",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/RepoTargetParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "repo.trust",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/RepoTargetParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "repo.untrust",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/RepoTargetParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "worktree.prune",
               "type": "string"
             },
@@ -9046,6 +9306,17 @@
             },
             "interactive_ready": {
               "type": "boolean"
+            },
+            "isolation": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/IsolationInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The isolation the agent was started with, when it carries one."
             },
             "launch_pending": {
               "type": "boolean"
@@ -9977,6 +10248,7 @@
           "type": "object"
         },
         "ErrorBody": {
+          "description": "What an `isolation_required` or `isolation_unavailable` error carries besides its\nmessage: the level, why it was refused, and what would make it available.",
           "properties": {
             "candidates": {
               "description": "For `ambiguous_target`: every pane the target matched.",
@@ -9988,8 +10260,20 @@
             "code": {
               "type": "string"
             },
+            "level": {
+              "$ref": "#/schemas/success_response/$defs/IsolationLevel"
+            },
             "message": {
               "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "remedies": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -10911,6 +11195,250 @@
           ],
           "type": "object"
         },
+        "IsolationInfo": {
+          "description": "The isolation a pane's agent was started with, as `agent get` and `pane list`\nreport it.",
+          "properties": {
+            "image": {
+              "description": "The image the agent runs in, for `container` and `microvm`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "level": {
+              "$ref": "#/schemas/success_response/$defs/IsolationLevel"
+            },
+            "runtime": {
+              "description": "The launcher that wraps the launch: `docker`, `podman`, or the configured\nmicroVM command, for `container` and `microvm`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/schemas/success_response/$defs/IsolationSource"
+            },
+            "workdir": {
+              "description": "The host path mounted at `/work`, for `container` and `microvm`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "level",
+            "source"
+          ],
+          "type": "object"
+        },
+        "IsolationLevel": {
+          "description": "How far an agent is kept from the host it runs on. Orbix records and enforces\nthe level as launch policy; it sandboxes nothing itself.",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "A plain pane in the checkout.",
+              "type": "string"
+            },
+            {
+              "const": "worktree",
+              "description": "The agent works in its own Git worktree checkout. A checkout, not a sandbox.",
+              "type": "string"
+            },
+            {
+              "const": "agent-sandbox",
+              "description": "The agent's own sandbox, switched on through its vendor's documented flags.",
+              "type": "string"
+            },
+            {
+              "const": "container",
+              "description": "The launch is wrapped in `docker run` or `podman run` from the container profile.",
+              "type": "string"
+            },
+            {
+              "const": "microvm",
+              "description": "The launch is wrapped in the configured microVM launcher, which takes the same\narguments as the container runtime.",
+              "type": "string"
+            }
+          ]
+        },
+        "IsolationLevelStatus": {
+          "description": "Whether one level is available on this host, and if not, why.",
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "level": {
+              "$ref": "#/schemas/success_response/$defs/IsolationLevel"
+            },
+            "refusal": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/IsolationRefusal"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "level",
+            "available"
+          ],
+          "type": "object"
+        },
+        "IsolationRefusal": {
+          "description": "Why a level cannot be provided, and what would change that.",
+          "properties": {
+            "level": {
+              "$ref": "#/schemas/success_response/$defs/IsolationLevel"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "remedies": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "level",
+            "reason",
+            "remedies"
+          ],
+          "type": "object"
+        },
+        "IsolationSandboxKind": {
+          "description": "Which agent kinds can run at `agent-sandbox` on this host.",
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "refusal": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/IsolationRefusal"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "available"
+          ],
+          "type": "object"
+        },
+        "IsolationSource": {
+          "description": "Where the level a pane runs at came from.",
+          "oneOf": [
+            {
+              "const": "explicit",
+              "description": "The caller named the level.",
+              "type": "string"
+            },
+            {
+              "const": "inherit",
+              "description": "The caller passed `inherit` (or nothing) and the repository's trust decided.",
+              "type": "string"
+            }
+          ]
+        },
+        "IsolationStatus": {
+          "description": "`isolation.status`: the host's capabilities for every isolation level.",
+          "properties": {
+            "agent_sandboxes": {
+              "description": "Which agent kinds document a sandbox and whether this host can run it.",
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/IsolationSandboxKind"
+              },
+              "type": "array"
+            },
+            "container_image": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "container_runtime": {
+              "description": "The configured container runtime, when `[isolation.container] image` is set.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "levels": {
+              "description": "Every level with its availability on this host, for the configured profile.",
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/IsolationLevelStatus"
+              },
+              "type": "array"
+            },
+            "microvm_command": {
+              "description": "The configured microVM launcher.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "repository": {
+              "$ref": "#/schemas/success_response/$defs/RepoTrustInfo",
+              "description": "The repository around the server's working directory and its trust state."
+            },
+            "tools": {
+              "description": "`docker`, `podman`, `bwrap`, and `socat`, the programs the levels depend on.",
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/IsolationTool"
+              },
+              "type": "array"
+            },
+            "untrusted_profile": {
+              "$ref": "#/schemas/success_response/$defs/IsolationLevel",
+              "description": "`[isolation] untrusted_profile`."
+            }
+          },
+          "required": [
+            "levels",
+            "agent_sandboxes",
+            "tools",
+            "untrusted_profile",
+            "repository"
+          ],
+          "type": "object"
+        },
+        "IsolationTool": {
+          "description": "One program the levels depend on, as `isolation.status` reports it.",
+          "properties": {
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`found` on PATH or `missing`.",
+              "type": "string"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
         "LayoutDescription": {
           "properties": {
             "focused_pane_id": {
@@ -11221,6 +11749,17 @@
                 }
               ]
             },
+            "isolation": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/IsolationInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The isolation the worker was started with, once it was."
+            },
             "kind": {
               "type": "string"
             },
@@ -11528,6 +12067,17 @@
                 "manage"
               ],
               "description": "What a CLI run inside this pane may do through the api. Every grant for a\npane created without pane context; a subset for a pane an agent created."
+            },
+            "isolation": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/IsolationInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The isolation the pane's agent was started with, when it carries one."
             },
             "label": {
               "type": [
@@ -12918,6 +13468,43 @@
             }
           ]
         },
+        "RepoTrustInfo": {
+          "description": "The repository around a path and whether Orbix trusts it.",
+          "properties": {
+            "common_dir": {
+              "description": "The repository's common git directory, the key trust is stored under.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "The path that was resolved.",
+              "type": "string"
+            },
+            "required_level": {
+              "$ref": "#/schemas/success_response/$defs/IsolationLevel",
+              "description": "The level Orbix requires of this repository: `[isolation] untrusted_profile`\nwhen it is untrusted, else `none`."
+            },
+            "trust": {
+              "description": "`trusted`, `untrusted`, or `none` outside a repository.",
+              "type": "string"
+            },
+            "workdir": {
+              "description": "The directory that holds the repository's `.git`, or `null` outside a repository.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "path",
+            "trust",
+            "required_level"
+          ],
+          "type": "object"
+        },
         "Reservation": {
           "description": "One active file reservation: a repo-relative path held by one holder until\n`expires_at`. Any path equal to it, under it, or above it conflicts with it\nwhile it is active, unless the same holder asks.",
           "properties": {
@@ -13308,6 +13895,17 @@
                   },
                   "type": "array"
                 },
+                "isolation": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/schemas/success_response/$defs/IsolationInfo"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The isolation level the agent runs at."
+                },
                 "slot": {
                   "description": "Identity slot name, when the agent was started with `--slot`.",
                   "type": [
@@ -13345,6 +13943,17 @@
                   },
                   "type": "array"
                 },
+                "isolation": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/schemas/success_response/$defs/IsolationInfo"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The isolation level the agent runs at."
+                },
                 "pane": {
                   "$ref": "#/schemas/success_response/$defs/PaneInfo"
                 },
@@ -13370,6 +13979,70 @@
                 "pane",
                 "agent",
                 "argv"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "status": {
+                  "$ref": "#/schemas/success_response/$defs/IsolationStatus"
+                },
+                "type": {
+                  "const": "isolation_status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "status"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "info": {
+                  "$ref": "#/schemas/success_response/$defs/RepoTrustInfo"
+                },
+                "type": {
+                  "const": "repo_trust",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "info"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "info": {
+                  "$ref": "#/schemas/success_response/$defs/RepoTrustInfo"
+                },
+                "type": {
+                  "const": "repo_untrust",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "info"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "info": {
+                  "$ref": "#/schemas/success_response/$defs/RepoTrustInfo"
+                },
+                "type": {
+                  "const": "repo_status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "info"
               ],
               "type": "object"
             },

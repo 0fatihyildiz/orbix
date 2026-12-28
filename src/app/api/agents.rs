@@ -102,6 +102,7 @@ impl App {
                 argv: started.argv,
                 slot: started.slot,
                 slot_dir: started.slot_dir,
+                isolation: Some(started.isolation),
             },
         )
     }
@@ -559,6 +560,7 @@ impl App {
                 code: code.into(),
                 message,
                 candidates: Vec::new(),
+                isolation: None,
             })
         };
         let Some(terminal_id) = self

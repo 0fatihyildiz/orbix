@@ -36,6 +36,7 @@ pub(super) fn response(request_id: &str, socket_path: &Path) -> ErrorResponse {
                 socket_path.display()
             ),
             candidates: Vec::new(),
+            isolation: None,
         },
     }
 }

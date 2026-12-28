@@ -158,6 +158,13 @@ pub struct TerminalState {
     /// when a usage limit lifts (Unix milliseconds).
     pub agent_blocked_reason: Option<crate::detect::BlockedReason>,
     pub agent_rate_limit_reset_ms: Option<u64>,
+    /// Isolation the managed agent was started with (`--isolation`); saved with the
+    /// session so a restored agent resumes at the same level or not at all, and
+    /// cleared with the agent name.
+    pub agent_isolation: Option<crate::api::schema::IsolationInfo>,
+    /// The container Orbix wrapped this pane's launch in. It outlives the agent name:
+    /// the pane owns the container until the pane itself is gone.
+    pub isolation_container: Option<crate::isolation::container::ContainerHandle>,
     codex_prompt_ready: bool,
     managed_agent_launch_session: Option<crate::agent_resume::PersistedAgentSession>,
     hook_report_sequences: HashMap<String, u64>,
@@ -234,6 +241,8 @@ impl TerminalState {
             agent_team: None,
             agent_blocked_reason: None,
             agent_rate_limit_reset_ms: None,
+            agent_isolation: None,
+            isolation_container: None,
             codex_prompt_ready: false,
             managed_agent_launch_session: None,
             hook_report_sequences: HashMap::new(),
@@ -2562,6 +2571,7 @@ impl TerminalState {
         if let Some(driver) = &mut self.driver {
             driver.permission = None;
         }
+        self.agent_isolation = None;
     }
 
     /// Records the structured driver a launch runs through, before its bridge
@@ -2711,6 +2721,20 @@ impl TerminalState {
         if self.managed_agent.is_some() {
             self.agent_slot = slot;
         }
+    }
+
+    /// Records the isolation of the managed agent, when it was started with one.
+    pub fn set_agent_isolation(&mut self, isolation: Option<crate::api::schema::IsolationInfo>) {
+        self.agent_isolation = isolation;
+    }
+
+    /// Records the container this pane's launch was wrapped in, or forgets it once the
+    /// container is gone.
+    pub fn set_isolation_container(
+        &mut self,
+        container: Option<crate::isolation::container::ContainerHandle>,
+    ) {
+        self.isolation_container = container;
     }
 
     /// Restores the saved team of a restored agent; an agent that did not come

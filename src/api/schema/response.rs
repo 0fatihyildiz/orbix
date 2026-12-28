@@ -50,6 +50,10 @@ pub struct ErrorBody {
     /// For `ambiguous_target`: every pane the target matched.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<super::TargetCandidate>,
+    /// For `isolation_required` and `isolation_unavailable`: the level, the reason,
+    /// and the remedies, flattened beside `code` and `message`.
+    #[serde(default, skip_serializing_if = "Option::is_none", flatten)]
+    pub isolation: Option<Box<super::IsolationError>>,
 }
 
 impl ErrorBody {
@@ -63,6 +67,7 @@ impl ErrorBody {
             code: code.into(),
             message: message.into(),
             candidates,
+            isolation: None,
         }
     }
 }
@@ -141,6 +146,9 @@ pub enum ResponseResult {
         /// The slot's configuration home directory.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slot_dir: Option<String>,
+        /// The isolation level the agent runs at.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        isolation: Option<super::IsolationInfo>,
     },
     AgentSpawned {
         pane: PaneInfo,
@@ -150,6 +158,21 @@ pub enum ResponseResult {
         slot: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slot_dir: Option<String>,
+        /// The isolation level the agent runs at.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        isolation: Option<super::IsolationInfo>,
+    },
+    IsolationStatus {
+        status: Box<super::IsolationStatus>,
+    },
+    RepoTrust {
+        info: Box<super::RepoTrustInfo>,
+    },
+    RepoUntrust {
+        info: Box<super::RepoTrustInfo>,
+    },
+    RepoStatus {
+        info: Box<super::RepoTrustInfo>,
     },
     AgentPrompted {
         agent: AgentInfo,

@@ -61,6 +61,7 @@ pub struct Security {
     ledger: crate::ledger::Ledger,
     registry: grants::GrantRegistry,
     tokens: tokens::TokenStore,
+    trust: crate::isolation::trust::TrustStore,
 }
 
 impl Security {
@@ -72,6 +73,7 @@ impl Security {
             ledger: crate::ledger::Ledger::disabled(),
             registry: grants::GrantRegistry::default(),
             tokens: tokens::TokenStore::disabled(),
+            trust: crate::isolation::trust::TrustStore::disabled(),
         }
     }
 
@@ -84,6 +86,9 @@ impl Security {
             ledger: crate::ledger::Ledger::open(state_dir.join(crate::ledger::LEDGER_FILE_NAME)),
             registry: grants::GrantRegistry::default(),
             tokens: tokens::TokenStore::open(state_dir.join("tokens.json"), Clock::new()),
+            trust: crate::isolation::trust::TrustStore::open(
+                state_dir.join(crate::isolation::trust::TRUST_FILE_NAME),
+            ),
         }
     }
 
@@ -126,6 +131,10 @@ impl Security {
 
     pub(crate) fn tokens(&self) -> &tokens::TokenStore {
         &self.tokens
+    }
+
+    pub(crate) fn trust(&self) -> &crate::isolation::trust::TrustStore {
+        &self.trust
     }
 }
 

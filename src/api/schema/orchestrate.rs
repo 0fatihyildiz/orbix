@@ -59,6 +59,11 @@ pub struct OrchestrateWorkerSpec {
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<OrchestrateWorktree>,
+    /// Isolation the worker runs with, as for `agent.start`: `inherit` by default.
+    /// `worktree` creates the worker's worktree (a default detached one when the plan
+    /// names none) and starts the agent in its root pane.
+    #[serde(default)]
+    pub isolation: super::IsolationRequest,
     /// The message sent to the worker once it is ready.
     pub task: String,
 }
@@ -209,6 +214,9 @@ pub struct OrchestrateWorker {
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_path: Option<String>,
+    /// The isolation the worker was started with, once it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<super::IsolationInfo>,
     pub task: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_status: Option<AgentStatus>,

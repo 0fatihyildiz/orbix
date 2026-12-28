@@ -95,6 +95,7 @@ fn start_request(pane_id: &str, argument: &str) -> Request {
             args: vec!["resume".into(), argument.into()],
             slot: None,
             env: Default::default(),
+            isolation: Default::default(),
             timeout_ms: Some(10_000),
         }),
     }

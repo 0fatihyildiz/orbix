@@ -233,6 +233,7 @@ impl HeadlessServer {
                     code: "invalid_params".into(),
                     message: "notification title is empty".into(),
                     candidates: Vec::new(),
+                    isolation: None,
                 },
             })
             .unwrap_or_else(|_| "{}".to_string());

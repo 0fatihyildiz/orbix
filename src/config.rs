@@ -30,8 +30,9 @@ pub use self::{
     },
     model::{
         validated_sidebar_bounds, AgentPanelSortConfig, Config, ConfigReloadReport,
-        ConfigReloadStatus, HostCursorModeConfig, NewTerminalCwdConfig, PaneBordersConfig,
-        ShellModeConfig, SidebarCollapsedModeConfig, StatusIndicatorStyle, TabBarPositionConfig,
+        ConfigReloadStatus, ContainerNetwork, ContainerRuntime, HostCursorModeConfig,
+        IsolationConfig, NewTerminalCwdConfig, PaneBordersConfig, ShellModeConfig,
+        SidebarCollapsedModeConfig, StatusIndicatorStyle, TabBarPositionConfig,
         ToastClipboardPosition, ToastConfig, ToastDelivery, ToastOrbixPosition,
         UpdateChannelConfig, MAX_TOAST_DELAY_SECONDS,
     },
@@ -49,6 +50,8 @@ pub use self::{
 };
 
 pub(crate) use self::keybinds::parse_key_combo;
+#[cfg(test)]
+pub(crate) use self::model::{ContainerIsolationConfig, MicrovmConfig, UntrustedProfile};
 pub(crate) use self::night::parse_hhmm;
 pub(crate) use self::write::{update_file_at, write_edit, ConfigEdit};
 pub(crate) use self::{
@@ -139,6 +142,17 @@ impl Config {
             .chain(self.budgets.diagnostics())
             .chain(self.otel.diagnostics())
             .chain(self.tasks.diagnostics())
+            .chain(self.isolation_diagnostics())
+            .collect()
+    }
+
+    fn isolation_diagnostics(&self) -> Vec<String> {
+        self.isolation
+            .container
+            .env_passthrough
+            .iter()
+            .filter(|entry| !crate::agent_env::valid_env_name(entry))
+            .map(|entry| format!("isolation.container.env_passthrough entry {entry:?} is not a variable name; ignoring it (container passthrough takes exact names, not globs)"))
             .collect()
     }
 

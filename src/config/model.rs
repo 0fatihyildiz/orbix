@@ -332,6 +332,7 @@ pub struct Config {
     pub budgets: BudgetsConfig,
     pub otel: OtelConfig,
     pub tasks: TasksConfig,
+    pub isolation: IsolationConfig,
 }
 
 #[derive(Debug)]
@@ -1274,6 +1275,115 @@ impl Default for AgentsConfig {
             strip_env: true,
             env_passthrough: Vec::new(),
             env: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+/// The container runtime that wraps a `container`-isolated agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContainerRuntime {
+    #[default]
+    Docker,
+    Podman,
+}
+
+impl ContainerRuntime {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Docker => "docker",
+            Self::Podman => "podman",
+        }
+    }
+}
+
+/// Whether a container-isolated agent may reach the network.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContainerNetwork {
+    #[default]
+    None,
+    Default,
+}
+
+/// The level `[isolation] untrusted_profile` requires of an untrusted repository.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UntrustedProfile {
+    Worktree,
+    AgentSandbox,
+    #[default]
+    Container,
+    Microvm,
+}
+
+impl UntrustedProfile {
+    pub fn level(self) -> crate::api::schema::IsolationLevel {
+        match self {
+            Self::Worktree => crate::api::schema::IsolationLevel::Worktree,
+            Self::AgentSandbox => crate::api::schema::IsolationLevel::AgentSandbox,
+            Self::Container => crate::api::schema::IsolationLevel::Container,
+            Self::Microvm => crate::api::schema::IsolationLevel::Microvm,
+        }
+    }
+}
+
+/// The `[isolation.container]` profile: how `docker run` or `podman run` wraps an agent.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ContainerIsolationConfig {
+    /// Runtime whose `run` wraps the agent.
+    pub runtime: ContainerRuntime,
+    /// Image the agent runs in. Container isolation is unavailable until it is set.
+    pub image: String,
+    /// `none` passes `--network none`; `default` leaves the runtime's own network.
+    pub network: ContainerNetwork,
+    /// Mount the repository read-only instead of writable.
+    pub mount_read_only: bool,
+    /// Host variables passed into the container with `-e NAME`: exact names, or
+    /// `PREFIX*` globs expanded from the pane shell's environment at launch.
+    pub env_passthrough: Vec<String>,
+}
+
+impl Default for ContainerIsolationConfig {
+    fn default() -> Self {
+        Self {
+            runtime: ContainerRuntime::Docker,
+            image: String::new(),
+            network: ContainerNetwork::None,
+            mount_read_only: false,
+            env_passthrough: Vec::new(),
+        }
+    }
+}
+
+/// The `[isolation.microvm]` profile: a launcher that takes the container runtime's arguments.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct MicrovmConfig {
+    /// Launcher command, parsed shell-style. It receives the same `run --rm -it …`
+    /// arguments as the container runtime, with the container profile's image and
+    /// mounts. MicroVM isolation is unavailable until it is set.
+    pub command: String,
+}
+
+/// Isolation levels for started agents: the policy Orbix records and enforces.
+/// Orbix sandboxes nothing itself; see `docs/isolation`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct IsolationConfig {
+    /// Level required for repositories marked untrusted with `orbix repo untrust`.
+    pub untrusted_profile: UntrustedProfile,
+    pub container: ContainerIsolationConfig,
+    pub microvm: MicrovmConfig,
+}
+
+impl Default for IsolationConfig {
+    fn default() -> Self {
+        Self {
+            untrusted_profile: UntrustedProfile::Container,
+            container: ContainerIsolationConfig::default(),
+            microvm: MicrovmConfig::default(),
         }
     }
 }

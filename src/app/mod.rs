@@ -21,6 +21,7 @@ mod creation;
 mod custom_commands;
 mod git_refresh;
 mod ids;
+mod isolation;
 mod popup;
 mod runtime;
 mod session;
@@ -565,6 +566,7 @@ impl App {
             slots_directory,
             agent_env_policy,
             approvals_policy: config.approvals.clone(),
+            isolation: config.isolation.clone(),
             mail_spool_dir: crate::app::mail_spool::spool_dir(),
             tasks: if policy.persist_tasks {
                 crate::tasks::TaskStore::open(
@@ -649,6 +651,7 @@ impl App {
             host_cell_size: crate::kitty_graphics::HostCellSize::default(),
             session_dirty: false,
             terminal_runtime_shutdowns: Vec::new(),
+            container_shutdowns: Vec::new(),
         };
 
         state.terminals = restored_terminals;
@@ -1119,6 +1122,10 @@ impl App {
 
         if !invalid_section("approvals") {
             self.state.approvals_policy = config.approvals.clone();
+        }
+
+        if !invalid_section("isolation") {
+            self.state.isolation = config.isolation.clone();
         }
 
         if !invalid_section("tasks") {
@@ -3164,6 +3171,7 @@ mod tests {
                 args: Vec::new(),
                 slot: None,
                 env: Default::default(),
+                isolation: Default::default(),
                 timeout_ms: Some(1_000),
                 driver: crate::driver::DriverPreference::Pty,
             }),
@@ -3210,6 +3218,7 @@ mod tests {
                 args: vec!["resume".into(), "codex-session".into()],
                 slot: None,
                 env: Default::default(),
+                isolation: Default::default(),
                 timeout_ms: Some(4_000),
                 driver: crate::driver::DriverPreference::Pty,
             }),

@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::api::agent_spawn::{dispatch, encode_error, encode_success, start_agent_in_pane};
 use crate::api::schema::{
     AgentDelivery, AgentInboxParams, AgentMessageMode, AgentReadParams, AgentSendParams,
-    AgentSpawnParams, AgentStartParams, AgentStatus, ErrorBody, FanoutParams, Method,
-    OrchestrateLayout, OrchestrateReportWorkers, OrchestrateRun, OrchestrateRunParams,
+    AgentSpawnParams, AgentStartParams, AgentStatus, ErrorBody, FanoutParams, IsolationRequest,
+    Method, OrchestrateLayout, OrchestrateReportWorkers, OrchestrateRun, OrchestrateRunParams,
     OrchestrateStatus, OrchestrateTarget, OrchestrateWorker, OrchestrateWorkerReport,
     OrchestrateWorkerSpec, OrchestrateWorktree, PaneTarget, ReadFormat, ReadSource, ResponseResult,
     SplitDirection, WorktreeCreateParams, DEFAULT_FANOUT_KIND,
@@ -50,6 +50,7 @@ fn invalid_plan(message: impl Into<String>) -> ErrorBody {
         code: "orchestrate_invalid_plan".into(),
         message: message.into(),
         candidates: Vec::new(),
+        isolation: None,
     }
 }
 
@@ -58,6 +59,7 @@ fn error_body(code: &str, message: impl Into<String>) -> ErrorBody {
         code: code.into(),
         message: message.into(),
         candidates: Vec::new(),
+        isolation: None,
     }
 }
 
@@ -204,6 +206,7 @@ fn register(run_id: String, params: &OrchestrateRunParams) {
                 workspace_id: None,
                 cwd: worker.cwd.clone(),
                 worktree_path: None,
+                isolation: None,
                 task: worker.task.clone(),
                 agent_status: None,
                 task_delivery: None,
@@ -303,6 +306,7 @@ pub(crate) fn fanout(
             model: params.model.clone(),
             cwd: params.cwd.clone(),
             args: Vec::new(),
+            isolation: IsolationRequest::Inherit,
             worktree: worktree.clone(),
             task: fanout_task(&run_id, index, params.count, &params.prompt),
         })
@@ -703,6 +707,13 @@ fn spawn_worker(
     drivers: &crate::driver::DriverHub,
 ) -> Result<String, ErrorBody> {
     let team = params.team.clone();
+    let mut launched_isolation = crate::api::schema::IsolationInfo {
+        level: crate::api::schema::IsolationLevel::None,
+        source: crate::api::schema::IsolationSource::Inherit,
+        runtime: None,
+        image: None,
+        workdir: None,
+    };
     let start = AgentStartParams {
         name: worker.name.clone(),
         kind: worker.kind.clone(),
@@ -714,8 +725,21 @@ fn spawn_worker(
         timeout_ms: Some(startup_timeout_ms),
         // Fan-out passes its `--driver` through; a plan keeps the terminal UI.
         driver: params.driver,
+        isolation: worker.isolation,
     };
-    let (pane, workspace_id, worktree_path) = match &worker.worktree {
+    // `isolation: worktree` with no worktree spec gets a detached checkout at HEAD.
+    let worktree = worker
+        .worktree
+        .clone()
+        .or((worker.isolation == IsolationRequest::Worktree).then_some(
+            OrchestrateWorktree::Spec {
+                branch: None,
+                path: None,
+                base: None,
+                label: None,
+            },
+        ));
+    let (pane, workspace_id, worktree_path, in_worktree) = match &worktree {
         Some(worktree) => {
             let (branch, path, base, label) = match worktree {
                 OrchestrateWorktree::Branch(branch) => (Some(branch.clone()), None, None, None),
@@ -756,7 +780,12 @@ fn spawn_worker(
                     "worktree.create returned an unexpected result",
                 ));
             };
-            (root_pane, Some(workspace.workspace_id), Some(worktree.path))
+            (
+                root_pane,
+                Some(workspace.workspace_id),
+                Some(worktree.path),
+                true,
+            )
         }
         None => {
             // `auto`: the first worker splits beside the caller, each next one below its
@@ -791,6 +820,7 @@ fn spawn_worker(
                     env: Default::default(),
                     driver: params.driver,
                     max_cost: None,
+                    isolation: worker.isolation,
                     prompt: None,
                     wait: false,
                 },
@@ -798,13 +828,20 @@ fn spawn_worker(
                 drivers,
             );
             let spawned = crate::api::agent_spawn::decode(spawned).map_err(decode_error)?;
-            let ResponseResult::AgentSpawned { pane, agent, .. } = spawned else {
+            let ResponseResult::AgentSpawned {
+                pane,
+                agent,
+                isolation,
+                ..
+            } = spawned
+            else {
                 return Err(error_body(
                     "internal_error",
                     "agent.spawn returned an unexpected result",
                 ));
             };
-            (pane, Some(agent.workspace_id), None)
+            launched_isolation = isolation.unwrap_or_default();
+            (pane, Some(agent.workspace_id), None, false)
         }
     };
     let pane_id = pane.pane_id.clone();
@@ -818,12 +855,37 @@ fn spawn_worker(
     });
     budget::add_panes(run_id, [(pane_id.clone(), pane.terminal_id.clone())]);
     // A worktree worker starts in its new workspace's root pane instead of a split.
-    if worker.worktree.is_some() {
-        if let Err(response) = start_agent_in_pane(request_id, &pane, start, team, api_tx) {
-            return Err(decode_error(response));
+    if in_worktree {
+        match start_agent_in_pane(request_id, &pane, start, team, api_tx) {
+            Ok(started) => {
+                let isolation = checkout_isolation(started.isolation);
+                with_run(run_id, |run| {
+                    if let Some(record) = run.workers.get_mut(index) {
+                        record.isolation = Some(isolation);
+                    }
+                });
+            }
+            Err(response) => return Err(decode_error(response)),
         }
+    } else {
+        with_run(run_id, |run| {
+            if let Some(record) = run.workers.get_mut(index) {
+                record.isolation = Some(launched_isolation.clone());
+            }
+        });
     }
     Ok(pane_id)
+}
+
+/// A worker in its own worktree checkout runs at `worktree` isolation at the very least,
+/// whatever `inherit` resolved to.
+fn checkout_isolation(
+    mut isolation: crate::api::schema::IsolationInfo,
+) -> crate::api::schema::IsolationInfo {
+    if isolation.level < crate::api::schema::IsolationLevel::Worktree {
+        isolation.level = crate::api::schema::IsolationLevel::Worktree;
+    }
+    isolation
 }
 
 fn agent_get(
@@ -1201,6 +1263,7 @@ mod tests {
             cwd: None,
             args: Vec::new(),
             worktree: None,
+            isolation: IsolationRequest::Inherit,
             task: task.into(),
         }
     }
@@ -1347,6 +1410,7 @@ mod tests {
                 workspace_id: None,
                 cwd: None,
                 worktree_path: None,
+                isolation: None,
                 task: "t".into(),
                 agent_status: Some(AgentStatus::Idle),
                 task_delivery: None,

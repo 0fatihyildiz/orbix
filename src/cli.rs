@@ -27,6 +27,7 @@ mod completion;
 mod driver;
 pub(crate) mod fanout;
 mod integration;
+mod isolation;
 pub(crate) mod ledger;
 mod machine;
 mod mcp;
@@ -39,6 +40,7 @@ pub(crate) mod plugin;
 pub(crate) mod projection;
 mod protocol_guard;
 mod record;
+mod repo;
 mod reported_response;
 mod server;
 mod server_not_running;
@@ -176,6 +178,8 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "tab" => tab::run_tab_command(&args[2..])?,
         "notification" => notification::run_notification_command(&args[2..])?,
         "agent" => agent::run_agent_command(&args[2..])?,
+        "isolation" => isolation::run_isolation_command(&args[2..])?,
+        "repo" => repo::run_repo_command(&args[2..])?,
         "approvals" => approvals::run_approvals_command(&args[2..])?,
         "driver" => driver::run_driver_command(&args[2..])?,
         "terminal" => run_terminal_command(&args[2..])?,
@@ -203,6 +207,8 @@ fn api_group(name: &str) -> Option<clap::Command> {
         "tab" => tab::command(),
         "notification" => notification::command(),
         "agent" => agent::command(),
+        "isolation" => isolation::group(),
+        "repo" => repo::command(),
         "approvals" => approvals::command(),
         "pane" => pane::command(),
         "plugin" => plugin::command(),
@@ -841,6 +847,7 @@ pub(crate) fn token_in_pane_context_response() -> crate::api::schema::ErrorRespo
             code: "token_in_pane_context".into(),
             message: crate::security::tokens::TOKEN_IN_PANE_CONTEXT_MESSAGE.into(),
             candidates: Vec::new(),
+            isolation: None,
         },
     }
 }

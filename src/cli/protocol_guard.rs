@@ -39,6 +39,7 @@ pub(super) fn mismatch_response(
             code: "protocol_mismatch".into(),
             message,
             candidates: Vec::new(),
+            isolation: None,
         },
     })
 }

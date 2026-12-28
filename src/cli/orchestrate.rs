@@ -222,6 +222,7 @@ mod tests {
                 cwd: None,
                 args: Vec::new(),
                 worktree: None,
+                isolation: Default::default(),
                 task: "go".into(),
             }]
         );

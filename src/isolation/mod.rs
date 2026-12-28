@@ -1,0 +1,1014 @@
+//! Isolation levels for agents started through `agent start`, `agent spawn`, and
+//! `orchestrate run`: a launch policy Orbix records, checks, and enforces inside the
+//! OS-user boundary. Orbix sandboxes nothing itself. `agent-sandbox` switches on the
+//! agent's own sandbox through the flags its vendor documents, `container` and `microvm`
+//! wrap the launch in a runtime the host provides, and `worktree` is a checkout, not a
+//! boundary. A level the host cannot provide fails with `isolation_unavailable` before
+//! anything is created; nothing is ever downgraded to a lower level.
+
+pub(crate) mod container;
+pub(crate) mod trust;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::api::schema::{
+    IsolationLevel, IsolationLevelStatus, IsolationRefusal, IsolationRequest, IsolationSandboxKind,
+    IsolationSource, IsolationStatus, IsolationTool, RepoTrustInfo,
+};
+use crate::config::{ContainerRuntime, IsolationConfig};
+use crate::detect::Agent;
+use trust::{NO_REPOSITORY, TRUSTED, UNTRUSTED};
+
+/// How long a probe may take before the program counts as missing.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Runs `process` to completion, or kills it at `timeout`. Stdin is closed; stdout and
+/// stderr are drained concurrently so a chatty program never blocks on a full pipe.
+pub(crate) fn run_with_timeout(
+    process: &mut Command,
+    timeout: Duration,
+) -> std::io::Result<Output> {
+    process
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = process.spawn()?;
+    let readers = (
+        child.stdout.take().map(drain),
+        child.stderr.take().map(drain),
+    );
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                finish(readers);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "isolation runtime probe timed out",
+                ));
+            }
+            Err(err) => {
+                finish(readers);
+                return Err(err);
+            }
+        }
+    };
+    let (stdout, stderr) = finish(readers);
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn drain(pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || read_all(pipe))
+}
+
+fn read_all(mut reader: impl std::io::Read) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let _ = reader.read_to_end(&mut bytes);
+    bytes
+}
+
+type Readers = (
+    Option<std::thread::JoinHandle<Vec<u8>>>,
+    Option<std::thread::JoinHandle<Vec<u8>>>,
+);
+
+fn finish(readers: Readers) -> (Vec<u8>, Vec<u8>) {
+    let joined = |handle: Option<std::thread::JoinHandle<Vec<u8>>>| {
+        handle
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default()
+    };
+    (joined(readers.0), joined(readers.1))
+}
+
+/// One program the levels depend on: where it is on PATH and its `--version`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToolProbe {
+    pub path: Option<PathBuf>,
+    pub version: Option<String>,
+}
+
+impl ToolProbe {
+    pub(crate) fn missing() -> Self {
+        Self {
+            path: None,
+            version: None,
+        }
+    }
+
+    /// Where `program` is on PATH and the first line of its `--version`.
+    pub(crate) fn find(program: &str) -> Self {
+        let Some(path) = crate::night::agents::which(program) else {
+            return Self::missing();
+        };
+        let version = crate::noninteractive_process::command(&path)
+            .arg("--version")
+            .pipe_output(PROBE_TIMEOUT)
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| first_line(&output.stdout));
+        Self {
+            path: Some(path),
+            version: version.filter(|version| !version.is_empty()),
+        }
+    }
+
+    pub(crate) fn is_present(&self) -> bool {
+        self.path.is_some()
+    }
+
+    fn info(&self) -> IsolationTool {
+        IsolationTool {
+            state: if self.is_present() {
+                "found"
+            } else {
+                "missing"
+            }
+            .to_string(),
+            path: self.path.as_ref().map(|path| path.display().to_string()),
+            version: self.version.clone(),
+        }
+    }
+}
+
+trait PipeOutput {
+    fn pipe_output(&mut self, timeout: Duration) -> std::io::Result<Output>;
+}
+
+impl PipeOutput for Command {
+    fn pipe_output(&mut self, timeout: Duration) -> std::io::Result<Output> {
+        run_with_timeout(self, timeout)
+    }
+}
+
+fn first_line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+/// What the host provides, probed once per request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HostCapabilities {
+    pub docker: ToolProbe,
+    pub podman: ToolProbe,
+    pub bubblewrap: ToolProbe,
+    pub socat: ToolProbe,
+    /// Whether the configured runtime answered `info`; probed only when a container
+    /// level is requested, since it can take a second.
+    pub runtime_ready: Option<bool>,
+    pub runtime_detail: Option<String>,
+}
+
+impl HostCapabilities {
+    /// Probes the programs on PATH. `deep` also asks the configured runtime `info`.
+    pub(crate) fn probe(config: &IsolationConfig, deep: bool) -> Self {
+        let mut host = Self {
+            docker: ToolProbe::find("docker"),
+            podman: ToolProbe::find("podman"),
+            bubblewrap: ToolProbe::find("bwrap"),
+            socat: ToolProbe::find("socat"),
+            runtime_ready: None,
+            runtime_detail: None,
+        };
+        if deep {
+            let launcher = container_launcher(config, IsolationLevel::Container);
+            if host.runtime(config).is_present() {
+                let (ready, detail) = match container::runtime_info(&launcher) {
+                    Ok((ready, detail)) => (ready, detail),
+                    Err(err) => (false, err.to_string()),
+                };
+                host.runtime_ready = Some(ready);
+                host.runtime_detail = (!detail.is_empty()).then_some(detail);
+            } else {
+                host.runtime_ready = Some(false);
+            }
+        }
+        host
+    }
+
+    /// The probe of the configured container runtime.
+    pub(crate) fn runtime(&self, config: &IsolationConfig) -> &ToolProbe {
+        match config.container.runtime {
+            ContainerRuntime::Docker => &self.docker,
+            ContainerRuntime::Podman => &self.podman,
+        }
+    }
+
+    fn tools(&self) -> Vec<IsolationTool> {
+        [
+            self.docker.info(),
+            self.podman.info(),
+            self.bubblewrap.info(),
+            self.socat.info(),
+        ]
+        .into_iter()
+        .collect()
+    }
+}
+
+/// The launcher command of a wrapped level: the runtime's name, or the microVM command.
+pub(crate) fn container_launcher(config: &IsolationConfig, level: IsolationLevel) -> Vec<String> {
+    if level == IsolationLevel::Microvm {
+        return split_command(&config.microvm.command);
+    }
+    vec![config.container.runtime.as_str().to_string()]
+}
+
+/// Splits a launcher command on whitespace, honoring double quotes.
+pub(crate) fn split_command(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    for ch in command.chars() {
+        match ch {
+            '"' => quoted = !quoted,
+            ch if ch.is_whitespace() && !quoted => {
+                if !current.is_empty() {
+                    words.push(std::mem::take(&mut current));
+                }
+            }
+            ch => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+/// The vendor-documented switches that switch on an agent's own sandbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentSandbox {
+    /// Arguments placed before the model flag and the caller's agent arguments.
+    pub argv: Vec<&'static str>,
+    /// What the host needs for the sandbox to start.
+    pub needs: SandboxHost,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SandboxHost {
+    /// The vendor's sandbox needs nothing extra on this platform.
+    Nothing,
+    /// Claude Code on Linux and WSL2 needs `bubblewrap` and `socat`; macOS ships its own.
+    Bubblewrap,
+    /// The vendor's sandbox does not run on this platform at all.
+    Unsupported,
+}
+
+/// Claude Code: `sandbox.enabled` turns Bash sandboxing on and `sandbox.failIfUnavailable`
+/// makes Claude Code exit at startup when the sandbox cannot start, so a host that cannot
+/// provide it never runs the agent unsandboxed
+/// (code.claude.com/docs/en/settings-reference#sandbox-enabled, #sandbox-failifunavailable).
+const CLAUDE_SANDBOX_SETTINGS: &str = r#"{"sandbox":{"enabled":true,"failIfUnavailable":true}}"#;
+
+/// The sandbox a kind documents, or `None` when its vendor documents none Orbix can
+/// switch on. Sources:
+/// - Claude Code: Bash sandboxing (code.claude.com/docs/en/sandboxing) runs on macOS,
+///   Linux, and WSL2, and needs `bubblewrap` and `socat` on Linux and WSL2
+///   (code.claude.com/docs/en/sandbox-setup#set-up-linux-and-wsl2).
+/// - Codex: `--sandbox workspace-write` selects the sandbox policy and `--ask-for-approval
+///   never` stops it from pausing for a human (developers.openai.com/codex/cli/reference,
+///   developers.openai.com/codex/agent-approvals-security).
+pub(crate) fn agent_sandbox(kind: Agent) -> Option<AgentSandbox> {
+    let needs = if cfg!(target_os = "macos") {
+        SandboxHost::Nothing
+    } else if cfg!(target_os = "linux") {
+        SandboxHost::Bubblewrap
+    } else {
+        SandboxHost::Unsupported
+    };
+    match kind {
+        Agent::Claude => Some(AgentSandbox {
+            argv: vec!["--settings", CLAUDE_SANDBOX_SETTINGS],
+            needs,
+        }),
+        Agent::Codex => Some(AgentSandbox {
+            argv: vec![
+                "--sandbox",
+                "workspace-write",
+                "--ask-for-approval",
+                "never",
+            ],
+            needs: SandboxHost::Nothing,
+        }),
+        _ => None,
+    }
+}
+
+/// Arguments a caller may not combine with `--isolation agent-sandbox`: each one would
+/// switch the vendor's sandbox off or weaken it after Orbix switched it on.
+pub(crate) fn sandbox_conflicting_arg(kind: Agent, arg: &str) -> bool {
+    match kind {
+        Agent::Codex => matches!(
+            arg,
+            "--dangerously-bypass-approvals-and-sandbox"
+                | "--yolo"
+                | "--full-auto"
+                | "--sandbox"
+                | "-s"
+                | "--ask-for-approval"
+                | "-a"
+        ),
+        Agent::Claude => matches!(arg, "--settings" | "--dangerously-skip-permissions"),
+        _ => false,
+    }
+}
+
+/// Whether `level` can be provided for `kind` on this host, and if not, why.
+pub(crate) fn check_level(
+    level: IsolationLevel,
+    kind: Agent,
+    config: &IsolationConfig,
+    host: &HostCapabilities,
+) -> Result<(), IsolationRefusal> {
+    match level {
+        IsolationLevel::None | IsolationLevel::Worktree => Ok(()),
+        IsolationLevel::AgentSandbox => {
+            let sandbox = agent_sandbox(kind).ok_or_else(|| {
+                IsolationRefusal::new(
+                    level,
+                    format!(
+                        "{} documents no sandbox Orbix can switch on",
+                        crate::detect::agent_label(kind)
+                    ),
+                    &[
+                        "choose a kind with a documented sandbox: claude, codex",
+                        "or wrap the agent in a container: --isolation container",
+                    ],
+                )
+            })?;
+            match sandbox.needs {
+                SandboxHost::Unsupported => Err(IsolationRefusal::new(
+                    level,
+                    format!(
+                        "{} does not run its sandbox on {}",
+                        crate::detect::agent_label(kind),
+                        std::env::consts::OS
+                    ),
+                    &[
+                        "run the agent on macOS, Linux, or WSL2",
+                        "or use --isolation container",
+                    ],
+                )),
+                SandboxHost::Bubblewrap if !host.bubblewrap.is_present() => Err(IsolationRefusal::new(
+                    level,
+                    "bwrap is not on PATH; bubblewrap and socat run Claude Code's sandbox on Linux".to_string(),
+                    &["install bubblewrap (Debian/Ubuntu: apt-get install bubblewrap socat)"],
+                )),
+                SandboxHost::Bubblewrap if !host.socat.is_present() => Err(IsolationRefusal::new(
+                    level,
+                    "socat is not on PATH; bubblewrap and socat run Claude Code's sandbox on Linux".to_string(),
+                    &["install socat (Debian/Ubuntu: apt-get install bubblewrap socat)"],
+                )),
+                _ => Ok(()),
+            }
+        }
+        IsolationLevel::Container | IsolationLevel::Microvm => check_launcher(level, config, host),
+    }
+}
+
+fn empty_image(level: IsolationLevel) -> IsolationRefusal {
+    IsolationRefusal::new(
+        level,
+        "no [isolation.container] image is configured",
+        &["set [isolation.container] image in config.toml"],
+    )
+}
+
+fn empty_microvm(level: IsolationLevel) -> IsolationRefusal {
+    IsolationRefusal::new(
+        level,
+        "[isolation.microvm] command is not configured",
+        &["set [isolation.microvm] command to a launcher that accepts docker run arguments"],
+    )
+}
+
+fn check_launcher(
+    level: IsolationLevel,
+    config: &IsolationConfig,
+    host: &HostCapabilities,
+) -> Result<(), IsolationRefusal> {
+    if config.container.image.trim().is_empty() {
+        return Err(empty_image(level));
+    }
+    let launcher = container_launcher(config, level);
+    let Some(program) = launcher.first() else {
+        return Err(empty_microvm(level));
+    };
+    let on_path = if level == IsolationLevel::Microvm {
+        crate::night::agents::which(program).is_some()
+    } else {
+        host.runtime(config).is_present()
+    };
+    if !on_path {
+        let remedy = if level == IsolationLevel::Microvm {
+            "put the configured [isolation.microvm] command on PATH".to_string()
+        } else {
+            format!(
+                "install {program}, or switch [isolation.container] runtime to {}",
+                match config.container.runtime {
+                    ContainerRuntime::Docker => "podman",
+                    ContainerRuntime::Podman => "docker",
+                }
+            )
+        };
+        return Err(IsolationRefusal::new(
+            level,
+            format!("{program} is not on PATH"),
+            &[remedy.as_str()],
+        ));
+    }
+    if level == IsolationLevel::Container && host.runtime_ready == Some(false) {
+        let detail = host
+            .runtime_detail
+            .as_deref()
+            .filter(|detail| !detail.is_empty())
+            .map(|detail| format!(": {detail}"))
+            .unwrap_or_default();
+        return Err(IsolationRefusal::new(
+            level,
+            format!("{program} info failed{detail}"),
+            &[
+                "start the runtime (the Docker daemon or the Podman socket)",
+                "or switch [isolation.container] runtime",
+            ],
+        ));
+    }
+    Ok(())
+}
+
+/// Whether an existing pane may run at `worktree`: only inside a linked worktree
+/// checkout, since a pane cannot be moved into one after the fact.
+pub(crate) fn check_pane_checkout(
+    repository: Option<&trust::Repository>,
+) -> Result<(), IsolationRefusal> {
+    match repository {
+        Some(repository) if repository.linked => Ok(()),
+        _ => Err(IsolationRefusal::new(
+            IsolationLevel::Worktree,
+            "the pane is not in its own worktree checkout; one is created with a new pane",
+            &[
+                "start a new pane with: orbix agent spawn <name> --kind <kind> --isolation worktree",
+                "or open a worktree first: orbix worktree create",
+            ],
+        )),
+    }
+}
+
+/// Resolves `request` against the repository's trust: `inherit` is the required level
+/// of an untrusted repository and `none` otherwise, and an explicit level below the
+/// requirement is refused with `isolation_required`.
+pub(crate) fn resolve_level(
+    request: IsolationRequest,
+    repository: Option<&trust::Repository>,
+    config: &IsolationConfig,
+    trust: &trust::TrustStore,
+) -> Result<(IsolationLevel, IsolationSource), IsolationRefusal> {
+    let required = required_level(repository, config, trust);
+    match request.level() {
+        Some(level) if level >= required => Ok((level, IsolationSource::Explicit)),
+        Some(level) => Err(IsolationRefusal::new(
+            required,
+            format!(
+                "this repository is marked untrusted; isolation {} or higher is required, not {}",
+                required.as_str(),
+                level.as_str()
+            ),
+            &[
+                &format!("pass --isolation {}", required.as_str()),
+                "or trust the repository again: orbix repo trust <path>",
+            ],
+        )),
+        None => Ok((required, IsolationSource::Inherit)),
+    }
+}
+
+/// The level a repository requires: `[isolation] untrusted_profile` when it is marked
+/// untrusted, else `none`. A trust store that cannot be read fails closed.
+pub(crate) fn required_level(
+    repository: Option<&trust::Repository>,
+    config: &IsolationConfig,
+    trust: &trust::TrustStore,
+) -> IsolationLevel {
+    let Some(repository) = repository else {
+        return IsolationLevel::None;
+    };
+    match trust.is_untrusted(&repository.key()) {
+        Ok(true) => config.untrusted_profile.level(),
+        Ok(false) => IsolationLevel::None,
+        Err(err) => {
+            tracing::error!(
+                err = %err.message(),
+                common_dir = %repository.key(),
+                "repository trust could not be read; the untrusted profile applies"
+            );
+            config.untrusted_profile.level()
+        }
+    }
+}
+
+/// The trust state of the repository around `path`, for `repo.status` and `isolation.status`.
+pub(crate) fn repo_trust_info(
+    path: &Path,
+    config: &IsolationConfig,
+    trust: &trust::TrustStore,
+) -> RepoTrustInfo {
+    let repository = trust::repository_at(path);
+    repo_trust_info_for(path, repository.as_ref(), config, trust)
+}
+
+fn repo_trust_info_for(
+    path: &Path,
+    repository: Option<&trust::Repository>,
+    config: &IsolationConfig,
+    trust: &trust::TrustStore,
+) -> RepoTrustInfo {
+    let required = required_level(repository, config, trust);
+    let (workdir, common_dir, state) = match repository {
+        Some(repository) => {
+            let state = if required > IsolationLevel::None {
+                UNTRUSTED
+            } else {
+                TRUSTED
+            };
+            (
+                Some(repository.workdir.display().to_string()),
+                Some(repository.key()),
+                state,
+            )
+        }
+        None => (None, None, NO_REPOSITORY),
+    };
+    RepoTrustInfo {
+        path: path.display().to_string(),
+        workdir,
+        common_dir,
+        trust: state.to_string(),
+        required_level: required,
+    }
+}
+
+/// `isolation.status`: every level, every documented sandbox, the programs on PATH, and
+/// the repository around `cwd`.
+pub(crate) fn status(
+    cwd: &Path,
+    config: &IsolationConfig,
+    trust: &trust::TrustStore,
+) -> IsolationStatus {
+    let host = HostCapabilities::probe(config, false);
+    let repository = trust::repository_at(cwd);
+    status_with(cwd, config, trust, &host, repository.as_ref())
+}
+
+pub(crate) fn status_with(
+    cwd: &Path,
+    config: &IsolationConfig,
+    trust: &trust::TrustStore,
+    host: &HostCapabilities,
+    repository: Option<&trust::Repository>,
+) -> IsolationStatus {
+    let levels = IsolationLevel::ALL
+        .into_iter()
+        .map(|level| {
+            let refusal = check_level(level, Agent::Claude, config, host).err();
+            IsolationLevelStatus {
+                level,
+                available: refusal.is_none(),
+                refusal,
+            }
+        })
+        .collect();
+    let agent_sandboxes = Agent::ALL
+        .into_iter()
+        .filter(|kind| agent_sandbox(*kind).is_some())
+        .map(|kind| {
+            let refusal = check_level(IsolationLevel::AgentSandbox, kind, config, host).err();
+            IsolationSandboxKind {
+                kind: crate::detect::agent_label(kind).to_string(),
+                available: refusal.is_none(),
+                refusal,
+            }
+        })
+        .collect();
+    let image = config.container.image.trim();
+    let microvm = config.microvm.command.trim();
+    IsolationStatus {
+        levels,
+        agent_sandboxes,
+        tools: host.tools(),
+        untrusted_profile: config.untrusted_profile.level(),
+        repository: repo_trust_info_for(cwd, repository, config, trust),
+        container_runtime: (!image.is_empty())
+            .then(|| config.container.runtime.as_str().to_string()),
+        container_image: (!image.is_empty()).then(|| image.to_string()),
+        microvm_command: (!microvm.is_empty()).then(|| microvm.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{ContainerIsolationConfig, MicrovmConfig, UntrustedProfile};
+
+    fn config(image: &str) -> IsolationConfig {
+        IsolationConfig {
+            untrusted_profile: UntrustedProfile::Container,
+            container: ContainerIsolationConfig {
+                runtime: ContainerRuntime::Docker,
+                image: image.to_string(),
+                ..Default::default()
+            },
+            microvm: Default::default(),
+        }
+    }
+
+    fn found(path: &str) -> ToolProbe {
+        ToolProbe {
+            path: Some(PathBuf::from(path)),
+            version: Some("version 1".to_string()),
+        }
+    }
+
+    fn host(docker: bool, bwrap: bool, socat: bool, ready: Option<bool>) -> HostCapabilities {
+        HostCapabilities {
+            docker: if docker {
+                found("/usr/bin/docker")
+            } else {
+                ToolProbe::missing()
+            },
+            podman: ToolProbe::missing(),
+            bubblewrap: if bwrap {
+                found("/usr/bin/bwrap")
+            } else {
+                ToolProbe::missing()
+            },
+            socat: if socat {
+                found("/usr/bin/socat")
+            } else {
+                ToolProbe::missing()
+            },
+            runtime_ready: ready,
+            runtime_detail: (ready == Some(false))
+                .then(|| "Cannot connect to the Docker daemon".to_string()),
+        }
+    }
+
+    fn repo(linked: bool) -> trust::Repository {
+        trust::Repository {
+            workdir: PathBuf::from("/repo"),
+            common_dir: PathBuf::from("/repo/.git"),
+            linked,
+        }
+    }
+
+    fn temp_store() -> (std::path::PathBuf, trust::TrustStore) {
+        let dir = std::env::temp_dir().join(format!(
+            "orbix-isolation-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = trust::TrustStore::open(dir.join("repo-trust.json"));
+        (dir, store)
+    }
+
+    #[test]
+    fn every_level_round_trips_through_its_wire_name() {
+        for level in IsolationLevel::ALL {
+            assert_eq!(IsolationLevel::parse(level.as_str()), Some(level));
+        }
+        assert_eq!(
+            serde_json::to_value(IsolationLevel::AgentSandbox).unwrap(),
+            "agent-sandbox"
+        );
+        assert!(IsolationLevel::parse("inherit").is_none());
+        assert_eq!(
+            serde_json::to_value(IsolationRequest::Inherit).unwrap(),
+            "inherit"
+        );
+        assert_eq!(IsolationRequest::Inherit.level(), None);
+        assert_eq!(
+            IsolationRequest::AgentSandbox.level(),
+            Some(IsolationLevel::AgentSandbox)
+        );
+    }
+
+    #[test]
+    fn levels_are_ordered_by_strength() {
+        assert!(IsolationLevel::None < IsolationLevel::Worktree);
+        assert!(IsolationLevel::Worktree < IsolationLevel::AgentSandbox);
+        assert!(IsolationLevel::AgentSandbox < IsolationLevel::Container);
+        assert!(IsolationLevel::Container < IsolationLevel::Microvm);
+    }
+
+    #[test]
+    fn worktree_level_needs_a_linked_checkout() {
+        let _host = host(false, false, false, None);
+        let err = check_pane_checkout(Some(&repo(false)))
+            .expect_err("a plain checkout is not an isolated one");
+        assert_eq!(err.level, IsolationLevel::Worktree);
+        assert!(!err.remedies.is_empty());
+        assert!(check_pane_checkout(Some(&repo(true))).is_ok());
+        assert!(
+            check_pane_checkout(None).is_err(),
+            "outside a repository there is no worktree to isolate"
+        );
+    }
+
+    #[test]
+    fn agent_sandbox_is_per_kind_and_per_platform() {
+        let full = host(false, true, true, None);
+        let config = config("img");
+        assert_eq!(
+            agent_sandbox(Agent::Codex).map(|sandbox| sandbox.argv),
+            Some(vec![
+                "--sandbox",
+                "workspace-write",
+                "--ask-for-approval",
+                "never"
+            ])
+        );
+        assert_eq!(
+            agent_sandbox(Agent::Claude).map(|sandbox| sandbox.argv[..1].to_vec()),
+            Some(vec!["--settings"])
+        );
+        assert!(agent_sandbox(Agent::Gemini).is_none());
+        assert!(agent_sandbox(Agent::Pi).is_none());
+        assert!(
+            check_level(IsolationLevel::AgentSandbox, Agent::Gemini, &config, &full).is_err(),
+            "a kind without a documented sandbox is unavailable"
+        );
+        let claude_err = check_level(
+            IsolationLevel::AgentSandbox,
+            Agent::Claude,
+            &config,
+            &host(false, false, true, None),
+        )
+        .expect_err("bwrap is missing");
+        assert_eq!(claude_err.level, IsolationLevel::AgentSandbox);
+        assert!(claude_err.reason.contains("bwrap"));
+        assert!(claude_err.remedies[0].contains("bubblewrap"));
+        let claude_socat = check_level(
+            IsolationLevel::AgentSandbox,
+            Agent::Claude,
+            &config,
+            &host(false, true, false, None),
+        )
+        .expect_err("socat is missing");
+        assert!(claude_socat.reason.contains("socat"));
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            assert!(
+                check_level(IsolationLevel::AgentSandbox, Agent::Claude, &config, &full).is_ok()
+            );
+            assert!(
+                check_level(
+                    IsolationLevel::AgentSandbox,
+                    Agent::Codex,
+                    &config,
+                    &host(false, false, false, None)
+                )
+                .is_ok(),
+                "Codex needs nothing extra on this platform"
+            );
+        } else {
+            assert!(
+                check_level(IsolationLevel::AgentSandbox, Agent::Claude, &config, &full).is_err()
+            );
+        }
+        assert!(sandbox_conflicting_arg(Agent::Codex, "--yolo"));
+        assert!(sandbox_conflicting_arg(
+            Agent::Codex,
+            "--dangerously-bypass-approvals-and-sandbox"
+        ));
+        assert!(sandbox_conflicting_arg(Agent::Claude, "--settings"));
+        assert!(!sandbox_conflicting_arg(Agent::Codex, "--model"));
+        assert!(!sandbox_conflicting_arg(Agent::Claude, "--model"));
+    }
+
+    #[test]
+    fn container_level_needs_an_image_a_runtime_and_a_live_daemon() {
+        let capabilities = host(true, false, false, Some(true));
+        let no_image = config("  ");
+        let err = check_level(
+            IsolationLevel::Container,
+            Agent::Codex,
+            &no_image,
+            &capabilities,
+        )
+        .expect_err("image is required");
+        assert!(err.reason.contains("image"));
+        assert_eq!(
+            err.remedies,
+            ["set [isolation.container] image in config.toml"]
+        );
+
+        let configured = config("orbix-agent:1");
+        assert!(check_level(
+            IsolationLevel::Container,
+            Agent::Codex,
+            &configured,
+            &capabilities
+        )
+        .is_ok());
+        let missing_runtime = check_level(
+            IsolationLevel::Container,
+            Agent::Codex,
+            &configured,
+            &host(false, false, false, None),
+        )
+        .expect_err("docker is missing");
+        assert_eq!(missing_runtime.reason, "docker is not on PATH");
+        assert_eq!(
+            missing_runtime.remedies,
+            ["install docker, or switch [isolation.container] runtime to podman"]
+        );
+        let daemon_down = check_level(
+            IsolationLevel::Container,
+            Agent::Codex,
+            &configured,
+            &host(true, false, false, Some(false)),
+        )
+        .expect_err("the daemon is down");
+        assert_eq!(
+            daemon_down.reason,
+            "docker info failed: Cannot connect to the Docker daemon"
+        );
+        assert!(daemon_down.remedies[0].contains("start the runtime"));
+    }
+
+    #[test]
+    fn microvm_level_needs_a_configured_launcher() {
+        let host = host(false, false, false, None);
+        let mut config = config("orbix-agent:1");
+        let err = check_level(IsolationLevel::Microvm, Agent::Codex, &config, &host)
+            .expect_err("no launcher");
+        assert!(err.reason.contains("microvm"));
+        // A launcher that is not on PATH is refused by name.
+        config.microvm.command = "orbix-microvm-launcher".to_string();
+        let err = check_level(IsolationLevel::Microvm, Agent::Codex, &config, &host)
+            .expect_err("launcher missing");
+        assert_eq!(err.reason, "orbix-microvm-launcher is not on PATH");
+        assert!(err.remedies[0].contains("[isolation.microvm] command"));
+        // The container image is shared with the microVM launcher.
+        config.microvm.command = "sh".to_string();
+        config.container.image = String::new();
+        let err = check_level(IsolationLevel::Microvm, Agent::Codex, &config, &host)
+            .expect_err("image still required");
+        assert!(err.reason.contains("image"));
+    }
+
+    #[test]
+    fn inherit_takes_the_repository_requirement_and_lower_levels_are_refused() {
+        let (_dir, store) = temp_store();
+        let repository = repo(false);
+        let config = config("img");
+        // Unknown repositories are trusted: inherit is none.
+        assert_eq!(
+            resolve_level(
+                IsolationRequest::Inherit,
+                Some(&repository),
+                &config,
+                &store
+            )
+            .unwrap(),
+            (IsolationLevel::None, IsolationSource::Inherit)
+        );
+        store.mark(&repository, true).unwrap();
+        assert_eq!(
+            resolve_level(
+                IsolationRequest::Inherit,
+                Some(&repository),
+                &config,
+                &store
+            )
+            .unwrap(),
+            (IsolationLevel::Container, IsolationSource::Inherit)
+        );
+        assert_eq!(
+            resolve_level(
+                IsolationRequest::Container,
+                Some(&repository),
+                &config,
+                &store
+            )
+            .unwrap(),
+            (IsolationLevel::Container, IsolationSource::Explicit)
+        );
+        assert!(
+            resolve_level(
+                IsolationRequest::Microvm,
+                Some(&repository),
+                &config,
+                &store
+            )
+            .is_ok(),
+            "a stronger level than required is fine"
+        );
+        let lower = resolve_level(
+            IsolationRequest::Worktree,
+            Some(&repository),
+            &config,
+            &store,
+        )
+        .expect_err("worktree is below the requirement");
+        assert_eq!(lower.level, IsolationLevel::Container);
+        assert!(lower.reason.contains("untrusted"));
+        assert_eq!(lower.remedies[0], "pass --isolation container");
+        assert!(lower.remedies[1].contains("orbix repo trust"));
+        // Outside a repository nothing is required.
+        assert_eq!(
+            resolve_level(IsolationRequest::None, None, &config, &store).unwrap(),
+            (IsolationLevel::None, IsolationSource::Explicit)
+        );
+        // Trusting again lowers the requirement.
+        store.mark(&repository, false).unwrap();
+        assert_eq!(
+            resolve_level(IsolationRequest::None, Some(&repository), &config, &store).unwrap(),
+            (IsolationLevel::None, IsolationSource::Explicit)
+        );
+    }
+
+    #[test]
+    fn status_reports_every_level_tool_and_the_repository() {
+        let (dir, store) = temp_store();
+        let repository = trust::Repository {
+            workdir: dir.clone(),
+            common_dir: dir.clone(),
+            linked: false,
+        };
+        store.mark(&repository, true).unwrap();
+        let config = config("orbix-agent:1");
+        let host = host(false, true, true, None);
+        let status = status_with(&dir, &config, &store, &host, Some(&repository));
+        assert_eq!(status.levels.len(), 5);
+        assert!(status.levels[0].available && status.levels[1].available);
+        assert_eq!(
+            status.levels[2].available,
+            cfg!(any(target_os = "linux", target_os = "macos")),
+            "Claude Code's sandbox needs bwrap and socat on Linux only"
+        );
+        assert_eq!(
+            status.levels[3].refusal.as_ref().map(|r| r.reason.as_str()),
+            Some("docker is not on PATH")
+        );
+        assert!(
+            status.levels[4].refusal.is_some(),
+            "microvm has no launcher"
+        );
+        let names: Vec<&str> = status
+            .agent_sandboxes
+            .iter()
+            .map(|k| k.kind.as_str())
+            .collect();
+        assert_eq!(names, ["claude", "codex"]);
+        assert_eq!(status.tools.len(), 4);
+        assert_eq!(status.tools[0].state, "missing");
+        assert_eq!(status.tools[2].state, "found");
+        assert_eq!(status.untrusted_profile, IsolationLevel::Container);
+        assert_eq!(status.repository.trust, "untrusted");
+        assert_eq!(status.repository.required_level, IsolationLevel::Container);
+        assert_eq!(status.container_image.as_deref(), Some("orbix-agent:1"));
+        assert_eq!(status.container_runtime.as_deref(), Some("docker"));
+        assert_eq!(status.microvm_command, None);
+    }
+
+    #[test]
+    fn split_command_honors_double_quotes() {
+        assert_eq!(
+            split_command("  /opt/vm run \"--user me\"  "),
+            vec!["/opt/vm", "run", "--user me"]
+        );
+        assert!(split_command("").is_empty());
+        assert_eq!(
+            container_launcher(
+                &IsolationConfig {
+                    microvm: MicrovmConfig {
+                        command: "kata run".to_string()
+                    },
+                    ..Default::default()
+                },
+                IsolationLevel::Microvm
+            ),
+            vec!["kata", "run"]
+        );
+    }
+}

@@ -176,6 +176,7 @@ impl ActiveSubscription {
                                     code: "invalid_regex".into(),
                                     message: err.to_string(),
                                     candidates: Vec::new(),
+                                    isolation: None,
                                 },
                             });
                         }
@@ -332,10 +333,12 @@ fn subscription_events_after(
         EventHistoryError::Lost => ErrorBody {
             code: "events_lost".into(),
             message: "event subscription fell behind retained history; resubscribe and resync with session.snapshot".into(), candidates: Vec::new(),
+            isolation: None,
 },
         EventHistoryError::Unavailable => ErrorBody {
             code: "server_unavailable".into(),
             message: "event history is unavailable".into(), candidates: Vec::new(),
+            isolation: None,
 },
     })
 }
@@ -345,6 +348,7 @@ fn event_encoding_error(error: serde_json::Error) -> ErrorBody {
         code: "internal_error".into(),
         message: format!("failed to encode subscription event: {error}"),
         candidates: Vec::new(),
+        isolation: None,
     }
 }
 
@@ -604,6 +608,7 @@ fn pane_read(
             code: "internal_error".into(),
             message: "failed to decode pane read response".into(),
             candidates: Vec::new(),
+            isolation: None,
         },
     })?;
     if value.get("error").is_some() {
@@ -613,6 +618,7 @@ fn pane_read(
                 code: "internal_error".into(),
                 message: "failed to decode pane read error".into(),
                 candidates: Vec::new(),
+                isolation: None,
             },
         });
     }
@@ -622,6 +628,7 @@ fn pane_read(
             code: "internal_error".into(),
             message: "failed to decode pane read result".into(),
             candidates: Vec::new(),
+            isolation: None,
         },
     })
 }
@@ -647,6 +654,7 @@ fn pane_get(
             code: "internal_error".into(),
             message: "failed to decode pane get response".into(),
             candidates: Vec::new(),
+            isolation: None,
         },
     })?;
     if value.get("error").is_some() {
@@ -657,6 +665,7 @@ fn pane_get(
                     code: "internal_error".into(),
                     message: "failed to decode pane get error".into(),
                     candidates: Vec::new(),
+                    isolation: None,
                 },
             })?;
         return Err(response);
@@ -667,6 +676,7 @@ fn pane_get(
             code: "internal_error".into(),
             message: "failed to decode pane get result".into(),
             candidates: Vec::new(),
+            isolation: None,
         },
     })
 }
@@ -728,6 +738,7 @@ mod tests {
             mouse: crate::api::schema::PaneMouseMode::Auto,
             revision: 0,
             resume_hint: None,
+            isolation: None,
         }
     }
 

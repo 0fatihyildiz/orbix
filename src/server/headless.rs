@@ -339,6 +339,9 @@ impl HeadlessServer {
         if let Some(api_server) = &api_server {
             app.driver_hub = api_server.drivers().clone();
         }
+        // Every container a previous server left labelled with this session belongs to
+        // no live pane now: remove it before anything can be started.
+        app.start_container_garbage_collection();
         let client_path = client_socket_path();
         prepare_socket_path(&client_path)?;
 
@@ -1559,6 +1562,7 @@ impl HeadlessServer {
                             code: "invalid_params".into(),
                             message: "window title is empty".into(),
                             candidates: Vec::new(),
+                            isolation: None,
                         },
                     })
                     .unwrap_or_else(|_| "{}".to_string());
@@ -2755,6 +2759,7 @@ impl HeadlessServer {
                 "cannot read {requested} lines while {} is {status}: its alternate-screen history can only be captured by scrolling while idle. Wait and retry, or use --source visible",
                 params.target
             ), candidates: Vec::new(),
+            isolation: None,
 })
     }
 
@@ -2930,6 +2935,7 @@ impl HeadlessServer {
                 code: "server_unavailable".into(),
                 message: "server is shutting down".into(),
                 candidates: Vec::new(),
+                isolation: None,
             },
         })
         .unwrap_or_else(|_| {
@@ -2975,6 +2981,7 @@ impl HeadlessServer {
                         code: "handoff_failed".into(),
                         message: err.to_string(),
                         candidates: Vec::new(),
+                        isolation: None,
                     },
                 }),
             }
@@ -3121,6 +3128,7 @@ impl HeadlessServer {
                         code: "serialization_error".into(),
                         message: err.to_string(),
                         candidates: Vec::new(),
+                        isolation: None,
                     },
                 })
                 .unwrap_or_else(|_| "{}".to_string())

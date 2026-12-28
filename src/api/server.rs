@@ -316,6 +316,7 @@ fn retired_pane_graphics_method_error(line: &str, id: &str) -> Option<ErrorRespo
             code: "unknown_method".into(),
             message: format!("unknown method: {method}"),
             candidates: Vec::new(),
+            isolation: None,
         },
     })
 }
@@ -402,6 +403,7 @@ fn handle_connection_with_stop(
                         code: "invalid_request".into(),
                         message: format!("invalid request: {request_error}"),
                         candidates: Vec::new(),
+                        isolation: None,
                     },
                 });
             write_json_line_allow_disconnect(&mut stream, &response)?;
@@ -1392,6 +1394,7 @@ fn error_response_json(id: String, code: &str, message: String) -> String {
             code: code.into(),
             message,
             candidates: Vec::new(),
+            isolation: None,
         },
     })
     .unwrap_or_else(|_| {
@@ -1516,6 +1519,7 @@ mod tests {
             mouse: crate::api::schema::PaneMouseMode::Auto,
             revision: 0,
             resume_hint: None,
+            isolation: None,
         }
     }
 

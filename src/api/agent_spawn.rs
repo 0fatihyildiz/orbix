@@ -7,8 +7,9 @@
 use std::time::{Duration, Instant};
 
 use crate::api::schema::{
-    AgentSpawnParams, AgentStartParams, ErrorResponse, Method, PaneInfo, PaneListParams,
-    PaneSplitParams, Request, ResponseResult, SplitDirection, SuccessResponse,
+    AgentSpawnParams, AgentStartParams, ErrorResponse, IsolationRequest, Method, PaneInfo,
+    PaneListParams, PaneSplitParams, PaneTarget, Request, ResponseResult, SplitDirection,
+    SuccessResponse, WorktreeCreateParams,
 };
 use crate::api::server::{dispatch_to_app_with_timeout, APP_RESPONSE_TIMEOUT};
 use crate::api::ApiRequestSender;
@@ -49,6 +50,7 @@ pub(crate) fn spawn_agent(
         env,
         driver,
         max_cost,
+        isolation,
         ..
     } = params;
     let direction = direction.unwrap_or(SplitDirection::Right);
@@ -69,6 +71,38 @@ pub(crate) fn spawn_agent(
         },
         None => pane_id.or_else(|| caller_pane_id.clone()),
     };
+
+    // `worktree` isolation starts the agent in a new worktree's root pane instead of a
+    // split; `inherit` does too when the repository around the new pane requires it.
+    let spawn_cwd = cwd.clone().or_else(|| {
+        caller_pane_id
+            .as_deref()
+            .and_then(|pane_id| pane_cwd(&request_id, pane_id, api_tx))
+    });
+    if isolation == IsolationRequest::Worktree
+        || (isolation == IsolationRequest::Inherit
+            && inherits_worktree(&request_id, spawn_cwd.as_deref(), api_tx))
+    {
+        return spawn_in_worktree(
+            &request_id,
+            WorktreeSpawn {
+                name,
+                kind,
+                model,
+                cwd,
+                focus,
+                timeout_ms,
+                args,
+                caller_pane_id,
+                team,
+                slot,
+                env,
+                isolation,
+                driver,
+            },
+            api_tx,
+        );
+    }
 
     let split = dispatch(
         &request_id,
@@ -103,6 +137,7 @@ pub(crate) fn spawn_agent(
         env,
         timeout_ms,
         driver,
+        isolation,
     };
     let close_pane = |request_id: &str| {
         // The split was ours alone; a failed start must not leave a stray pane behind.
@@ -175,7 +210,147 @@ pub(crate) fn spawn_agent(
             argv: started.argv,
             slot: started.slot,
             slot_dir: started.slot_dir,
+            isolation: Some(started.isolation),
         },
+    )
+}
+
+/// What `agent spawn` carries into a new worktree's root pane.
+struct WorktreeSpawn {
+    name: String,
+    kind: String,
+    model: Option<String>,
+    cwd: Option<String>,
+    focus: bool,
+    timeout_ms: Option<u64>,
+    args: Vec<String>,
+    caller_pane_id: Option<String>,
+    team: Option<String>,
+    slot: Option<String>,
+    env: std::collections::HashMap<String, Option<String>>,
+    isolation: IsolationRequest,
+    driver: DriverPreference,
+}
+
+/// `agent spawn --isolation worktree`: `worktree.create` (a detached checkout at HEAD,
+/// owned by the user) and then the agent in its root pane. A failed start removes the
+/// worktree again, so nothing is left behind.
+fn spawn_in_worktree(request_id: &str, spawn: WorktreeSpawn, api_tx: &ApiRequestSender) -> String {
+    let WorktreeSpawn {
+        name,
+        kind,
+        model,
+        cwd,
+        focus,
+        timeout_ms,
+        args,
+        caller_pane_id,
+        team,
+        slot,
+        env,
+        isolation,
+        driver,
+    } = spawn;
+    let created = dispatch(
+        request_id,
+        "worktree",
+        Method::WorktreeCreate(WorktreeCreateParams {
+            caller_pane_id,
+            workspace_id: None,
+            cwd,
+            branch: None,
+            path: None,
+            base: None,
+            label: None,
+            focus,
+            trust_repository: false,
+            managed_by: crate::api::schema::ManagedBy::User,
+        }),
+        api_tx,
+    );
+    let (root_pane, workspace) = match created {
+        Ok(ResponseResult::WorktreeCreated {
+            root_pane,
+            workspace,
+            ..
+        }) => (root_pane, workspace),
+        Ok(_) => return unexpected_response(request_id, "worktree.create"),
+        Err(response) => return response,
+    };
+    let start_params = AgentStartParams {
+        name,
+        kind,
+        model,
+        pane_id: root_pane.pane_id.clone(),
+        args,
+        slot,
+        env,
+        timeout_ms,
+        driver,
+        isolation,
+    };
+    match start_agent_in_pane(request_id, &root_pane, start_params, team, api_tx) {
+        Ok(started) => encode_success(
+            request_id.to_owned(),
+            ResponseResult::AgentSpawned {
+                pane: root_pane,
+                agent: Box::new(started.agent),
+                argv: started.argv,
+                slot: started.slot,
+                slot_dir: started.slot_dir,
+                isolation: Some(started.isolation),
+            },
+        ),
+        Err(response) => {
+            // The worktree was ours alone; a failed start must not leave it behind.
+            let _ = dispatch(
+                request_id,
+                "worktree",
+                Method::WorktreeRemove(crate::api::schema::WorktreeRemoveParams {
+                    workspace_id: workspace.workspace_id,
+                    force: true,
+                    trust_repository: false,
+                }),
+                api_tx,
+            );
+            response
+        }
+    }
+}
+
+/// The directory a pane's shell is in, for the repository lookup before a split.
+fn pane_cwd(request_id: &str, pane_id: &str, api_tx: &ApiRequestSender) -> Option<String> {
+    match dispatch(
+        request_id,
+        "cwd",
+        Method::PaneGet(PaneTarget {
+            pane_id: pane_id.to_owned(),
+        }),
+        api_tx,
+    ) {
+        Ok(ResponseResult::PaneInfo { pane }) => pane.cwd,
+        _ => None,
+    }
+}
+
+/// Whether `inherit` resolves to `worktree` for the repository around `cwd`: an
+/// untrusted repository whose profile is `worktree`.
+fn inherits_worktree(request_id: &str, cwd: Option<&str>, api_tx: &ApiRequestSender) -> bool {
+    let Some(cwd) = cwd else {
+        return false;
+    };
+    matches!(
+        dispatch(
+            request_id,
+            "repo",
+            Method::RepoStatus(crate::api::schema::RepoTargetParams {
+                path: Some(cwd.to_owned()),
+                json: false,
+            }),
+            api_tx,
+        ),
+        Ok(ResponseResult::RepoStatus { info })
+            if info.required_level == crate::api::schema::IsolationLevel::Worktree
     )
 }
 
@@ -193,6 +368,7 @@ pub(super) fn start_agent_in_pane(
         argv,
         slot,
         slot_dir,
+        isolation,
     } = start_when_shell_ready(request_id, pane, params, api_tx)?
     else {
         return Err(unexpected_response(request_id, "agent.start"));
@@ -202,6 +378,7 @@ pub(super) fn start_agent_in_pane(
         argv,
         slot,
         slot_dir,
+        isolation: isolation.unwrap_or_default(),
     };
     match team {
         Some(team) => {
@@ -456,6 +633,7 @@ pub(super) fn encode_error(
         error: crate::api::schema::ErrorBody {
             code: code.to_owned(),
             message: message.to_string(), candidates: Vec::new(),
+            isolation: None,
 },
     })
     .unwrap_or_else(|_| {

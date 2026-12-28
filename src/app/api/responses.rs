@@ -11,6 +11,7 @@ pub(crate) fn encode_error(id: String, code: &str, message: impl Into<String>) -
             code: code.into(),
             message: message.into(),
             candidates: Vec::new(),
+            isolation: None,
         },
     )
 }

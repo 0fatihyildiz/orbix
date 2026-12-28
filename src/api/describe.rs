@@ -81,8 +81,12 @@ impl Method {
             Self::AgentViewSet(_) => ("Open an agent view in the attached client.", "agent_view", &["invalid_agent_view", "plugin_not_found", "plugin_disabled"]),
             Self::AgentViewClear(_) => ("Close the agent view in the attached client.", "agent_view", &["invalid_agent_view"]),
             Self::AgentFocus(_) => ("Focus an agent's pane.", "agent_info", AGENT_TARGET_ERRORS),
-            Self::AgentStart(_) => ("Type an agent's launch line into an existing pane and name it, through the driver `--driver` picks.", "agent_started", &["invalid_agent_name", "unsupported_agent_kind", "invalid_agent_model", "agent_model_unsupported", "agent_name_taken", "agent_pane_not_found", "agent_pane_busy", "agent_pane_unavailable", "invalid_agent_argument", "invalid_agent_timeout", "invalid_agent_slot", "agent_slot_unsupported", "agent_slot_unavailable", "invalid_env", "agent_start_input_failed", "driver_unavailable", "driver_handshake_failed"]),
-            Self::AgentSpawn(_) => ("Split a pane, start an agent in it through the driver `--driver` picks, and optionally prompt it.", "agent_spawned", &["invalid_agent_name", "invalid_agent_team", "invalid_agent_argument", "invalid_agent_timeout", "unsupported_agent_kind", "invalid_agent_model", "agent_model_unsupported", "agent_name_taken", "tab_not_found", "pane_not_found", "pane_split_failed", "agent_pane_busy", "agent_pane_unavailable", "server_unavailable", "driver_unavailable", "driver_handshake_failed"]),
+            Self::AgentStart(_) => ("Type an agent's launch line into an existing pane and name it, through the driver `--driver` picks, at the isolation level asked for.", "agent_started", &["invalid_agent_name", "unsupported_agent_kind", "invalid_agent_model", "agent_model_unsupported", "agent_name_taken", "agent_pane_not_found", "agent_pane_busy", "agent_pane_unavailable", "invalid_agent_argument", "invalid_agent_timeout", "invalid_agent_slot", "agent_slot_unsupported", "agent_slot_unavailable", "invalid_env", "agent_start_input_failed", "driver_unavailable", "driver_handshake_failed", "isolation_required", "isolation_unavailable"]),
+            Self::AgentSpawn(_) => ("Split a pane, start an agent in it through the driver `--driver` picks, and optionally prompt it; `worktree` isolation starts it in a new worktree instead.", "agent_spawned", &["invalid_agent_name", "invalid_agent_team", "invalid_agent_argument", "invalid_agent_timeout", "unsupported_agent_kind", "invalid_agent_model", "agent_model_unsupported", "agent_name_taken", "tab_not_found", "pane_not_found", "pane_split_failed", "agent_pane_busy", "agent_pane_unavailable", "server_unavailable", "driver_unavailable", "driver_handshake_failed", "worktree_create_failed", "worktree_limit_reached", "worktree_operation_in_progress", "isolation_required", "isolation_unavailable"]),
+            Self::IsolationStatus(_) => ("Report which isolation levels this host can provide and the trust state of the repository around `cwd`.", "isolation_status", &[]),
+            Self::RepoStatus(_) => ("Report whether the repository around `path` is trusted and which isolation level it requires.", "repo_status", &[]),
+            Self::RepoTrust(_) => ("Trust the repository around `path` again: agents may start in it at any isolation level.", "repo_trust", &["repository_not_found", "trust_store_unavailable"]),
+            Self::RepoUntrust(_) => ("Mark the repository around `path` untrusted: agents in it require `[isolation] untrusted_profile`.", "repo_untrust", &["repository_not_found", "trust_store_unavailable"]),
             Self::AgentPrompt(_) => ("Submit a prompt to an agent and, with `wait`, wait for it to settle.", "agent_prompted", &["empty_agent_prompt", "agent_not_found", "ambiguous_target", "agent_blocked", "agent_not_ready", "agent_prompt_failed", "agent_prompt_stalled", "timeout"]),
             Self::AgentInterrupt(_) => ("Interrupt an agent: cancel the turn of a structured driver over its protocol, or send Ctrl-C to a terminal agent.", "agent_info", &["agent_not_found", "ambiguous_target", "agent_not_ready", "agent_interrupt_failed"]),
             Self::AgentWait(_) => ("Wait until an agent reaches one of the given states.", "agent_info", &["agent_not_found", "ambiguous_target", "agent_not_running", "agent_prompt_stalled", "timeout"]),
@@ -140,7 +144,7 @@ impl Method {
             Self::LedgerList(_) => ("List cost ledger entries, filtered by task, pane, kind, model, and date.", "ledger_list", &["invalid_since", "ledger_unreadable"]),
             Self::LedgerSummary(_) => ("Total cost, tokens, and entry counts by task, kind, model, day, or pane.", "ledger_summary", &["invalid_since", "ledger_unreadable"]),
             Self::OtelStatus(_) => ("Report the OpenTelemetry export configuration, headers redacted, and the exporter's counters.", "otel_status", &[]),
-            Self::OrchestrateRun(_) => ("Start every worker of a JSON plan, each in its own worktree, and collect a report.", "orchestrate_run", &["orchestrate_invalid_plan", "orchestrate_plan_invalid", "orchestrate_spawn_failed"]),
+            Self::OrchestrateRun(_) => ("Start every worker of a JSON plan at its isolation level, in its own worktree when it has one, and collect a report.", "orchestrate_run", &["orchestrate_invalid_plan", "orchestrate_plan_invalid", "orchestrate_spawn_failed", "isolation_required", "isolation_unavailable"]),
             Self::OrchestrateStatus(_) => ("Report an orchestration run and its workers.", "orchestrate_run", &["orchestrate_run_not_found"]),
             Self::OrchestrateStop(_) => ("Stop a run and close the panes it created.", "orchestrate_stopped", &["orchestrate_run_not_found"]),
             Self::OrchestrateFanout(_) => ("Start `count` workers on one prompt as one run, named fan-<run>-N, each told its index and how task claims and reservations divide the work.", "orchestrate_report", &["orchestrate_invalid_plan", "orchestrate_spawn_failed"]),
@@ -373,6 +377,7 @@ pub(crate) fn unknown_method(id: &str, name: &str) -> ErrorResponse {
                 "unknown api method `{name}`; run `orbix api describe` to list every method"
             ),
             candidates: Vec::new(),
+            isolation: None,
         },
     }
 }

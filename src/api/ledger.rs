@@ -122,6 +122,7 @@ fn since_ms(since: Option<&str>) -> Result<Option<u64>, ErrorBody> {
                 code: "invalid_since".into(),
                 message,
                 candidates: Vec::new(),
+                isolation: None,
             })
         })
         .transpose()

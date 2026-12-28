@@ -972,6 +972,9 @@ pub struct AppState {
     pub agent_env_policy: crate::agent_env::EnvPolicy,
     /// The `[approvals]` policy that answers blocked agents' dialogs.
     pub approvals_policy: crate::config::ApprovalsConfig,
+    /// The `[isolation]` policy: which level an untrusted repository requires and how
+    /// the container and microVM profiles wrap an agent launch.
+    pub isolation: crate::config::IsolationConfig,
     /// `<state_dir>/mail`: per-pane spools that `--mode hook` writes and hooks take.
     pub mail_spool_dir: std::path::PathBuf,
     /// Spooled messages per terminal id: which pane's hook takes them and how
@@ -1077,6 +1080,9 @@ pub struct AppState {
     /// Terminal runtimes that should be shut down by the app/runtime layer
     /// after state has detached their terminal metadata.
     pub(crate) terminal_runtime_shutdowns: Vec<crate::terminal::TerminalId>,
+    /// Containers whose pane is gone; the app layer removes them (`<runtime> rm -f`)
+    /// and journals each removal, off the app loop.
+    pub(crate) container_shutdowns: Vec<crate::isolation::container::ContainerHandle>,
 }
 
 impl AppState {
@@ -1243,6 +1249,7 @@ impl AppState {
                 &std::collections::BTreeMap::new(),
             ),
             approvals_policy: crate::config::ApprovalsConfig::default(),
+            isolation: crate::config::IsolationConfig::default(),
             mail_spool_dir: std::path::PathBuf::from("/tmp/orbix-mail"),
             pending_mail: std::collections::HashMap::new(),
             approvals: crate::approvals::BlockedEpisodes::default(),
@@ -1325,6 +1332,7 @@ impl AppState {
             host_cell_size: crate::kitty_graphics::HostCellSize::default(),
             session_dirty: false,
             terminal_runtime_shutdowns: Vec::new(),
+            container_shutdowns: Vec::new(),
         }
     }
 

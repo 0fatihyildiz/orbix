@@ -104,6 +104,7 @@ fn agent_start_and_prompt_requests_round_trip() {
             ("OPENAI_API_KEY".to_string(), Some("sk-live".to_string())),
             ("MY_TOOL_TOKEN".to_string(), None),
         ]),
+        isolation: Default::default(),
         timeout_ms: Some(30_000),
         driver: crate::driver::DriverPreference::Pty,
     };
@@ -146,6 +147,7 @@ fn agent_start_and_prompt_requests_round_trip() {
             id: "start".into(),
             method: Method::AgentStart(AgentStartParams {
                 env: HashMap::new(),
+                isolation: Default::default(),
                 ..AgentStartParams {
                     slot: Some("work".into()),
                     ..params
@@ -888,6 +890,7 @@ fn worktree_request_and_response_round_trip() {
                 mouse: PaneMouseMode::Auto,
                 revision: 0,
                 resume_hint: None,
+                isolation: None,
             },
             worktree: WorktreeInfo {
                 path: "/worktrees/orbix/worktree-api".into(),
@@ -1329,6 +1332,7 @@ fn create_response_round_trips_with_root_pane() {
                 mouse: PaneMouseMode::Auto,
                 revision: 0,
                 resume_hint: None,
+                isolation: None,
             },
         },
     };
@@ -1348,6 +1352,7 @@ fn error_response_round_trips() {
             code: "pane_not_found".into(),
             message: "pane p_1 not found".into(),
             candidates: Vec::new(),
+            isolation: None,
         },
     };
 

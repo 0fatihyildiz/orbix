@@ -241,6 +241,7 @@ fn reply_to_probe(request: ApiRequestMessage) {
                 mouse: crate::api::schema::PaneMouseMode::Auto,
                 revision: 0,
                 resume_hint: None,
+                isolation: None,
             },
         },
         Method::PaneRead(_) => ResponseResult::PaneRead {

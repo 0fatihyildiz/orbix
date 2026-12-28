@@ -637,18 +637,27 @@ impl AppState {
                         .any(|pane| pane.attached_terminal_id == terminal_id)
                 })
             });
-            if !still_attached && self.terminals.remove(&terminal_id).is_some() {
-                // The pane is gone everywhere: its spooled mail, taken or not, goes
-                // with it. Every pane that ever spooled mail here has an entry,
-                // whatever its count, so this does not depend on mail being pending.
-                if let Some(mail) = self.pending_mail.remove(terminal_id.as_str()) {
-                    crate::app::mail_spool::discard(&self.mail_spool_dir, &mail.pane);
-                }
-                // Its file reservations end with it.
-                self.tasks.release_terminal(terminal_id.as_str());
-                if !self.terminal_runtime_shutdowns.contains(&terminal_id) {
-                    self.terminal_runtime_shutdowns.push(terminal_id);
-                }
+            if still_attached {
+                continue;
+            }
+            let Some(terminal) = self.terminals.remove(&terminal_id) else {
+                continue;
+            };
+            // The pane is gone everywhere: its spooled mail, taken or not, goes
+            // with it. Every pane that ever spooled mail here has an entry,
+            // whatever its count, so this does not depend on mail being pending.
+            if let Some(mail) = self.pending_mail.remove(terminal_id.as_str()) {
+                crate::app::mail_spool::discard(&self.mail_spool_dir, &mail.pane);
+            }
+            // Its file reservations end with it.
+            self.tasks.release_terminal(terminal_id.as_str());
+            // A container the pane's launch was wrapped in goes with the pane too;
+            // the app layer removes it and journals that.
+            if let Some(container) = terminal.isolation_container {
+                self.container_shutdowns.push(container);
+            }
+            if !self.terminal_runtime_shutdowns.contains(&terminal_id) {
+                self.terminal_runtime_shutdowns.push(terminal_id);
             }
         }
     }

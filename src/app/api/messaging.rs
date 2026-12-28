@@ -160,6 +160,7 @@ fn hook_unsupported(target: &str, kind: Option<&str>) -> ErrorBody {
             crate::integration::MAIL_HOOK_KINDS.join(", ")
         ),
         candidates: Vec::new(),
+        isolation: None,
     }
 }
 
@@ -549,6 +550,7 @@ impl App {
                     self.public_pane_id(ws_idx, pane_id).unwrap_or_default()
                 ),
                 candidates: Vec::new(),
+                isolation: None,
             });
         };
         let terminal = self
@@ -559,6 +561,7 @@ impl App {
                 code: "agent_not_found".into(),
                 message: "agent pane is gone".into(),
                 candidates: Vec::new(),
+                isolation: None,
             })?;
         let to = terminal
             .agent_name
@@ -619,6 +622,7 @@ impl App {
                     code: "agent_mail_spool_failed".into(),
                     message: format!("could not spool mail for {to}: {err}"),
                     candidates: Vec::new(),
+                    isolation: None,
                 })?;
             let spooled = self.state.pending_mail.entry(key.clone()).or_default();
             spooled.pane = public.clone();
@@ -627,6 +631,7 @@ impl App {
                 code: "agent_not_found".into(),
                 message: "agent pane is gone".into(),
                 candidates: Vec::new(),
+                isolation: None,
             })?;
             return Ok((message, AgentDelivery::Hooked, agent));
         }
@@ -658,6 +663,7 @@ impl App {
             code: "agent_not_found".into(),
             message: "agent pane is gone".into(),
             candidates: Vec::new(),
+            isolation: None,
         })?;
         Ok((message, delivery, agent))
     }
@@ -693,6 +699,7 @@ impl App {
             code: "agent_mail_spool_failed".into(),
             message: format!("could not read the mail spool of {public}: {err}"),
             candidates: Vec::new(),
+            isolation: None,
         };
         if params.ack {
             // The hook emitted what it was handed: the taken messages are gone.

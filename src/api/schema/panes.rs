@@ -777,6 +777,9 @@ pub struct PaneInfo {
     /// The last accepted OSC 7577 resume report, when the pane's program sent one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_hint: Option<ResumeHintInfo>,
+    /// The isolation the pane's agent was started with, when it carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<super::IsolationInfo>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

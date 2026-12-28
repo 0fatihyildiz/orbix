@@ -20,10 +20,13 @@ const MAX_AGENT_ENV_OVERRIDES: usize = 64;
 #[derive(Debug)]
 pub(crate) struct StartedAgent {
     pub agent: crate::api::schema::AgentInfo,
-    /// The agent's own argv, without the environment Orbix types ahead of it.
+    /// The words typed after the environment: the agent's argv, with the vendor's
+    /// sandbox flags or the container wrapper in front when the isolation level adds them.
     pub argv: Vec<String>,
     pub slot: Option<String>,
     pub slot_dir: Option<String>,
+    /// The isolation level the agent runs at, after `inherit` was resolved.
+    pub isolation: crate::api::schema::IsolationInfo,
 }
 
 /// Teams share the agent-name grammar so they are safe to type as `--team` values.
@@ -306,6 +309,16 @@ impl App {
         let shell_name = available_shell_name(runtime)
             .ok_or_else(|| AgentStartError::TargetBusy(params.pane_id.clone()))?;
 
+        // Isolation is resolved and checked before anything is typed or created: the
+        // repository's trust, the pane's checkout, and the host's capabilities all decide
+        // here, and a refusal never becomes a lower level.
+        let cwd = self.pane_cwd(ws_idx, pane_id);
+        let isolation = self
+            .resolve_isolation(kind, params.isolation, cwd.as_deref(), &params.args)
+            .map_err(AgentStartError::Isolation)?;
+        let public_pane_id = self
+            .public_pane_id(ws_idx, pane_id)
+            .ok_or_else(|| AgentStartError::TargetUnavailable(params.pane_id.clone()))?;
         // The tier the launch runs through: the agent's own terminal, or the
         // bridge of a structured driver that speaks to it over a protocol.
         let negotiated = self.negotiate_driver(kind, params.driver, params.model.is_some())?;
@@ -333,6 +346,7 @@ impl App {
         match &socket {
             None => {
                 argv.push(crate::detect::interactive_agent_executable(kind).to_string());
+                argv.extend(Self::isolation_sandbox_args(isolation.info.level, kind));
                 if let (Some(model_flag), Some(model)) = (model_flag, params.model.as_deref()) {
                     argv.extend([model_flag.flag.to_string(), model.to_string()]);
                 }
@@ -370,6 +384,8 @@ impl App {
                     terminal.cwd.display().to_string(),
                     "--".into(),
                 ]);
+                // The agent's own sandbox flags reach the adapter behind the bridge.
+                argv.extend(Self::isolation_sandbox_args(isolation.info.level, kind));
                 assignments.extend([
                     (
                         crate::driver::SOCKET_ENV_VAR.to_owned(),
@@ -389,8 +405,22 @@ impl App {
             assignments,
             &passthrough,
         );
-        let command = crate::platform::interactive_shell_command(&argv, &shell_name, Some(&env))
-            .ok_or(AgentStartError::InvalidArgument)?;
+        let launch = self.isolate_launch(
+            &isolation,
+            kind,
+            argv,
+            env,
+            &passthrough,
+            &public_pane_id,
+            slot.as_ref().map(|slot| slot.dir.as_path()),
+            cwd.as_deref().unwrap_or_else(|| std::path::Path::new(".")),
+        );
+        let command = crate::platform::interactive_shell_command(
+            &launch.argv,
+            &shell_name,
+            Some(&launch.env),
+        )
+        .ok_or(AgentStartError::InvalidArgument)?;
         let bytes = crate::app::api_helpers::encode_api_submission(runtime, &command);
         let timeout = Duration::from_millis(
             params
@@ -421,6 +451,8 @@ impl App {
         terminal.begin_driver(kind, tier);
         terminal.set_agent_model(params.model.clone());
         terminal.set_agent_slot(slot.as_ref().map(|slot| slot.name.clone()));
+        terminal.set_agent_isolation(Some(isolation.info.clone()));
+        terminal.set_isolation_container(launch.container);
         if let Some(session) = persisted_agent_session {
             terminal.set_managed_agent_launch_session(session);
         }
@@ -442,9 +474,10 @@ impl App {
             .ok_or(AgentStartError::TargetUnavailable(params.pane_id))?;
         Ok(StartedAgent {
             agent,
-            argv,
+            argv: launch.argv,
             slot: slot.as_ref().map(|slot| slot.name.clone()),
             slot_dir: slot.map(|slot| slot.dir.display().to_string()),
+            isolation: isolation.info,
         })
     }
 
@@ -596,63 +629,78 @@ impl App {
             AgentStartError::InvalidName => crate::api::schema::ErrorBody {
                 code: "invalid_agent_name".into(),
                 message: INVALID_AGENT_NAME_MESSAGE.into(), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::UnsupportedKind(kind) => crate::api::schema::ErrorBody {
                 code: "unsupported_agent_kind".into(),
                 message: format!("unsupported interactive agent kind {kind}"), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::ModelUnsupported(kind) => crate::api::schema::ErrorBody {
                 code: "agent_model_unsupported".into(),
                 message: format!("agent kind {kind} does not support a model flag"), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::InvalidModel => crate::api::schema::ErrorBody {
                 code: "invalid_agent_model".into(),
                 message: "agent model must not be empty".into(), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::InvalidEnv(message) => crate::api::schema::ErrorBody {
                 code: "invalid_env".into(),
                 message, candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::InvalidSlot => crate::api::schema::ErrorBody {
                 code: "invalid_agent_slot".into(),
                 message: INVALID_AGENT_SLOT_MESSAGE.into(), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::SlotUnsupported(kind) => crate::api::schema::ErrorBody {
                 code: "agent_slot_unsupported".into(),
                 message: format!(
                     "agent kind {kind} does not document a configuration directory variable; identity slots are unavailable"
                 ), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::SlotUnavailable(slot) => crate::api::schema::ErrorBody {
                 code: "agent_slot_unavailable".into(),
                 message: format!("agent slot directory for {slot} could not be created"), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::InvalidArgument => crate::api::schema::ErrorBody {
                 code: "invalid_agent_argument".into(),
                 message: "agent arguments cannot be encoded safely for the target shell".into(), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::InvalidTimeout => crate::api::schema::ErrorBody {
                 code: "invalid_agent_timeout".into(),
                 message: INVALID_AGENT_TIMEOUT_MESSAGE.into(), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::TargetNotFound(target) => crate::api::schema::ErrorBody {
                 code: "agent_pane_not_found".into(),
                 message: format!("agent target pane {target} not found"), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::TargetBusy(target) => crate::api::schema::ErrorBody {
                 code: "agent_pane_busy".into(),
                 message: format!("agent target pane {target} is not an available shell"), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::TargetUnavailable(target) => crate::api::schema::ErrorBody {
                 code: "agent_pane_unavailable".into(),
                 message: format!("agent target pane {target} has no live terminal"), candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::InputFailed(message) => crate::api::schema::ErrorBody {
                 code: "agent_start_input_failed".into(),
                 message, candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::Driver { code, message } => crate::api::schema::ErrorBody {
                 code, message, candidates: Vec::new(),
+                isolation: None,
 },
             AgentStartError::DuplicateName { name, candidates } => crate::api::schema::ErrorBody {
                 code: "agent_name_taken".into(),
@@ -672,7 +720,18 @@ impl App {
                         .collect::<Vec<_>>()
                         .join("; ")
                 ), candidates: Vec::new(),
+                isolation: None,
 },
+            AgentStartError::Isolation(failure) => {
+                let code = failure.code();
+                let refusal = failure.refusal();
+                crate::api::schema::ErrorBody {
+                    code: code.into(),
+                    message: refusal.reason.clone(),
+                    candidates: Vec::new(),
+                    isolation: Some(Box::new(refusal.into())),
+                }
+            }
         }
     }
 
@@ -685,6 +744,7 @@ impl App {
                 code: "agent_not_found".into(),
                 message: format!("agent target {target} not found"),
                 candidates: Vec::new(),
+                isolation: None,
             },
             // The candidates travel as data: a client picks a pane id from them.
             TerminalTargetError::Ambiguous { target, candidates } => {
@@ -713,14 +773,17 @@ impl App {
             AgentRenameError::InvalidName => crate::api::schema::ErrorBody {
                 code: "invalid_agent_name".into(),
                 message: INVALID_AGENT_NAME_MESSAGE.into(), candidates: Vec::new(),
+                isolation: None,
 },
             AgentRenameError::NotAgent => crate::api::schema::ErrorBody {
                 code: "agent_not_found".into(),
                 message: "agent target does not currently host an agent".into(), candidates: Vec::new(),
+                isolation: None,
 },
             AgentRenameError::PendingLaunch => crate::api::schema::ErrorBody {
                 code: "agent_launch_pending".into(),
                 message: "agent name cannot change while startup is pending".into(), candidates: Vec::new(),
+                isolation: None,
 },
             AgentRenameError::DuplicateName { name, candidates } => crate::api::schema::ErrorBody {
                 code: "agent_name_taken".into(),
@@ -740,6 +803,7 @@ impl App {
                         .collect::<Vec<_>>()
                         .join("; ")
                 ), candidates: Vec::new(),
+                isolation: None,
 },
         }
     }
@@ -794,6 +858,7 @@ impl App {
             revision: pane.revision,
             resume_hint: pane.resume_hint,
             driver: terminal.driver_info(),
+            isolation: terminal.agent_isolation.clone(),
         })
     }
 
@@ -883,6 +948,7 @@ pub(super) enum AgentStartError {
         name: String,
         candidates: Vec<crate::api::schema::AgentInfo>,
     },
+    Isolation(super::isolation::IsolationFailure),
 }
 
 pub(super) enum AgentRenameError {
@@ -960,6 +1026,7 @@ mod tests {
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             slot: None,
             env: Default::default(),
+            isolation: Default::default(),
             timeout_ms: Some(10_000),
             driver: crate::driver::DriverPreference::Pty,
         }

@@ -218,6 +218,12 @@ cli_params! {
         #[serde(default = "driver_preference_pty")]
         pub driver: crate::driver::DriverPreference => Field::new(crate::driver::DriverPreference::Pty)
             .input(bindings::driver()),
+        /// Isolation the agent runs with: `inherit` (the repository's required level,
+        /// `none` for a trusted one) or an explicit level. A level this host cannot
+        /// provide fails with `isolation_unavailable`; nothing is downgraded.
+        #[serde(default)]
+        pub isolation: super::IsolationRequest => Field::new(super::IsolationRequest::Inherit)
+            .input(super::isolation_input()),
     }
 }
 
@@ -312,6 +318,11 @@ cli_params! {
             *slot = true;
             Ok(())
         }).configure(|arg| arg.requires("prompt").help("Wait for the prompted agent to settle"))),
+        /// Isolation, as for `agent.start`. `worktree` creates the worktree first and
+        /// starts the agent in its root pane instead of a split.
+        #[serde(default)]
+        pub isolation: super::IsolationRequest => Field::new(super::IsolationRequest::Inherit)
+            .input(super::isolation_input()),
     }
 }
 
@@ -640,6 +651,9 @@ pub struct AgentInfo {
     /// when the tier reports them. Absent for an agent Orbix only detected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver: Option<DriverInfo>,
+    /// The isolation the agent was started with, when it carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<super::IsolationInfo>,
 }
 
 /// The structured driver an agent runs through.

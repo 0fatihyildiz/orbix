@@ -43,6 +43,8 @@ pub(super) fn command() -> Command {
         .subcommand(tab_command())
         .subcommand(notification_command())
         .subcommand(agent_command())
+        .subcommand(super::isolation::group())
+        .subcommand(super::repo::command())
         .subcommand(approvals_command())
         .subcommand(pane_command())
         .subcommand(terminal_command())
