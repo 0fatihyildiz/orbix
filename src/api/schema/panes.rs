@@ -543,6 +543,23 @@ crate::cli::projection::cli_params! {
         /// The model the spend is priced on, when the hook knows it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub model: Option<String> => Field::new(None).input(crate::cli::projection::optional_text("model", "MODEL")),
+        /// Why the agent is blocked, for a `blocked` report that knows:
+        /// `rate_limited` for a usage limit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub blocked_reason: Option<crate::detect::BlockedReason> => Field::new(None).input(
+            crate::cli::projection::Input::value("blocked-reason", "REASON", |slot, value| {
+                *slot = Some(crate::cli::projection::parse_choice(BLOCKED_REASONS, "blocked reason", value)?);
+                Ok(())
+            })
+            .configure(|arg| crate::cli::projection::choices(arg, BLOCKED_REASONS)
+                .help("Why the agent is blocked: rate_limited when it hit a usage limit")),
+        ),
+        /// With `blocked_reason = rate_limited`: when the limit lifts, RFC 3339.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reset_at: Option<String> => Field::new(None).input(
+            crate::cli::projection::optional_text("reset-at", "TIME")
+                .configure(|arg| arg.help("When the usage limit lifts, RFC 3339, like 2026-12-28T15:00:00-05:00")),
+        ),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub message: Option<String> => Field::new(None).input(binding::optional_text("message", "TEXT")),
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -558,7 +575,23 @@ crate::cli::projection::cli_params! {
     }
 }
 
+const BLOCKED_REASONS: &[crate::cli::projection::Choice<crate::detect::BlockedReason>] =
+    &[crate::cli::projection::Choice::new(
+        "rate_limited",
+        crate::detect::BlockedReason::RateLimited,
+    )];
+
 impl PaneReportAgentParams {
+    /// The reset time as Unix milliseconds, when the report is rate limited
+    /// and names one. A time that does not parse is refused by the caller.
+    pub(crate) fn reset_at_ms(&self) -> Result<Option<u64>, String> {
+        match (&self.reset_at, self.blocked_reason) {
+            (None, _) => Ok(None),
+            (Some(_), None) => Err("reset_at needs blocked_reason".to_owned()),
+            (Some(text), Some(_)) => crate::api::schema::parse_since(text).map(Some),
+        }
+    }
+
     /// The cost this report carries, if any: what the turn spent, or the
     /// session's total so far. A total without a session id is not a report.
     pub(crate) fn cost_report(&self, agent: &str) -> Option<crate::ledger::Report> {

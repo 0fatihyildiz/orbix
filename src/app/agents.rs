@@ -721,6 +721,10 @@ impl App {
             terminal_title_stripped: pane.terminal_title_stripped,
             display_agent: pane.display_agent,
             agent_status: pane.agent_status,
+            blocked_reason: terminal
+                .agent_blocked_reason
+                .filter(|_| pane.agent_status == crate::api::schema::AgentStatus::Blocked),
+            reset_at: rate_limit_reset_at(terminal, pane.agent_status),
             screen_detection_skipped: terminal.full_lifecycle_hook_authority_active(),
             state_labels: pane.state_labels,
             tokens: pane.tokens,
@@ -844,6 +848,21 @@ pub(super) enum AgentRenameError {
         name: String,
         candidates: Vec<crate::api::schema::AgentInfo>,
     },
+}
+
+/// When a blocked agent's usage limit lifts, RFC 3339, while that is still in
+/// the future; a passed reset is no ETA.
+fn rate_limit_reset_at(
+    terminal: &crate::terminal::TerminalState,
+    status: crate::api::schema::AgentStatus,
+) -> Option<String> {
+    if status != crate::api::schema::AgentStatus::Blocked {
+        return None;
+    }
+    let reset_ms = terminal.agent_rate_limit_reset_ms?;
+    (reset_ms > crate::security::system_unix_ms())
+        .then(|| crate::api::schema::rfc3339(reset_ms))
+        .flatten()
 }
 
 #[cfg(test)]

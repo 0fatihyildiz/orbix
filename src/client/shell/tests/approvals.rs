@@ -42,6 +42,8 @@ fn detail(
     no: &[&str],
 ) -> ApprovalInfo {
     ApprovalInfo {
+        blocked_reason: None,
+        reset_at: None,
         pane_id: pane_id.into(),
         name: Some(name.into()),
         kind: Some(kind.into()),

@@ -154,6 +154,10 @@ pub struct TerminalState {
     pub agent_slot: Option<String>,
     /// Team tag used for message routing; cleared with the agent name.
     pub agent_team: Option<String>,
+    /// Why the agent is blocked, while a detector or reporter said so, with
+    /// when a usage limit lifts (Unix milliseconds).
+    pub agent_blocked_reason: Option<crate::detect::BlockedReason>,
+    pub agent_rate_limit_reset_ms: Option<u64>,
     codex_prompt_ready: bool,
     managed_agent_launch_session: Option<crate::agent_resume::PersistedAgentSession>,
     hook_report_sequences: HashMap<String, u64>,
@@ -228,6 +232,8 @@ impl TerminalState {
             agent_model: None,
             agent_slot: None,
             agent_team: None,
+            agent_blocked_reason: None,
+            agent_rate_limit_reset_ms: None,
             codex_prompt_ready: false,
             managed_agent_launch_session: None,
             hook_report_sequences: HashMap::new(),
@@ -2709,6 +2715,17 @@ impl TerminalState {
 
     /// Restores the saved team of a restored agent; an agent that did not come
     /// back keeps no team, and `clear_agent_name` drops it with the name.
+    /// Records why the agent is blocked and when a usage limit lifts; `None`
+    /// clears both. Meaningful only while the agent is blocked.
+    pub fn set_blocked_reason(
+        &mut self,
+        reason: Option<crate::detect::BlockedReason>,
+        reset_at_ms: Option<u64>,
+    ) {
+        self.agent_blocked_reason = reason;
+        self.agent_rate_limit_reset_ms = reset_at_ms;
+    }
+
     pub fn restore_agent_team(&mut self, team: Option<String>) {
         if self.agent_name.is_some() {
             self.agent_team = team;
@@ -2823,6 +2840,11 @@ impl TerminalState {
             return None;
         }
 
+        // A block's reason lives with that block: every state change drops
+        // it, and the hook report or detection that knows the new block's
+        // reason sets it right after.
+        self.agent_blocked_reason = None;
+        self.agent_rate_limit_reset_ms = None;
         self.state = state;
         Some(EffectiveStateChange {
             previous_agent_label,
@@ -3143,6 +3165,7 @@ mod tests {
     fn stabilization_uses_raw_policy_state() {
         let detection = AgentDetection {
             state: AgentState::Idle,
+            blocked_reason: None,
             skip_state_update: false,
             visible_idle: false,
             visible_blocker: false,

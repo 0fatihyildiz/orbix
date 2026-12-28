@@ -486,6 +486,23 @@ fn print_approvals(
                 crate::approvals::format_age(blocked_for_ms)
             )?;
         }
+        match (
+            approval.blocked_reason.as_ref(),
+            approval.reset_at.as_deref(),
+        ) {
+            (Some(reason), Some(reset_at)) => {
+                write!(
+                    out,
+                    "  {} until {reset_at}",
+                    serde_json::to_value(reason)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_owned))
+                        .unwrap_or_default()
+                )?;
+            }
+            (Some(reason), None) => write!(out, "  {reason:?}")?,
+            (None, _) => {}
+        }
         writeln!(out)?;
         for line in approval.excerpt.lines() {
             writeln!(out, "  {line}")?;

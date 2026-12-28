@@ -1,7 +1,7 @@
 id = "claude"
-version = "2026.10.11.1"
-min_engine_version = 2
-updated_at = "2026-10-11T00:00:00Z"
+version = "2026.12.28.1"
+min_engine_version = 4
+updated_at = "2026-12-28T00:00:00Z"
 aliases = ["claude-code"]
 
 [[rules]]
@@ -132,6 +132,35 @@ all = [
     { line_regex = ['^\s*\x{276F}?\s*Decline\b'] },
   ] },
 ]
+
+[[rules]]
+id = "usage_limit_waiting"
+state = "blocked"
+blocked_reason = "rate_limited"
+priority = 960
+region = "bottom_non_empty_lines(6)"
+visible_blocker = true
+# Claude Code v2.1.234+ waits in the open session for a claude.ai usage limit to
+# reset and shows, at the bottom of the session:
+#   Usage limit reached · limit resets 3:45pm
+#   Continuing automatically at 3:45pm · esc to cancel
+# Either line can carry more after these words.
+# https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset
+line_regex = ['(?i)(?:usage limit reached · limit resets|continuing automatically at) \d{1,2}:\d{2}\s*([ap]\.?m\.?)?']
+
+[[rules]]
+id = "usage_limit_hit"
+state = "blocked"
+blocked_reason = "rate_limited"
+priority = 960
+region = "bottom_non_empty_lines(6)"
+visible_blocker = true
+# The notice when a plan limit is hit and no wait is in progress:
+#   You've hit your session limit · resets 3:45pm
+#   You've hit your weekly limit · resets Mon 12:00am
+#   You've hit your Opus limit · resets 3:45pm
+# https://code.claude.com/docs/en/errors#youve-hit-your-session-limit
+regex = ['(?i)you[\x{27}\x{2019}]ve hit your (?:session|weekly|opus|sonnet) limit · resets ']
 
 [[rules]]
 id = "live_prompt_box"

@@ -18,6 +18,13 @@ use crate::api::{ApiRequestSender, EventHub};
 use crate::ipc::LocalStream;
 
 pub(super) const AGENT_PROMPT_EFFECT_TIMEOUT_MS: u64 = 5_000;
+/// Longest a rate-limited agent is parked when the caller names no bound.
+pub(super) const DEFAULT_PARK_MAX_MS: u64 = 4 * 60 * 60 * 1000;
+/// Slices a park is cut into, so a disconnecting client is seen promptly.
+const PARK_SLICE: std::time::Duration = CONNECTION_POLL_INTERVAL;
+/// Polls after a park: the agent's own report that its limit lifted may
+/// trail the reset, and need not wake the wait by itself.
+const AFTER_RESET_POLLS: usize = 20;
 
 pub(super) fn wait_for_output(
     request_id: String,
@@ -168,6 +175,7 @@ pub(super) fn wait_for_agent(
             after_state_change_seq: None,
             accept_transient_status: true,
             timeout_kind: AgentWaitTimeoutKind::Status,
+            park_max_ms: params.park_max_ms.unwrap_or(DEFAULT_PARK_MAX_MS),
         },
         &mut stop,
         api_tx,
@@ -213,6 +221,34 @@ pub(super) fn prompt_agent(
                 .map_err(std::io::Error::other);
         }
     };
+    let mut before_prompt = before_prompt;
+    // A rate-limited agent cannot take the prompt: with a park bound, wait for
+    // the limit to lift first, then make sure it is still the same agent.
+    if let Some(duration) = park_duration(
+        &before_prompt,
+        &agent_wait_statuses(wait.until.clone()),
+        wait.park_max_ms.unwrap_or(DEFAULT_PARK_MAX_MS),
+        crate::security::system_unix_ms(),
+    ) {
+        let mut stop = || should_stop_connection(stream, running);
+        if park(duration, &mut stop)?.is_none() {
+            return Ok(None);
+        }
+        before_prompt = match agent_get_for_prompt(
+            &request_id,
+            &params.target,
+            api_tx,
+            wait.timeout_ms,
+            wait_started,
+        ) {
+            Ok(agent) => agent,
+            Err(response) => {
+                return serde_json::to_string(&response)
+                    .map(Some)
+                    .map_err(std::io::Error::other);
+            }
+        };
+    }
     let prompt_started_working =
         before_prompt.agent_status == crate::api::schema::AgentStatus::Working;
     let target = params.target.clone();
@@ -280,6 +316,7 @@ pub(super) fn prompt_agent(
                 after_state_change_seq: Some(prompt_state_change_seq),
                 accept_transient_status: true,
                 timeout_kind,
+                park_max_ms: 0,
             },
             &mut stop,
             api_tx,
@@ -311,6 +348,7 @@ pub(super) fn prompt_agent(
             after_state_change_seq: None,
             accept_transient_status: false,
             timeout_kind: AgentWaitTimeoutKind::Status,
+            park_max_ms: wait.park_max_ms.unwrap_or(DEFAULT_PARK_MAX_MS),
         },
         &mut stop,
         api_tx,
@@ -352,6 +390,9 @@ pub(super) struct ResolvedAgentWait {
     pub(super) target: String,
     pub(super) until: Vec<crate::api::schema::AgentStatus>,
     pub(super) timeout_ms: Option<u64>,
+    /// Longest a rate-limited agent is parked before the wait moves on; `0`
+    /// parks not at all.
+    pub(super) park_max_ms: u64,
     pub(super) initial: crate::api::schema::AgentInfo,
     pub(super) last_event_sequence: u64,
     pub(super) after_state_change_seq: Option<u64>,
@@ -379,7 +420,7 @@ pub(super) fn wait_for_resolved_agent(
     api_tx: &ApiRequestSender,
     event_hub: &EventHub,
 ) -> std::io::Result<Option<AgentWaitOutcome>> {
-    let deadline = wait
+    let mut deadline = wait
         .timeout_ms
         .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms));
     let expected_terminal_id = wait.initial.terminal_id.clone();
@@ -392,6 +433,11 @@ pub(super) fn wait_for_resolved_agent(
     let expected_agent = wait.initial.agent.clone();
     let pane_id = wait.initial.pane_id.clone();
     let mut last_event_sequence = wait.last_event_sequence;
+    // The whole wait may park for at most its bound, across every park.
+    let mut park_budget = std::time::Duration::from_millis(wait.park_max_ms);
+    // The first pass probes even without an event: the agent may already be parked.
+    let mut force_probe = true;
+    let mut after_reset_probes = 0_usize;
 
     loop {
         if stop()? {
@@ -464,7 +510,9 @@ pub(super) fn wait_for_resolved_agent(
             }
         }
 
-        if should_probe {
+        let after_reset = after_reset_probes > 0;
+        after_reset_probes = after_reset_probes.saturating_sub(1);
+        if should_probe || std::mem::take(&mut force_probe) || after_reset {
             let current = match agent_get(&request_id, &wait.target, api_tx) {
                 Ok(agent) => agent,
                 Err(response) => {
@@ -490,6 +538,31 @@ pub(super) fn wait_for_resolved_agent(
             }
             if agent_wait_matches(&current, &wait.until, wait.after_state_change_seq) {
                 return Ok(Some(AgentWaitOutcome::Matched(Box::new(current))));
+            }
+            // A usage limit is a wait, not a failure: park until it lifts,
+            // bounded, then look again. The timeout does not tick while parked.
+            if let Some(duration) = park_duration(
+                &current,
+                &wait.until,
+                park_budget.as_millis().min(u128::from(u64::MAX)) as u64,
+                crate::security::system_unix_ms(),
+            ) {
+                let duration = duration.min(park_budget);
+                crate::logging::api_wait_started(
+                    &request_id,
+                    &current.pane_id,
+                    Some(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)),
+                );
+                match park(duration, stop)? {
+                    Some(slept) => {
+                        park_budget = park_budget.saturating_sub(slept);
+                        deadline = deadline.map(|deadline| deadline + slept);
+                        force_probe = true;
+                        after_reset_probes = AFTER_RESET_POLLS;
+                        continue;
+                    }
+                    None => return Ok(None),
+                }
             }
         }
 
@@ -557,6 +630,67 @@ fn agent_wait_identity_matches(
             (Some(_), None) => agent.name.is_some(),
             (None, _) => true,
         }
+}
+
+/// How long to park for an agent that hit a usage limit: until its reset,
+/// capped by the bound. `None` when the wait is not parked: no bound, the
+/// caller waits for `blocked` itself, the agent is not rate limited, or its
+/// reset has passed.
+pub(super) fn park_duration(
+    agent: &crate::api::schema::AgentInfo,
+    until: &[crate::api::schema::AgentStatus],
+    park_max_ms: u64,
+    now_ms: u64,
+) -> Option<std::time::Duration> {
+    if park_max_ms == 0
+        || until.contains(&crate::api::schema::AgentStatus::Blocked)
+        || agent.agent_status != crate::api::schema::AgentStatus::Blocked
+        || agent.blocked_reason != Some(crate::detect::BlockedReason::RateLimited)
+    {
+        return None;
+    }
+    let reset_ms = agent
+        .reset_at
+        .as_deref()
+        .and_then(|text| crate::api::schema::parse_since(text).ok())?;
+    let wait = reset_ms.saturating_sub(now_ms);
+    if wait == 0 {
+        return None;
+    }
+    Some(std::time::Duration::from_millis(wait.min(park_max_ms)))
+}
+
+/// Whether `agent` is parked right now: blocked by a usage limit whose reset
+/// is still ahead, with that reset as RFC 3339.
+pub(crate) fn rate_limited_now(
+    agent: &crate::api::schema::AgentInfo,
+    now_ms: u64,
+) -> Option<String> {
+    if agent.agent_status != crate::api::schema::AgentStatus::Blocked
+        || agent.blocked_reason != Some(crate::detect::BlockedReason::RateLimited)
+    {
+        return None;
+    }
+    let reset_at = agent.reset_at.clone()?;
+    crate::api::schema::parse_since(&reset_at)
+        .ok()
+        .filter(|reset_ms| *reset_ms > now_ms)
+        .map(|_| reset_at)
+}
+
+/// Sleeps `park` in slices while watching `stop`; answers how long it slept.
+fn park(
+    park: std::time::Duration,
+    stop: &mut dyn FnMut() -> std::io::Result<bool>,
+) -> std::io::Result<Option<std::time::Duration>> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < park {
+        if stop()? {
+            return Ok(None);
+        }
+        std::thread::sleep(PARK_SLICE.min(park - started.elapsed()));
+    }
+    Ok(Some(started.elapsed()))
 }
 
 fn agent_wait_matches(
@@ -843,6 +977,278 @@ fn wait_matched_response(request_id: &str, event: serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+
+    fn agent(
+        status: crate::api::schema::AgentStatus,
+        reset_at: Option<String>,
+    ) -> crate::api::schema::AgentInfo {
+        let blocked_reason = (status == crate::api::schema::AgentStatus::Blocked)
+            .then_some(crate::detect::BlockedReason::RateLimited);
+        crate::api::schema::AgentInfo {
+            terminal_id: "t1".into(),
+            name: Some("w".into()),
+            team: None,
+            model: None,
+            agent: Some("codex".into()),
+            title: None,
+            terminal_title: None,
+            terminal_title_stripped: None,
+            display_agent: None,
+            agent_status: status,
+            blocked_reason,
+            reset_at,
+            screen_detection_skipped: false,
+            state_labels: Default::default(),
+            tokens: Default::default(),
+            agent_session: None,
+            workspace_id: "w1".into(),
+            tab_id: "w1:t1".into(),
+            pane_id: "w1:p1".into(),
+            focused: false,
+            launch_pending: false,
+            interactive_ready: true,
+            state_change_seq: 1,
+            grants: Default::default(),
+            pending_mail: 0,
+            completion_seq: None,
+            cwd: None,
+            foreground_cwd: None,
+            revision: 0,
+            resume_hint: None,
+            driver: None,
+        }
+    }
+
+    #[test]
+    fn parking_is_bounded_and_only_for_a_rate_limited_agent() {
+        let now = 1_000_000;
+        let reset_at = crate::api::schema::rfc3339(now + 90_000).unwrap();
+        let limited = agent(
+            crate::api::schema::AgentStatus::Blocked,
+            Some(reset_at.clone()),
+        );
+        let idle: Vec<crate::api::schema::AgentStatus> =
+            vec![crate::api::schema::AgentStatus::Idle];
+        let blocked = vec![crate::api::schema::AgentStatus::Blocked];
+        assert_eq!(
+            park_duration(&limited, &idle, u64::MAX, now),
+            Some(std::time::Duration::from_millis(90_000))
+        );
+        assert_eq!(
+            park_duration(&limited, &idle, 60_000, now),
+            Some(std::time::Duration::from_secs(60)),
+            "the bound caps the park"
+        );
+        assert_eq!(
+            park_duration(&limited, &blocked, u64::MAX, now),
+            None,
+            "the caller waits for blocked itself"
+        );
+        assert_eq!(
+            park_duration(&limited, &idle, 0, now),
+            None,
+            "no bound, no parking"
+        );
+        assert_eq!(
+            park_duration(&limited, &idle, u64::MAX, now + 90_000),
+            None,
+            "a reset that passed is nothing to wait for"
+        );
+        let plain = agent(crate::api::schema::AgentStatus::Blocked, None);
+        assert_eq!(
+            park_duration(&plain, &idle, u64::MAX, now),
+            None,
+            "a block without a reason is not parked"
+        );
+        let free = agent(
+            crate::api::schema::AgentStatus::Idle,
+            Some(reset_at.clone()),
+        );
+        assert_eq!(park_duration(&free, &idle, u64::MAX, now), None);
+        assert_eq!(
+            rate_limited_now(&limited, now).as_deref(),
+            Some(reset_at.as_str())
+        );
+        assert_eq!(rate_limited_now(&limited, now + 90_000), None);
+        assert_eq!(rate_limited_now(&plain, now), None);
+    }
+
+    /// A scripted app: the agent is rate limited until `lifts_at`, idle after.
+    fn scripted_app(
+        lifts_at: Instant,
+        reset_at: String,
+    ) -> (
+        tokio::runtime::Runtime,
+        ApiRequestSender,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<crate::api::ApiRequestMessage>();
+        let task = runtime.spawn(async move {
+            while let Some(message) = rx.recv().await {
+                let current = if Instant::now() < lifts_at {
+                    agent(
+                        crate::api::schema::AgentStatus::Blocked,
+                        Some(reset_at.clone()),
+                    )
+                } else {
+                    agent(crate::api::schema::AgentStatus::Idle, None)
+                };
+                let _ = message.respond_to.send(
+                    serde_json::to_string(&SuccessResponse {
+                        id: message.request.id,
+                        result: ResponseResult::AgentInfo { agent: current },
+                    })
+                    .unwrap(),
+                );
+            }
+        });
+        (runtime, tx, task)
+    }
+
+    fn park_wait(
+        park_max_ms: u64,
+        timeout_ms: u64,
+        initial: crate::api::schema::AgentInfo,
+    ) -> ResolvedAgentWait {
+        ResolvedAgentWait {
+            target: "w".into(),
+            until: vec![crate::api::schema::AgentStatus::Idle],
+            timeout_ms: Some(timeout_ms),
+            park_max_ms,
+            initial,
+            last_event_sequence: 0,
+            after_state_change_seq: None,
+            accept_transient_status: false,
+            timeout_kind: AgentWaitTimeoutKind::Status,
+        }
+    }
+
+    #[test]
+    fn a_wait_parks_until_the_limit_lifts_then_matches() {
+        let now = crate::security::system_unix_ms();
+        let (runtime, tx, task) = scripted_app(
+            Instant::now() + std::time::Duration::from_millis(1_200),
+            crate::api::schema::rfc3339(now + 1_200).unwrap(),
+        );
+        let started = Instant::now();
+        let outcome = runtime
+            .block_on(async {
+                wait_for_resolved_agent(
+                    "park".into(),
+                    park_wait(
+                        60_000,
+                        // The timeout is shorter than the park; it does not tick while parked.
+                        300,
+                        agent(
+                            crate::api::schema::AgentStatus::Blocked,
+                            crate::api::schema::rfc3339(now + 1_200),
+                        ),
+                    ),
+                    &mut || Ok(false),
+                    &tx,
+                    &EventHub::default(),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        task.abort();
+        drop(runtime);
+        let AgentWaitOutcome::Matched(agent) = outcome else {
+            panic!("the wait matches once the limit lifts");
+        };
+        assert_eq!(agent.agent_status, crate::api::schema::AgentStatus::Idle);
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(1_100),
+            "parked for the limit: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_park_bound_shorter_than_the_reset_gives_up_on_parking_and_times_out() {
+        let now = crate::security::system_unix_ms();
+        let reset_at = crate::api::schema::rfc3339(now + 60_000).unwrap();
+        let (runtime, tx, task) = scripted_app(
+            Instant::now() + std::time::Duration::from_secs(30),
+            reset_at.clone(),
+        );
+        let started = Instant::now();
+        let outcome = runtime
+            .block_on(async {
+                wait_for_resolved_agent(
+                    "bound".into(),
+                    park_wait(
+                        400,
+                        200,
+                        agent(
+                            crate::api::schema::AgentStatus::Blocked,
+                            Some(reset_at.clone()),
+                        ),
+                    ),
+                    &mut || Ok(false),
+                    &tx,
+                    &EventHub::default(),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        task.abort();
+        drop(runtime);
+        let AgentWaitOutcome::Response(response) = outcome else {
+            panic!("the bound expired before the reset, so the wait times out as before");
+        };
+        let error: ErrorResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(error.error.code, "timeout");
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(550)
+                && started.elapsed() < std::time::Duration::from_secs(3),
+            "one bounded park, then the ordinary timeout: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn without_a_park_bound_a_rate_limited_wait_fails_as_before() {
+        let now = crate::security::system_unix_ms();
+        let (runtime, tx, task) = scripted_app(
+            Instant::now() + std::time::Duration::from_secs(30),
+            crate::api::schema::rfc3339(now + 60_000).unwrap(),
+        );
+        let started = Instant::now();
+        let outcome = runtime
+            .block_on(async {
+                wait_for_resolved_agent(
+                    "no-park".into(),
+                    park_wait(
+                        0,
+                        200,
+                        agent(
+                            crate::api::schema::AgentStatus::Blocked,
+                            crate::api::schema::rfc3339(now + 60_000),
+                        ),
+                    ),
+                    &mut || Ok(false),
+                    &tx,
+                    &EventHub::default(),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        task.abort();
+        drop(runtime);
+        let AgentWaitOutcome::Response(response) = outcome else {
+            panic!("no bound, no parking");
+        };
+        let error: ErrorResponse = serde_json::from_str(&response).unwrap();
+        assert_eq!(error.error.code, "timeout");
+        assert!(started.elapsed() < std::time::Duration::from_millis(900));
+    }
 
     #[test]
     fn agent_wait_probe_only_translates_agent_disappearance() {

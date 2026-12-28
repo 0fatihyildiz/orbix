@@ -3506,6 +3506,8 @@ action = "missing"
                 tokens_in: None,
                 tokens_out: None,
                 model: None,
+                blocked_reason: None,
+                reset_at: None,
                 message: None,
                 seq: None,
                 agent_session_id: None,

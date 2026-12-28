@@ -1598,6 +1598,15 @@
         },
         "AgentPromptWaitOptions": {
           "properties": {
+            "park_max_ms": {
+              "description": "As for `agent wait`: longest a rate-limited agent is parked first.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "timeout_ms": {
               "format": "uint64",
               "minimum": 0,
@@ -1828,6 +1837,17 @@
             },
             "kind": {
               "type": "string"
+            },
+            "max_cost": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/Usd"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Most this agent may spend, from the cost ledger, before its pane is\nclosed. Decimal dollars; omitted, `[budgets] default_max_cost` applies."
             },
             "model": {
               "type": [
@@ -2262,6 +2282,15 @@
         },
         "AgentWaitParams": {
           "properties": {
+            "park_max_ms": {
+              "description": "Longest a rate-limited agent is parked before the wait gives up on\nit, in milliseconds; the flag's `--park-max`, or four hours.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "target": {
               "type": "string"
             },
@@ -2366,6 +2395,16 @@
             }
           },
           "type": "object"
+        },
+        "BlockedReason": {
+          "description": "Why a detector saw an agent as blocked, when the matched rule says.",
+          "oneOf": [
+            {
+              "const": "rate_limited",
+              "description": "The agent hit a usage limit; the dialog says when it resets.",
+              "type": "string"
+            }
+          ]
         },
         "ClientShellSurfaceSetParams": {
           "description": "Updates whether the requesting client shell receives and controls pane presentation.",
@@ -3072,6 +3111,131 @@
           ],
           "type": "object"
         },
+        "LedgerAddParams": {
+          "description": "`ledger.add`: one manual cost entry.",
+          "properties": {
+            "cost": {
+              "$ref": "#/schemas/request/$defs/Usd",
+              "description": "US dollars this report adds, like `0.42`."
+            },
+            "kind": {
+              "description": "Agent kind, like `codex`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "description": "Short note, redacted; never a prompt.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "description": "The pane the spend came from; its agent is recorded with the entry.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "task": {
+              "description": "The task the spend belongs to: a team, a run id, or a night.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tokens_in": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tokens_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cost"
+          ],
+          "type": "object"
+        },
+        "LedgerGroupBy": {
+          "description": "What a summary groups by.",
+          "enum": [
+            "task",
+            "kind",
+            "model",
+            "day",
+            "pane"
+          ],
+          "type": "string"
+        },
+        "LedgerListParams": {
+          "properties": {
+            "kind": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "since": {
+              "description": "Entries from this date (`YYYY-MM-DD`) or timestamp (RFC 3339) on.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "task": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "LedgerSummaryParams": {
+          "properties": {
+            "by": {
+              "$ref": "#/schemas/request/$defs/LedgerGroupBy",
+              "default": "task"
+            },
+            "since": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "ManagedBy": {
           "description": "Who created a worktree checkout. Kinds other than `user` come from Orbix automation\n(`orchestrate run` workers, night runs) and are the only ones `worktree prune` removes.",
           "enum": [
@@ -3161,6 +3325,26 @@
             "layout": {
               "$ref": "#/schemas/request/$defs/OrchestrateLayout",
               "default": "auto"
+            },
+            "max_cost": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/Usd"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Most the run's workers may spend in total, from the cost ledger,\nbefore the run is stopped as `budget_exceeded`. Decimal dollars;\nomitted, `[budgets] default_max_cost` applies."
+            },
+            "park_max_ms": {
+              "description": "Longest a worker waits for a usage limit to reset before the run\ngives up on it; the plan's `park_max_ms`, or four hours.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "team": {
               "description": "Tagged on every worker.",
@@ -3292,6 +3476,9 @@
             }
           ],
           "description": "A worker's isolated checkout, created with `worktree.create` before the agent starts."
+        },
+        "OtelStatusParams": {
+          "type": "object"
         },
         "OutputMatch": {
           "oneOf": [
@@ -3826,7 +4013,36 @@
                 "null"
               ]
             },
+            "blocked_reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/BlockedReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why the agent is blocked, for a `blocked` report that knows:\n`rate_limited` for a usage limit."
+            },
+            "cost_usd": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/Usd"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the turn that just ended spent, as a decimal dollar string;\nrecorded in the cost ledger as this pane's spend."
+            },
             "message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "description": "The model the spend is priced on, when the hook knows it.",
               "type": [
                 "string",
                 "null"
@@ -3834,6 +4050,13 @@
             },
             "pane_id": {
               "type": "string"
+            },
+            "reset_at": {
+              "description": "With `blocked_reason = rate_limited`: when the limit lifts, RFC 3339.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "resume_argv": {
               "description": "Command that resumes this agent's session after an Orbix restart. The\nfirst element must be a plain command name.",
@@ -3853,18 +4076,54 @@
                 "null"
               ]
             },
+            "session_cost_usd": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/Usd"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The session's running cost so far, as a decimal dollar string; the\nledger records the delta over the session's previous report. Needs\n`agent_session_id` so the session is known."
+            },
             "source": {
               "type": "string"
             },
             "state": {
-              "$ref": "#/schemas/request/$defs/PaneAgentState"
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/PaneAgentState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The agent's state. Absent only on a report that carries a cost\n(`cost_usd` or `session_cost_usd`), which changes no state."
+            },
+            "tokens_in": {
+              "description": "Input tokens of the turn, or of the session so far with `session_cost_usd`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tokens_out": {
+              "description": "Output tokens, as `tokens_in`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
             "pane_id",
             "source",
-            "agent",
-            "state"
+            "agent"
           ],
           "type": "object"
         },
@@ -5458,6 +5717,14 @@
             "id"
           ],
           "type": "object"
+        },
+        "Usd": {
+          "description": "US dollars as a decimal string with at most six fraction digits, like \"0.42\"",
+          "examples": [
+            "0.42"
+          ],
+          "pattern": "^-?[0-9]+(\\.[0-9]{1,6})?$",
+          "type": "string"
         },
         "WorkspaceCloseParams": {
           "properties": {
@@ -7852,6 +8119,70 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "ledger.add",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/LedgerAddParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "ledger.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/LedgerListParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "ledger.summary",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/LedgerSummaryParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "otel.status",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/OtelStatusParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -8126,6 +8457,17 @@
             "agent_status": {
               "$ref": "#/schemas/success_response/$defs/AgentStatus"
             },
+            "blocked_reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/BlockedReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why the agent is blocked, when a detector or reporter said so."
+            },
             "completion_seq": {
               "description": "The current idle transition completed work, independently of who has viewed it.",
               "format": "uint64",
@@ -8205,6 +8547,13 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "reset_at": {
+              "description": "While rate limited: when the usage limit lifts, RFC 3339. Absent once\nthat time has passed or the agent is not rate limited.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "resume_hint": {
               "anyOf": [
@@ -8701,6 +9050,17 @@
                 "null"
               ]
             },
+            "blocked_reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/BlockedReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why the agent is blocked, when known: `rate_limited` for a usage limit."
+            },
             "class": {
               "description": "The dialog's class when the catalog recognised it with confidence, like\n`bash:git`; absent for any other dialog, which only a human can answer.",
               "type": [
@@ -8750,6 +9110,13 @@
             "pane_id": {
               "type": "string"
             },
+            "reset_at": {
+              "description": "While rate limited: when the usage limit lifts, RFC 3339.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "team": {
               "type": [
                 "string",
@@ -8767,6 +9134,16 @@
           ],
           "type": "object"
         },
+        "BlockedReason": {
+          "description": "Why a detector saw an agent as blocked, when the matched rule says.",
+          "oneOf": [
+            {
+              "const": "rate_limited",
+              "description": "The agent hit a usage limit; the dialog says when it resets.",
+              "type": "string"
+            }
+          ]
+        },
         "ClientWindowTitleReason": {
           "enum": [
             "set",
@@ -8782,6 +9159,49 @@
             "failed"
           ],
           "type": "string"
+        },
+        "Counters": {
+          "description": "A readable copy of the counters, for `orbix otel status`.",
+          "properties": {
+            "dropped": {
+              "description": "Events dropped because the queue was full or export is off.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "failed": {
+              "description": "Batches dropped after their retries, or that could not be posted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "posts": {
+              "description": "Posts attempted, including retries.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "queued": {
+              "description": "Events waiting for the next batch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sent": {
+              "description": "Signal batches a receiver accepted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sent",
+            "failed",
+            "dropped",
+            "posts",
+            "queued"
+          ],
+          "type": "object"
         },
         "DriverCapabilities": {
           "description": "What a tier offers a caller, as `AgentInfo.driver.capabilities` reports it.",
@@ -8916,6 +9336,121 @@
             "native"
           ],
           "type": "string"
+        },
+        "Entry": {
+          "description": "One line of the ledger.",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cost_usd": {
+              "$ref": "#/schemas/success_response/$defs/Usd"
+            },
+            "hash": {
+              "type": "string"
+            },
+            "id": {
+              "description": "`c<seq>`, unique in the file.",
+              "type": "string"
+            },
+            "kind": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "description": "Redacted, at most 200 characters.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prev_hash": {
+              "type": "string"
+            },
+            "seq": {
+              "description": "1-based and consecutive.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "session": {
+              "description": "The agent session a cumulative report was part of.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "session_cost_usd": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/Usd"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The session total a cumulative report carried, after which `cost_usd`\nis the delta over the previous report."
+            },
+            "source": {
+              "$ref": "#/schemas/success_response/$defs/Source"
+            },
+            "task": {
+              "description": "The task the spend belongs to: a team, an orchestrate run id, or a night.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tokens_in": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tokens_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ts": {
+              "description": "Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "seq",
+            "ts",
+            "source",
+            "cost_usd",
+            "prev_hash",
+            "hash"
+          ],
+          "type": "object"
         },
         "ErrorBody": {
           "properties": {
@@ -9957,6 +10492,82 @@
             }
           ]
         },
+        "LedgerGroup": {
+          "description": "One group's totals.",
+          "properties": {
+            "cost_usd": {
+              "$ref": "#/schemas/success_response/$defs/Usd"
+            },
+            "entries": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "description": "The group's key: a task, kind, model, day (`YYYY-MM-DD`), or pane id;\n`none` when the entry names none.",
+              "type": "string"
+            },
+            "tokens_in": {
+              "description": "Tokens over every entry that reported any, so a group of entries without\ntoken counts reads 0 rather than a misleading sum.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tokens_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "key",
+            "entries",
+            "cost_usd",
+            "tokens_in",
+            "tokens_out"
+          ],
+          "type": "object"
+        },
+        "LedgerGroupBy": {
+          "description": "What a summary groups by.",
+          "enum": [
+            "task",
+            "kind",
+            "model",
+            "day",
+            "pane"
+          ],
+          "type": "string"
+        },
+        "LedgerSummary": {
+          "properties": {
+            "by": {
+              "$ref": "#/schemas/success_response/$defs/LedgerGroupBy"
+            },
+            "groups": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/LedgerGroup"
+              },
+              "type": "array"
+            },
+            "since": {
+              "description": "The `since` boundary as RFC 3339, when one was given.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "total": {
+              "$ref": "#/schemas/success_response/$defs/LedgerGroup"
+            }
+          },
+          "required": [
+            "by",
+            "groups",
+            "total"
+          ],
+          "type": "object"
+        },
         "ManagedBy": {
           "description": "Who created a worktree checkout. Kinds other than `user` come from Orbix automation\n(`orchestrate run` workers, night runs) and are the only ones `worktree prune` removes.",
           "enum": [
@@ -10039,14 +10650,23 @@
           "type": "object"
         },
         "OrchestrateStatus": {
-          "enum": [
-            "running",
-            "done",
-            "timed_out",
-            "stopped",
-            "failed"
-          ],
-          "type": "string"
+          "oneOf": [
+            {
+              "enum": [
+                "running",
+                "done",
+                "timed_out",
+                "stopped",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "budget_exceeded",
+              "description": "The run's `--max-cost` was spent: its worker panes were closed and a\n`budget.exceeded` line was journaled.",
+              "type": "string"
+            }
+          ]
         },
         "OrchestrateWorker": {
           "description": "One worker as the live run record sees it.",
@@ -10189,6 +10809,65 @@
           "required": [
             "name",
             "pane_id"
+          ],
+          "type": "object"
+        },
+        "OtelStatus": {
+          "properties": {
+            "counters": {
+              "$ref": "#/schemas/success_response/$defs/Counters"
+            },
+            "curl_version": {
+              "description": "The posting `curl`'s version, when there is one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enabled": {
+              "description": "Whether a background exporter is running; false without a valid `endpoint`.",
+              "type": "boolean"
+            },
+            "endpoint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "export": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Header names with every value replaced by `[redacted]`.",
+              "type": "object"
+            },
+            "protocol": {
+              "type": "string"
+            },
+            "service_name": {
+              "type": "string"
+            },
+            "transport": {
+              "description": "How batches are posted: `curl`, or `curl_missing` when no `curl` is on\nthe server's `PATH` (export is off then). Omitted without an `endpoint`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "protocol",
+            "service_name",
+            "headers",
+            "export",
+            "counters"
           ],
           "type": "object"
         },
@@ -12495,6 +13174,73 @@
             },
             {
               "properties": {
+                "entry": {
+                  "$ref": "#/schemas/success_response/$defs/Entry"
+                },
+                "type": {
+                  "const": "ledger_added",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "entry"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "entries": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/Entry"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "ledger_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "entries"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "summary": {
+                  "$ref": "#/schemas/success_response/$defs/LedgerSummary"
+                },
+                "type": {
+                  "const": "ledger_summary",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "summary"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "status": {
+                  "$ref": "#/schemas/success_response/$defs/OtelStatus"
+                },
+                "type": {
+                  "const": "otel_status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "status"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "slots": {
                   "items": {
                     "$ref": "#/schemas/success_response/$defs/AgentSlotInfo"
@@ -13663,6 +14409,26 @@
           ],
           "type": "object"
         },
+        "Source": {
+          "description": "Where a cost report came from.",
+          "oneOf": [
+            {
+              "const": "hook",
+              "description": "A pane's agent hook, posted with its state report.",
+              "type": "string"
+            },
+            {
+              "const": "driver",
+              "description": "A structured driver reading the agent's own protocol or files.",
+              "type": "string"
+            },
+            {
+              "const": "manual",
+              "description": "`ledger add`, for an agent that reports nothing.",
+              "type": "string"
+            }
+          ]
+        },
         "SplitDirection": {
           "enum": [
             "right",
@@ -13799,6 +14565,14 @@
             "created_at"
           ],
           "type": "object"
+        },
+        "Usd": {
+          "description": "US dollars as a decimal string with at most six fraction digits, like \"0.42\"",
+          "examples": [
+            "0.42"
+          ],
+          "pattern": "^-?[0-9]+(\\.[0-9]{1,6})?$",
+          "type": "string"
         },
         "WorkspaceInfo": {
           "properties": {

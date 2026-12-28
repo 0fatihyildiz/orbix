@@ -688,6 +688,131 @@ fn all_bundled_manifests_parse_and_validate() {
     }
 }
 
+fn screen_input(screen: &str) -> DetectionInput<'_> {
+    DetectionInput {
+        screen,
+        osc_title: "",
+        osc_progress: "",
+    }
+}
+
+// A synthetic usage-limit dialog: the engine reports why the agent is
+// blocked and, when the dialog names a time, when the limit lifts.
+#[test]
+fn rate_limited_rules_report_their_reason_and_the_reset_time_they_name() {
+    with_manifest_dirs("rate-limit", || {
+        write_local_codex(&rules_manifest(
+            r#"
+min_engine_version = 4
+
+[[rules]]
+id = "limit"
+state = "blocked"
+blocked_reason = "rate_limited"
+priority = 10
+line_regex = ["(?i)usage limit reached · limit resets"]
+
+[[rules]]
+id = "ask"
+state = "blocked"
+priority = 5
+contains = ["allow?"]
+
+[[rules]]
+id = "ready"
+state = "idle"
+contains = ["ready"]
+"#,
+        ));
+        let now = time::OffsetDateTime::UNIX_EPOCH
+            .replace_year(2026)
+            .unwrap()
+            .replace_month(time::Month::December)
+            .unwrap()
+            .replace_day(8)
+            .unwrap()
+            .replace_time(time::Time::from_hms(14, 0, 0).unwrap());
+
+        let screen = "Working on it
+Usage limit reached · limit resets 3:00pm
+❯ continue";
+        let detection = detect(Agent::Codex, screen);
+        assert_eq!(detection.state, AgentState::Blocked);
+        assert_eq!(detection.blocked_reason, Some(BlockedReason::RateLimited));
+        let explained = explain(Agent::Codex, screen);
+        assert_eq!(
+            explained
+                .matched_rule
+                .as_ref()
+                .map(|rule| rule.blocked_reason),
+            Some(Some(BlockedReason::RateLimited))
+        );
+        let reset = time::Duration::hours(1);
+        assert_eq!(
+            rate_limit_reset(Agent::Codex, screen_input(screen), now),
+            Some(now + reset),
+            "3:00pm after 14:00 is an hour away"
+        );
+        // A countdown resolves against the same clock.
+        assert_eq!(
+            rate_limit_reset(
+                Agent::Codex,
+                screen_input("Usage limit reached · limit resets in 2h 15m"),
+                now
+            ),
+            Some(now + time::Duration::hours(2) + time::Duration::minutes(15))
+        );
+
+        // Blocked for another reason: blocked, but not rate limited.
+        let asked = detect(Agent::Codex, "allow?");
+        assert_eq!(asked.state, AgentState::Blocked);
+        assert_eq!(asked.blocked_reason, None);
+        assert_eq!(
+            rate_limit_reset(Agent::Codex, screen_input("allow?"), now),
+            None
+        );
+        // Rate limited without a time in the dialog: the reason stands, the
+        // reset does not, and the caller parks for its own bound.
+        let timeless = "Usage limit reached · limit resets soon";
+        assert_eq!(
+            detect(Agent::Codex, timeless).blocked_reason,
+            Some(BlockedReason::RateLimited)
+        );
+        assert_eq!(
+            rate_limit_reset(Agent::Codex, screen_input(timeless), now),
+            None
+        );
+        assert_eq!(detect(Agent::Codex, "ready").blocked_reason, None);
+    });
+}
+
+#[test]
+fn blocked_reason_requires_state_blocked_and_engine_four() {
+    let with = |state: &str, engine: &str| {
+        parse_manifest(&format!(
+            r#"
+id = "codex"
+min_engine_version = {engine}
+
+[[rules]]
+id = "limit"
+state = "{state}"
+blocked_reason = "rate_limited"
+contains = ["limit"]
+"#
+        ))
+    };
+    assert!(with("blocked", "4").is_ok());
+    let wrong_state = with("idle", "4").unwrap_err();
+    assert!(
+        wrong_state.contains("blocked_reason without state"),
+        "{wrong_state}"
+    );
+    let old_engine = with("blocked", "3").unwrap_err();
+    assert!(old_engine.contains("below 4"), "{old_engine}");
+    assert!(with("blocked", "2").is_err());
+}
+
 #[test]
 fn manifest_validation_rejects_unknown_fields_empty_rules_invalid_regions_and_regexes() {
     assert!(parse_manifest(

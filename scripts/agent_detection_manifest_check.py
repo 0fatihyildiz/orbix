@@ -17,6 +17,9 @@ DEFAULT_PUBLISHED_DIR = PROJECT_ROOT / "distribution" / "agent-detection"
 ENGINE_SOURCE = PROJECT_ROOT / "src" / "detect" / "manifest_update.rs"
 
 MANIFEST_KEYS = {"id", "version", "min_engine_version", "updated_at", "aliases", "rules"}
+BLOCKED_REASONS = {"rate_limited"}
+# The engine version that reads `blocked_reason` on a rule (src/detect/manifest.rs).
+BLOCKED_REASON_ENGINE_VERSION = 4
 RULE_KEYS = {
     "id",
     "state",
@@ -26,6 +29,7 @@ RULE_KEYS = {
     "visible_blocker",
     "visible_working",
     "skip_state_update",
+    "blocked_reason",
     "all",
     "any",
     "not",
@@ -151,7 +155,7 @@ def validate_manifest(path: Path, engine_version: int) -> dict:
         raise CheckError(f"{path}: manifest exceeds max rule count {MAX_RULES_PER_MANIFEST}")
     complexity = {"gates": 0, "matchers": 0}
     for index, rule in enumerate(rules):
-        validate_rule(path, index, rule, complexity)
+        validate_rule(path, index, rule, complexity, min_engine)
         region = rule.get("region", "whole_recent")
         if region.startswith("top_non_empty_lines(") and min_engine < 3:
             raise CheckError(
@@ -161,7 +165,13 @@ def validate_manifest(path: Path, engine_version: int) -> dict:
     return manifest
 
 
-def validate_rule(path: Path, index: int, rule: object, complexity: dict[str, int]) -> None:
+def validate_rule(
+    path: Path,
+    index: int,
+    rule: object,
+    complexity: dict[str, int],
+    min_engine: int = BLOCKED_REASON_ENGINE_VERSION,
+) -> None:
     if not isinstance(rule, dict):
         raise CheckError(f"{path}: rule {index} must be a table")
     unknown = sorted(set(rule) - RULE_KEYS)
@@ -183,6 +193,19 @@ def validate_rule(path: Path, index: int, rule: object, complexity: dict[str, in
         and int(count_match.group(1)) > MAX_TOP_REGION_LINE_COUNT
     ):
         raise CheckError(f"{path}: rule {rule_id} has invalid region {region!r}")
+    blocked_reason = rule.get("blocked_reason")
+    if blocked_reason is not None:
+        if blocked_reason not in BLOCKED_REASONS:
+            raise CheckError(
+                f"{path}: rule {rule_id} has invalid blocked_reason {blocked_reason!r}"
+            )
+        if state != "blocked":
+            raise CheckError(f"{path}: rule {rule_id} blocked_reason requires state blocked")
+        if min_engine < BLOCKED_REASON_ENGINE_VERSION:
+            raise CheckError(
+                f"{path}: rule {rule_id} blocked_reason requires min_engine_version "
+                f"{BLOCKED_REASON_ENGINE_VERSION}"
+            )
     if rule.get("skip_state_update"):
         if state != "unknown":
             raise CheckError(f"{path}: rule {rule_id} skip_state_update requires state unknown")

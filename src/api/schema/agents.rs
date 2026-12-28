@@ -592,6 +592,13 @@ pub struct AgentInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_agent: Option<String>,
     pub agent_status: AgentStatus,
+    /// Why the agent is blocked, when a detector or reporter said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<crate::detect::BlockedReason>,
+    /// While rate limited: when the usage limit lifts, RFC 3339. Absent once
+    /// that time has passed or the agent is not rate limited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_at: Option<String>,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub screen_detection_skipped: bool,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]

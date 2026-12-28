@@ -72,6 +72,8 @@ fn pi_report(app: &mut AppState, pane_id: PaneId, state: AgentState, seq: u64) {
         source: "orbix:pi".into(),
         agent_label: "pi".into(),
         state,
+        blocked_reason: None,
+        reset_at_ms: None,
         message: None,
         seq: Some(seq),
         session_ref: Some(pi_session()),

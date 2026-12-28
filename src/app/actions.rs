@@ -1523,6 +1523,8 @@ impl AppState {
                 message,
                 seq,
                 session_ref,
+                blocked_reason,
+                reset_at_ms,
             } => {
                 if crate::agent_resume::is_reserved_native_state_source(&source, &agent_label) {
                     self.update_terminal_state(pane_id, |terminal| {
@@ -1532,19 +1534,34 @@ impl AppState {
                     .collect()
                 } else {
                     self.update_terminal_state(pane_id, |terminal| {
-                        terminal.set_hook_authority_with_session_ref(
+                        let mutation = terminal.set_hook_authority_with_session_ref(
                             source,
                             agent_label,
                             state,
                             message,
                             session_ref,
                             seq,
-                        )
+                        );
+                        // The reason belongs to the state it came with: a later
+                        // report without one is a different kind of block.
+                        terminal.set_blocked_reason(blocked_reason, reset_at_ms);
+                        mutation
                     })
                     .into_iter()
                     .collect()
                 }
             }
+            AppEvent::AgentRateLimited {
+                pane_id,
+                reason,
+                reset_at_ms,
+            } => self
+                .update_terminal_state(pane_id, |terminal| {
+                    terminal.set_blocked_reason(reason, reset_at_ms);
+                    None
+                })
+                .into_iter()
+                .collect(),
             AppEvent::AgentResumeReported {
                 pane_id,
                 source,
@@ -3349,6 +3366,8 @@ mod tests {
                 source: "custom:worker".into(),
                 agent_label: label.into(),
                 state,
+                blocked_reason: None,
+                reset_at_ms: None,
                 message: None,
                 seq: Some(seq),
                 session_ref: None,
@@ -3715,6 +3734,8 @@ mod tests {
             source: "prime-agent".into(),
             agent_label: "prime-agent".into(),
             state: AgentState::Idle,
+            blocked_reason: None,
+            reset_at_ms: None,
             message: None,
             seq: Some(1),
             session_ref: None,
@@ -3783,6 +3804,8 @@ mod tests {
             source: "custom:other".into(),
             agent_label: "other".into(),
             state: AgentState::Working,
+            blocked_reason: None,
+            reset_at_ms: None,
             message: None,
             seq: None,
             session_ref: None,
@@ -3886,6 +3909,8 @@ mod tests {
             source: "orbix:pi".into(),
             agent_label: "pi".into(),
             state: AgentState::Working,
+            blocked_reason: None,
+            reset_at_ms: None,
             message: None,
             seq: Some(1),
             session_ref: None,
@@ -3915,6 +3940,8 @@ mod tests {
             source: "custom:hermes".into(),
             agent_label: "hermes".into(),
             state: AgentState::Blocked,
+            blocked_reason: None,
+            reset_at_ms: None,
             message: None,
             seq: None,
             session_ref: None,
@@ -3953,6 +3980,8 @@ mod tests {
             source: "orbix:codex".into(),
             agent_label: "codex".into(),
             state: AgentState::Working,
+            blocked_reason: None,
+            reset_at_ms: None,
             message: None,
             seq: Some(1),
             session_ref: None,
@@ -4001,6 +4030,8 @@ mod tests {
             source: "orbix:claude".into(),
             agent_label: "claude".into(),
             state: AgentState::Blocked,
+            blocked_reason: None,
+            reset_at_ms: None,
             message: None,
             seq: Some(1),
             session_ref: crate::agent_resume::AgentSessionRef::id("claude-session"),
@@ -4110,6 +4141,8 @@ mod tests {
             source: "orbix:devin".into(),
             agent_label: "devin".into(),
             state: AgentState::Working,
+            blocked_reason: None,
+            reset_at_ms: None,
             message: None,
             seq: Some(1),
             session_ref: crate::agent_resume::AgentSessionRef::id("devin-session"),
@@ -4134,6 +4167,8 @@ mod tests {
             source: "custom:pi".into(),
             agent_label: "pi".into(),
             state: AgentState::Working,
+            blocked_reason: None,
+            reset_at_ms: None,
             message: None,
             seq: Some(20),
             session_ref: crate::agent_resume::AgentSessionRef::path(first_session),
@@ -4146,6 +4181,8 @@ mod tests {
             source: "custom:pi".into(),
             agent_label: "pi".into(),
             state: AgentState::Working,
+            blocked_reason: None,
+            reset_at_ms: None,
             message: None,
             seq: Some(21),
             session_ref: crate::agent_resume::AgentSessionRef::path(second_session),

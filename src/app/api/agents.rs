@@ -190,6 +190,22 @@ impl App {
             Ok(resolved) => resolved,
             Err(err) => return Err(encode_error_body(id, self.agent_target_error_body(err))),
         };
+        // A prompt cannot reach an agent parked at a usage limit; the ETA says
+        // when it can. `agent wait --park-max` parks for it instead.
+        if let Some(agent) = self.agent_info(resolved.ws_idx, resolved.pane_id) {
+            if let Some(reset_at) =
+                crate::api::rate_limited_now(&agent, crate::security::system_unix_ms())
+            {
+                return Err(encode_error(
+                    id,
+                    "agent_rate_limited",
+                    format!(
+                        "agent {} hit its usage limit; it resets at {reset_at}. Wait with `agent wait {} --until idle --park-max DURATION`",
+                        params.target, params.target
+                    ),
+                ));
+            }
+        }
         let Some(terminal_id) = self
             .state
             .workspaces

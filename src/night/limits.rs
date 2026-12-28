@@ -56,7 +56,7 @@ static PART: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*([a-z]+)").ok());
 static CLOCK: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(?:resets?|reset at|try again at|available at|until)\s+(?:on\s+)?(?:at\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?",
+        r"(?i)(?:resets?|reset at|try again at|available at|continuing(?: automatically)? at|until)\s+(?:on\s+)?(?:at\s+)?(?:(?P<weekday>(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*)\s+)?(?:(?P<month>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(?P<year>\d{4}))?,?\s+(?:at\s+)?)?(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?m\.?)?",
     )
     .ok()
 });
@@ -253,9 +253,9 @@ fn offset_of(text: &str) -> Option<time::UtcOffset> {
 /// comes round after `now`, so a weekly window that resets on a Wednesday
 /// reads `Wed 09:00`, not a bare `09:00` that looks like this morning.
 fn parse_clock_capture(c: &regex::Captures<'_>, now: OffsetDateTime) -> Option<OffsetDateTime> {
-    let mut hour: u8 = c[4].parse().ok()?;
-    let minutes: Option<u8> = c.get(5).and_then(|m| m.as_str().parse().ok());
-    let minute = match c.get(6).map(|m| m.as_str().to_ascii_lowercase()) {
+    let mut hour: u8 = c.name("hour")?.as_str().parse().ok()?;
+    let minutes: Option<u8> = c.name("minute").and_then(|m| m.as_str().parse().ok());
+    let minute = match c.name("ampm").map(|m| m.as_str().to_ascii_lowercase()) {
         Some(ampm) if ampm.starts_with('p') && hour < 12 => {
             hour += 12;
             minutes.unwrap_or(0)
@@ -270,18 +270,24 @@ fn parse_clock_capture(c: &regex::Captures<'_>, now: OffsetDateTime) -> Option<O
     };
     let time = Time::from_hms(hour, minute, 0).ok()?;
     let offset = now.offset();
-    let (month, day) = match (c.get(1), c.get(2)) {
+    let (month, day) = match (c.name("month"), c.name("day")) {
         (Some(month), Some(day)) => (Some(month), Some(day)),
         _ => (None, None),
     };
     let Some(month) = month else {
+        // A weekday (`resets Mon 12:00am`, Claude Code's weekly limit) is the
+        // next such day whose time is still ahead.
+        let wanted = c.name("weekday").map(|w| weekday_number(w.as_str()));
         let mut date = Some(now.date());
-        for _ in 0..3 {
-            let candidate = date?.with_time(time).assume_offset(offset);
-            if candidate > now {
+        for _ in 0..8 {
+            let day = date?;
+            let candidate = day.with_time(time).assume_offset(offset);
+            let weekday_matches =
+                wanted.is_none_or(|wanted| day.weekday().number_from_monday() == wanted);
+            if candidate > now && weekday_matches {
                 return Some(candidate);
             }
-            date = date?.next_day();
+            date = day.next_day();
         }
         return None;
     };
@@ -289,7 +295,7 @@ fn parse_clock_capture(c: &regex::Captures<'_>, now: OffsetDateTime) -> Option<O
     let day: u8 = day.and_then(|d| d.as_str().parse().ok())?;
     // Codex writes the year (`Dec 14th, 2026 9:00 AM`); without one, a
     // date that has passed is next year's.
-    let date = match c.get(3) {
+    let date = match c.name("year") {
         Some(year) => Date::from_calendar_date(year.as_str().parse().ok()?, month, day).ok()?,
         None => {
             let this_year = Date::from_calendar_date(now.year(), month, day).ok()?;
@@ -301,6 +307,15 @@ fn parse_clock_capture(c: &regex::Captures<'_>, now: OffsetDateTime) -> Option<O
         }
     };
     Some(date.with_time(time).assume_offset(offset))
+}
+
+/// `mon`..`sun` as `time`'s weekday number, Monday 1.
+fn weekday_number(name: &str) -> u8 {
+    const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    WEEKDAYS
+        .iter()
+        .position(|day| name.to_ascii_lowercase().starts_with(day))
+        .map_or(0, |i| i as u8 + 1)
 }
 
 fn month_number(name: &str) -> Option<u8> {
@@ -442,6 +457,59 @@ mod tests {
         let m = Matcher::new(&["out of juice".to_string(), "  ".to_string()]);
         assert!(m.hit("agent: out of juice", ExitStatus::Failed, 20));
         assert!(!m.hit("all good", ExitStatus::Failed, 20));
+    }
+
+    #[test]
+    fn reset_times_in_the_usage_limit_dialogs_of_claude_code_and_codex_parse() {
+        // Tuesday 2026-12-08, 14:00 local.
+        let now = at(14, 0);
+        // Claude Code, while it waits for a claude.ai limit and when it reports one:
+        // https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset
+        // https://code.claude.com/docs/en/errors#youve-hit-your-session-limit
+        assert_eq!(
+            parse_reset("Usage limit reached · limit resets 3:45pm", now),
+            Some(at(15, 45))
+        );
+        assert_eq!(
+            parse_reset("Continuing automatically at 3:45pm · esc to cancel", now),
+            Some(at(15, 45))
+        );
+        assert_eq!(
+            parse_reset("You've hit your session limit · resets 3:00pm", now),
+            Some(at(15, 0))
+        );
+        assert_eq!(
+            parse_reset(
+                "You’ve hit your weekly limit · resets Mon 12:00am · /usage to see more",
+                now
+            ),
+            Some(at(0, 0) + Duration::days(6)),
+            "the next Monday is 2026-12-14"
+        );
+        // Codex 0.177.1 (agent-signals fact 098) and the 2025 form of its notice.
+        assert_eq!(
+            parse_reset(
+                "■ You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 10:21 PM.",
+                now
+            ),
+            Some(at(22, 21))
+        );
+        assert_eq!(
+            parse_reset("⚠ 5h limit: only <1% left · resets at 22:21", now),
+            Some(at(22, 21))
+        );
+        assert_eq!(
+            parse_reset(
+                "You've hit your usage limit. Upgrade to Pro (https://openai.com/chatgpt/pricing) or try again in 2 hours 15 minutes.",
+                now
+            ),
+            Some(at(16, 15))
+        );
+        // A time that already passed today is tomorrow's.
+        assert_eq!(
+            parse_reset("You've hit your session limit · resets 9am", now),
+            Some(at(9, 0) + Duration::days(1))
+        );
     }
 
     #[test]

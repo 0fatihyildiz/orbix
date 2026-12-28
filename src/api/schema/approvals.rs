@@ -46,6 +46,12 @@ pub struct ApprovalInfo {
     /// How long the agent has been blocked, in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_for_ms: Option<u64>,
+    /// Why the agent is blocked, when known: `rate_limited` for a usage limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<crate::detect::BlockedReason>,
+    /// While rate limited: when the usage limit lifts, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_at: Option<String>,
     /// The keys that answer this kind's dialog, when the catalog knows them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_keys: Option<ApprovalAnswerKeys>,

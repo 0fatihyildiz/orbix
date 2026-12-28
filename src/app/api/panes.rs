@@ -1769,6 +1769,19 @@ impl App {
         let report_is_newer = self
             .pane_terminal(ws_idx, pane_id)
             .is_some_and(|terminal| terminal.hook_report_is_newer(&params.source, params.seq));
+        if params.blocked_reason.is_some()
+            && params.state != Some(crate::api::schema::PaneAgentState::Blocked)
+        {
+            return encode_error(
+                id,
+                "invalid_request",
+                "blocked_reason goes with --state blocked",
+            );
+        }
+        let reset_at_ms = match params.reset_at_ms() {
+            Ok(reset_at_ms) => reset_at_ms,
+            Err(message) => return encode_error(id, "invalid_request", message),
+        };
         let session_ref = crate::agent_resume::session_ref_from_report(
             &params.source,
             &agent_label,
@@ -1783,6 +1796,8 @@ impl App {
                 source: params.source.clone(),
                 agent_label: agent_label.clone(),
                 state: detect_state_from_api(state),
+                blocked_reason: params.blocked_reason,
+                reset_at_ms,
                 message: params.message,
                 seq: params.seq,
             });

@@ -107,6 +107,8 @@ impl App {
                     }
                 };
                 ApprovalInfo {
+                    blocked_reason: agent.blocked_reason,
+                    reset_at: agent.reset_at,
                     blocked_for_ms: self
                         .state
                         .approvals

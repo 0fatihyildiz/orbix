@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::{
     agent_label, manifest_update::ManifestVersion, parse_agent_label, Agent, AgentDetection,
-    AgentState,
+    AgentState, BlockedReason,
 };
 
 pub const DEFAULT_KNOWN_AGENT_IDLE_FALLBACK: &str = "default_known_agent_idle_fallback";
@@ -28,6 +28,7 @@ pub struct DetectionInput<'a> {
 pub struct DetectionExplain {
     pub agent: Option<String>,
     pub state: AgentState,
+    pub blocked_reason: Option<BlockedReason>,
     pub source: Option<ManifestSource>,
     pub matched_rule: Option<MatchedRule>,
     pub screen_detection_skipped: bool,
@@ -96,6 +97,8 @@ pub struct MatchedRule {
     pub priority: i32,
     pub region: String,
     pub state: AgentState,
+    /// Why the rule saw the agent as blocked, when it says.
+    pub blocked_reason: Option<BlockedReason>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +158,9 @@ pub(crate) struct AgentManifest {
 struct ManifestRule {
     id: String,
     state: Option<ManifestState>,
+    /// Why the agent is blocked, for a `blocked` rule that knows.
+    #[serde(default)]
+    blocked_reason: Option<ManifestBlockedReason>,
     #[serde(default)]
     priority: i32,
     #[serde(default = "default_region")]
@@ -211,6 +217,20 @@ struct CompiledGate {
     contains: Vec<String>,
     regex: Vec<Regex>,
     line_regex: Vec<Regex>,
+}
+
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ManifestBlockedReason {
+    RateLimited,
+}
+
+impl From<ManifestBlockedReason> for BlockedReason {
+    fn from(value: ManifestBlockedReason) -> Self {
+        match value {
+            ManifestBlockedReason::RateLimited => Self::RateLimited,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -395,6 +415,7 @@ pub fn explain_for_label(agent_label: &str, screen_content: &str) -> DetectionEx
         return DetectionExplain {
             agent: Some(agent_label.to_string()),
             state: AgentState::Unknown,
+            blocked_reason: None,
             source: None,
             matched_rule: None,
             screen_detection_skipped: false,
@@ -420,12 +441,32 @@ impl DetectionExplain {
     fn into_detection(self) -> AgentDetection {
         AgentDetection {
             state: self.state,
+            blocked_reason: self.blocked_reason,
             skip_state_update: self.skip_state_update,
             visible_idle: self.visible_idle,
             visible_blocker: self.visible_blocker,
             visible_working: self.visible_working,
         }
     }
+}
+
+/// When the usage limit the screen shows lifts, for an agent whose matched
+/// rule says it is rate limited: the reset time the matched rule's region
+/// names (`resets 3:45pm`, `try again in 2 hours 15 minutes`), resolved
+/// against `now`. `None` when the agent is not rate limited or the text names
+/// no time; the caller then parks for its own bound.
+pub fn rate_limit_reset(
+    agent: Agent,
+    input: DetectionInput<'_>,
+    now: time::OffsetDateTime,
+) -> Option<time::OffsetDateTime> {
+    let loaded = load_manifest(agent)?;
+    let explain = evaluate_loaded_manifest(agent, input, loaded, false);
+    let rule = explain.matched_rule?;
+    if rule.blocked_reason != Some(BlockedReason::RateLimited) {
+        return None;
+    }
+    crate::night::limits::parse_reset(region(input, &rule.region), now)
 }
 
 fn evaluate_loaded_manifest(
@@ -482,6 +523,7 @@ fn evaluate_loaded_manifest(
     let skipped_update_reason = rule
         .skip_state_update
         .then(|| format!("matched_rule:{}", rule.id));
+    let blocked_reason = rule.blocked_reason.map(BlockedReason::from);
 
     let remote_update_status = include_update_status
         .then(|| remote_update_status(agent))
@@ -490,12 +532,14 @@ fn evaluate_loaded_manifest(
     DetectionExplain {
         agent: Some(agent_label(agent).to_string()),
         state,
+        blocked_reason,
         source: Some(loaded.source),
         matched_rule: Some(MatchedRule {
             id: rule.id.clone(),
             priority: rule.priority,
             region: region_name,
             state,
+            blocked_reason,
         }),
         screen_detection_skipped: false,
         visible_idle: rule.visible_idle && state == AgentState::Idle,
@@ -552,6 +596,7 @@ fn fallback_explain(
         } else {
             AgentState::Unknown
         },
+        blocked_reason: None,
         source,
         matched_rule: None,
         screen_detection_skipped: false,
@@ -927,6 +972,23 @@ fn validate_manifest(manifest: &AgentManifest) -> Result<(), String> {
     for rule in &manifest.rules {
         if rule.id.trim().is_empty() {
             return Err("manifest rule id must not be empty".to_string());
+        }
+        if rule.blocked_reason.is_some() {
+            if rule.state != Some(ManifestState::Blocked) {
+                return Err(format!(
+                    "rule {} names a blocked_reason without state = \"blocked\"",
+                    rule.id
+                ));
+            }
+            if manifest
+                .min_engine_version
+                .is_none_or(|version| version < BLOCKED_REASON_ENGINE_VERSION)
+            {
+                return Err(format!(
+                    "rule {} uses blocked_reason but min_engine_version is below {}",
+                    rule.id, BLOCKED_REASON_ENGINE_VERSION
+                ));
+            }
         }
         if rule.skip_state_update {
             if rule.state != Some(ManifestState::Unknown) {
@@ -1321,6 +1383,8 @@ fn region_count(spec: &str, name: &str) -> Option<usize> {
 }
 
 const TOP_NON_EMPTY_LINES_ENGINE_VERSION: u32 = 3;
+/// The engine that reads `blocked_reason` on a rule.
+const BLOCKED_REASON_ENGINE_VERSION: u32 = 4;
 const MAX_TOP_REGION_LINE_COUNT: usize = u16::MAX as usize;
 
 fn top_region_count(spec: &str) -> Option<usize> {

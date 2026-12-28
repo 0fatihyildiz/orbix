@@ -340,6 +340,10 @@ async fn publish_codex_prompt_observation(
 #[derive(Debug, Clone, Copy)]
 struct AgentDetectionPublishUpdate {
     state: AgentState,
+    /// Why the screen says the agent is blocked, when it says.
+    blocked_reason: Option<crate::detect::BlockedReason>,
+    /// When the usage limit lifts, for a rate-limited screen that names it.
+    rate_limit_reset_at: Option<time::OffsetDateTime>,
     visible_idle: bool,
     visible_blocker: bool,
     visible_working: bool,
@@ -372,7 +376,7 @@ async fn apply_agent_detection_publish_update(
         *foreground_shell_exit_reported = true;
     }
     publish_state_changed_event(
-        state_events,
+        state_events.clone(),
         pane_id,
         agent,
         update.state,
@@ -382,6 +386,21 @@ async fn apply_agent_detection_publish_update(
         observed_at,
     )
     .await;
+    // The reason follows the state it belongs to (which drops any earlier
+    // reason), with the reset time the screen names resolved against the
+    // clock now; both land in one event drain.
+    if update.blocked_reason.is_some() {
+        state_events
+            .send(AppEvent::AgentRateLimited {
+                pane_id,
+                reason: update.blocked_reason,
+                reset_at_ms: update.rate_limit_reset_at.map(|at| {
+                    u64::try_from(at.unix_timestamp_nanos().div_euclid(1_000_000)).unwrap_or(0)
+                }),
+            })
+            .await
+            .ok();
+    }
 }
 
 const AGENT_MISS_CONFIRMATION_ATTEMPTS: u8 = 6;
@@ -1296,6 +1315,21 @@ fn spawn_basic_detection_task(
                         agent,
                         AgentDetectionPublishUpdate {
                             state: new_state,
+                            blocked_reason: screen_detection.blocked_reason,
+                            rate_limit_reset_at: screen_detection
+                                .blocked_reason
+                                .and(agent)
+                                .and_then(|agent| {
+                                    crate::detect::manifest::rate_limit_reset(
+                                        agent,
+                                        crate::detect::manifest::DetectionInput {
+                                            screen: content,
+                                            osc_title: &osc_title,
+                                            osc_progress: &osc_progress,
+                                        },
+                                        crate::night::clock::local_now(),
+                                    )
+                                }),
                             visible_idle,
                             visible_blocker,
                             visible_working,
@@ -3579,6 +3613,21 @@ impl PaneRuntime {
                                 agent,
                                 AgentDetectionPublishUpdate {
                                     state: new_state,
+                                    blocked_reason: screen_detection.blocked_reason,
+                                    rate_limit_reset_at: screen_detection
+                                        .blocked_reason
+                                        .and(agent)
+                                        .and_then(|agent| {
+                                            crate::detect::manifest::rate_limit_reset(
+                                                agent,
+                                                crate::detect::manifest::DetectionInput {
+                                                    screen: content,
+                                                    osc_title: &osc_title,
+                                                    osc_progress: &osc_progress,
+                                                },
+                                                crate::night::clock::local_now(),
+                                            )
+                                        }),
                                     visible_idle,
                                     visible_blocker,
                                     visible_working,
@@ -7434,6 +7483,7 @@ mod tests {
         let pane_id = PaneId::from_raw(42);
         let detection = crate::detect::AgentDetection {
             state: AgentState::Unknown,
+            blocked_reason: None,
             skip_state_update: false,
             visible_idle: false,
             visible_blocker: false,
@@ -7468,6 +7518,7 @@ mod tests {
         assert!(rx.try_recv().is_err());
         let working = crate::detect::AgentDetection {
             state: AgentState::Working,
+            blocked_reason: None,
             ..detection
         };
         publish_codex_prompt_observation(

@@ -26,10 +26,30 @@ pub struct ProgramStatus {
     pub agent: Option<Agent>,
 }
 
+/// Why a detector saw an agent as blocked, when the matched rule says.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockedReason {
+    /// The agent hit a usage limit; the dialog says when it resets.
+    RateLimited,
+}
+
 /// Screen-derived agent state plus confidence metadata used for source arbitration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentDetection {
     pub state: AgentState,
+    /// Set by a rule that names why the agent is blocked; `None` otherwise.
+    pub blocked_reason: Option<BlockedReason>,
     /// True when the current screen is an agent-owned viewer that shows
     /// transcript/history instead of the live prompt state.
     pub skip_state_update: bool,
@@ -392,6 +412,7 @@ pub fn detect_agent_with_osc(
     let Some(agent) = agent else {
         return AgentDetection {
             state: AgentState::Unknown,
+            blocked_reason: None,
             skip_state_update: false,
             visible_idle: false,
             visible_blocker: false,

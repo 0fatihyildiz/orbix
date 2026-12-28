@@ -1,7 +1,7 @@
 id = "codex"
-version = "2026.10.11.1"
-min_engine_version = 3
-updated_at = "2026-10-11T00:00:00Z"
+version = "2026.12.28.1"
+min_engine_version = 4
+updated_at = "2026-12-28T00:00:00Z"
 
 [[rules]]
 id = "osc_title_blocked"
@@ -87,6 +87,24 @@ any = [
   { contains = ["allow command?"] },
   { contains = ["All Results", "Filesystem Only", "Plugins"] },
 ]
+
+[[rules]]
+id = "usage_limit_hit"
+state = "blocked"
+blocked_reason = "rate_limited"
+priority = 940
+region = "before_current_prompt_marker"
+visible_blocker = true
+# Codex 0.177.1 ends the turn with a red line above the composer (agent-signals
+# fact 098, measured 2026-12-11):
+#   ■ You’ve hit your usage limit. Upgrade to Pro (…), visit … or try again at 10:21 PM.
+#   ⚠ 5h limit: only <1% left · resets at 22:21
+# The 2025 form of the notice carries a countdown instead:
+#   You've hit your usage limit. Upgrade to Pro (…) or try again in 2 hours 15 minutes.
+# https://xsavikx.github.io/agent-signals/facts/098-codex-shows-its-usage-limit-screen-for-a-usage-limit-reached-429.html
+# A prompt submitted after the notice makes it stale history.
+line_regex = ['(?i)^[ \t]*■?\s*you[\x{27}\x{2019}]ve hit your usage limit\b']
+not = [{ regex = ['(?ms)hit your usage limit.*^› '] }]
 
 [[rules]]
 id = "weak_blocker"

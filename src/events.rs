@@ -138,6 +138,19 @@ pub enum AppEvent {
         message: Option<String>,
         seq: Option<u64>,
         session_ref: Option<crate::agent_resume::AgentSessionRef>,
+        /// Why the reporter saw the agent as blocked, with when a usage limit
+        /// lifts; a report without a reason clears both.
+        blocked_reason: Option<crate::detect::BlockedReason>,
+        reset_at_ms: Option<u64>,
+    },
+    /// Screen detection saw an agent blocked for a named reason (a usage
+    /// limit), with when it lifts; `reason: None` clears a previous one.
+    /// Published before the state change it belongs to, so a reader that sees
+    /// the state also sees the reason.
+    AgentRateLimited {
+        pane_id: PaneId,
+        reason: Option<crate::detect::BlockedReason>,
+        reset_at_ms: Option<u64>,
     },
     /// Agent session identity was reported without state authority.
     AgentSessionReported {

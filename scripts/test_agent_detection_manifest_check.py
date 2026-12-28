@@ -231,6 +231,40 @@ class AgentDetectionManifestCheckTests(unittest.TestCase):
             with self.assertRaisesRegex(check.CheckError, "requires min_engine_version 3"):
                 check.load_manifest_dir(bundled, engine_version=3)
 
+    def test_blocked_reason_requires_state_blocked_and_engine_four(self):
+        rule = {
+            "id": "limit",
+            "state": "blocked",
+            "blocked_reason": "rate_limited",
+            "contains": ["usage limit"],
+        }
+        complexity = {"gates": 0, "matchers": 0}
+        check.validate_rule(Path("test.toml"), 0, rule, complexity, min_engine=4)
+        with self.assertRaisesRegex(check.CheckError, "blocked_reason requires min_engine_version 4"):
+            check.validate_rule(Path("test.toml"), 0, rule, complexity, min_engine=3)
+        with self.assertRaisesRegex(check.CheckError, "blocked_reason requires state blocked"):
+            check.validate_rule(
+                Path("test.toml"), 0, {**rule, "state": "idle"}, complexity, min_engine=4
+            )
+        with self.assertRaisesRegex(check.CheckError, "invalid blocked_reason"):
+            check.validate_rule(
+                Path("test.toml"),
+                0,
+                {**rule, "blocked_reason": "quota"},
+                complexity,
+                min_engine=4,
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            bundled = Path(tmp) / "bundled"
+            bundled.mkdir()
+            content = manifest("codex", "2026.06.10.1").replace(
+                'state = "idle"',
+                'state = "blocked"\nblocked_reason = "rate_limited"',
+            )
+            (bundled / "codex.toml").write_text(content)
+            with self.assertRaisesRegex(check.CheckError, "requires min_engine_version 4"):
+                check.load_manifest_dir(bundled, engine_version=4)
+
     def test_top_non_empty_lines_requires_canonical_positive_bounded_count(self):
         base_rule = {
             "id": "test",

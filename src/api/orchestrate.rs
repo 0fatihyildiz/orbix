@@ -446,7 +446,17 @@ fn execute(
         .flatten()
         .unwrap_or(AgentDelivery::Queued);
         match wait_turn(
-            request_id, run_id, index, worker, task_id, delivery, deadline, api_tx,
+            request_id,
+            run_id,
+            index,
+            worker,
+            task_id,
+            delivery,
+            deadline,
+            params
+                .park_max_ms
+                .unwrap_or(super::wait::DEFAULT_PARK_MAX_MS),
+            api_tx,
         ) {
             Ok(status) => {
                 with_run(run_id, |run| {
@@ -778,6 +788,13 @@ fn wait_ready(
 }
 
 /// Tracks one worker from task injection to its next settled state.
+/// Parks a run makes for one worker before it gives up on the worker. Claude
+/// Code itself stops after three automatic continuations through usage limits
+/// (https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset).
+const MAX_PARKS_PER_WORKER: usize = 3;
+/// Polls after a park before a still-blocked worker counts as blocked again.
+const AFTER_RESET_POLLS: usize = 20;
+
 fn wait_turn(
     request_id: &str,
     run_id: &str,
@@ -786,6 +803,7 @@ fn wait_turn(
     task_id: &str,
     delivery: AgentDelivery,
     deadline: Option<Instant>,
+    park_max_ms: u64,
     api_tx: &ApiRequestSender,
 ) -> Result<AgentStatus, ErrorBody> {
     let pane_id = with_run(run_id, |run| {
@@ -795,6 +813,7 @@ fn wait_turn(
     .unwrap_or_default();
     let mut injected_at: Option<(Instant, u64)> = None;
     let mut activity_seen = false;
+    let mut parks = 0_usize;
     loop {
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(error_body(
@@ -802,7 +821,54 @@ fn wait_turn(
                 format!("timed out waiting for worker {} to settle", worker.name),
             ));
         }
-        let agent = agent_get(request_id, &worker.name, api_tx)?;
+        let mut agent = agent_get(request_id, &worker.name, api_tx)?;
+        // A usage limit is a wait, not the end of the worker's task: park until
+        // it lifts (bounded), then follow the turn the agent continues by
+        // itself; the task it was given is never sent again.
+        if let Some(park) =
+            super::wait::park_duration(&agent, &[], park_max_ms, crate::security::system_unix_ms())
+        {
+            if parks >= MAX_PARKS_PER_WORKER {
+                return Ok(AgentStatus::Blocked);
+            }
+            parks += 1;
+            if let Some(deadline) = deadline.filter(|deadline| *deadline - Instant::now() <= park) {
+                std::thread::sleep(deadline - Instant::now());
+                return Err(error_body(
+                    "timeout",
+                    format!("timed out waiting for worker {} to settle", worker.name),
+                ));
+            }
+            let started = Instant::now();
+            while started.elapsed() < park {
+                if run_status(run_id) != Some(OrchestrateStatus::Running) {
+                    return Ok(AgentStatus::Blocked);
+                }
+                std::thread::sleep(POLL_INTERVAL.min(park - started.elapsed()));
+            }
+            // The agent may still be showing the dialog for a moment after the
+            // reset; give it a short while to move on before deciding.
+            for _ in 0..AFTER_RESET_POLLS {
+                agent = agent_get(request_id, &worker.name, api_tx)?;
+                if agent.agent_status != AgentStatus::Blocked {
+                    break;
+                }
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            match agent.agent_status {
+                // The agent continued by itself; track that turn.
+                AgentStatus::Working => {
+                    injected_at = Some((Instant::now(), agent.state_change_seq));
+                    activity_seen = true;
+                }
+                // Still blocked: the next pass decides whether to park again.
+                AgentStatus::Blocked => {}
+                // The agent finished its turn once the limit lifted.
+                status => return Ok(status),
+            }
+            std::thread::sleep(POLL_INTERVAL);
+            continue;
+        }
         let Some((injected_time, injection_seq)) = injected_at else {
             if agent.agent_status == AgentStatus::Blocked {
                 // Blocked agents never accept queued input; the task stays in the inbox.
