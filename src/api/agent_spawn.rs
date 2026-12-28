@@ -393,6 +393,16 @@ pub(super) fn start_agent_in_pane(
     team: Option<String>,
     api_tx: &ApiRequestSender,
 ) -> Result<StartedAgent, String> {
+    // A worktree worker's start names no pane: it starts in the checkout's root
+    // pane this caller was handed.
+    let params = if params.pane_id.is_empty() {
+        AgentStartParams {
+            pane_id: pane.pane_id.clone(),
+            ..params
+        }
+    } else {
+        params
+    };
     let ResponseResult::AgentStarted {
         agent,
         argv,
