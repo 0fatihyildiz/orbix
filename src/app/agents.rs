@@ -1762,4 +1762,65 @@ mod tests {
         assert_eq!(terminal.isolated_launch_level, None, "nothing ran isolated");
         assert!(terminal.isolation_container.is_none());
     }
+
+    /// `agent start --isolation agent-sandbox` refuses an argument that would switch
+    /// the vendor's sandbox off, in every form the vendor's parser accepts, before a
+    /// line is typed; the answer is `invalid_agent_argument`.
+    #[tokio::test]
+    async fn agent_start_refuses_a_sandbox_switch_in_every_form_it_is_written() {
+        use crate::api::schema::{IsolationLevel, IsolationRequest};
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
+        let root = app.state.workspaces[0].tabs[0].root_pane;
+        let cases: [(&str, &[&str]); 6] = [
+            ("codex", &["-c", "sandbox_mode=danger-full-access"]),
+            ("codex", &["--sandbox=danger-full-access"]),
+            ("codex", &["--config", "approval_policy=never"]),
+            ("codex", &["--profile=yolo"]),
+            ("claude", &["--settings={\"sandbox\":{\"enabled\":false}}"]),
+            ("claude", &["resume", "sess-1", "--settings", "{}"]),
+        ];
+        for (kind, args) in cases {
+            let mut params = start_params(&pane_id, kind, None, args);
+            params.isolation = IsolationRequest::AgentSandbox;
+            match app.start_agent(params) {
+                Err(AgentStartError::Isolation(failure)) => {
+                    assert_eq!(failure.code(), "invalid_agent_argument", "{kind} {args:?}");
+                    let refusal = failure.refusal();
+                    assert_eq!(refusal.level, IsolationLevel::AgentSandbox);
+                    assert!(
+                        refusal.reason.contains(args[0]),
+                        "{kind} {args:?}: {}",
+                        refusal.reason
+                    );
+                }
+                Err(other) => panic!(
+                    "{kind} {args:?} was refused as: {}",
+                    app.agent_start_error_body(other).message
+                ),
+                Ok(started) => panic!("{kind} {args:?} was started: {:?}", started.argv),
+            }
+        }
+        // Nothing reached the pane: it keeps no agent and no isolation.
+        let terminal = app
+            .state
+            .terminals
+            .get(
+                &app.state.workspaces[0].tabs[0].panes[&root]
+                    .attached_terminal_id
+                    .clone(),
+            )
+            .unwrap();
+        assert!(terminal.agent_name.is_none());
+        assert_eq!(terminal.isolated_launch_level, None);
+        // The same arguments go through when the caller drops the sandbox instead.
+        let mut params = start_params(&pane_id, "codex", None, &["-c", "model=x"]);
+        params.isolation = IsolationRequest::None;
+        let started = app.start_agent(params).unwrap_or_else(|err| {
+            panic!(
+                "the vendor's own flags are the caller's: {}",
+                app.agent_start_error_body(err).message
+            )
+        });
+        assert_eq!(started.argv, ["codex", "-c", "model=x"]);
+    }
 }

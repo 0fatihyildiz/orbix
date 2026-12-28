@@ -378,11 +378,16 @@ pub(crate) fn agent_sandbox(kind: Agent) -> Option<AgentSandbox> {
 }
 
 /// Arguments a caller may not combine with `--isolation agent-sandbox`: each one would
-/// switch the vendor's sandbox off or weaken it after Orbix switched it on.
+/// switch the vendor's sandbox off or weaken it after Orbix switched it on. A flag
+/// counts in every form it takes a value: as `--flag value`, `--flag=value`, and for a
+/// short flag with the value attached (`-sdanger-full-access`). Codex's `-c`,
+/// `--config`, and `--profile` carry sandbox and approval settings inside them, so
+/// they are refused whole rather than parsed.
 pub(crate) fn sandbox_conflicting_arg(kind: Agent, arg: &str) -> bool {
+    let flag = flag_name(arg);
     match kind {
         Agent::Codex => matches!(
-            arg,
+            flag,
             "--dangerously-bypass-approvals-and-sandbox"
                 | "--yolo"
                 | "--full-auto"
@@ -390,10 +395,27 @@ pub(crate) fn sandbox_conflicting_arg(kind: Agent, arg: &str) -> bool {
                 | "-s"
                 | "--ask-for-approval"
                 | "-a"
+                | "-c"
+                | "--config"
+                | "--profile"
         ),
-        Agent::Claude => matches!(arg, "--settings" | "--dangerously-skip-permissions"),
+        Agent::Claude => matches!(flag, "--settings" | "--dangerously-skip-permissions"),
         _ => false,
     }
+}
+
+/// The flag an argument names: the part before `=`, or the short flag when the value
+/// is written right after it.
+fn flag_name(arg: &str) -> &str {
+    if let Some((flag, _)) = arg.split_once('=') {
+        return flag;
+    }
+    for short in ["-s", "-a", "-c"] {
+        if arg.starts_with(short) && arg.len() > short.len() {
+            return &arg[..short.len()];
+        }
+    }
+    arg
 }
 
 /// Whether `level` can be provided for `kind` on this host, and if not, why.
@@ -1163,6 +1185,69 @@ mod tests {
         assert_eq!(status.container_image.as_deref(), Some("orbix-agent:1"));
         assert_eq!(status.container_runtime.as_deref(), Some("docker"));
         assert_eq!(status.microvm_command, None);
+    }
+
+    #[test]
+    fn a_conflicting_flag_counts_in_every_form_it_takes_a_value() {
+        use crate::detect::Agent;
+        // `--flag=value` is the same flag as `--flag value`.
+        for arg in [
+            "--settings",
+            "--settings={\"sandbox\":{\"enabled\":false}}",
+            "--dangerously-skip-permissions",
+        ] {
+            assert!(
+                sandbox_conflicting_arg(Agent::Claude, arg),
+                "{arg:?} switches Claude Code's sandbox off"
+            );
+        }
+        for arg in [
+            "--sandbox=danger-full-access",
+            "-s",
+            "-sdanger-full-access",
+            "--ask-for-approval=never",
+            "-a",
+            "-anever",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--yolo",
+            "--full-auto",
+            // Codex's config overrides and profiles carry sandbox and approval
+            // settings, so they are refused whole.
+            "-c",
+            "-c=sandbox_mode=danger-full-access",
+            "-csandbox_mode=danger-full-access",
+            "--config",
+            "--config=approval_policy=never",
+            "--profile",
+            "--profile=yolo",
+        ] {
+            assert!(
+                sandbox_conflicting_arg(Agent::Codex, arg),
+                "{arg:?} weakens Codex's sandbox"
+            );
+        }
+        // Everything else is the caller's to pass.
+        for arg in [
+            "--model",
+            "--model=opus",
+            "resume",
+            "sess-1",
+            "--verbose",
+            "--sandbox-policy", // not `--sandbox`
+            "-p",
+        ] {
+            assert!(
+                !sandbox_conflicting_arg(Agent::Codex, arg),
+                "{arg:?} is an ordinary Codex argument"
+            );
+            assert!(
+                !sandbox_conflicting_arg(Agent::Claude, arg),
+                "{arg:?} is an ordinary Claude Code argument"
+            );
+        }
+        assert_eq!(flag_name("--settings={}"), "--settings");
+        assert_eq!(flag_name("-anever"), "-a");
+        assert_eq!(flag_name("resume"), "resume");
     }
 
     #[test]
