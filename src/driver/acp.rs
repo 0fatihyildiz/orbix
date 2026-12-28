@@ -94,18 +94,30 @@ impl AcpBackend {
         Some(self.pending.remove(index).1)
     }
 
-    fn open_session(&mut self, out: &mut Vec<String>) {
-        let id = self.allocate(Pending::Session);
-        let params = match &self.resume {
-            Some(session_id) if self.capabilities.is_some_and(|caps| caps.load_session) => {
-                json!({ "sessionId": session_id, "cwd": self.cwd, "mcpServers": [] })
+    /// Opens the session: the saved one when the adapter can load it, else a
+    /// new one. An adapter that cannot load the session the bridge was asked
+    /// to resume fails the launch instead of opening a fresh one under the
+    /// same pane, which would silently replace the saved session id.
+    fn open_session(&mut self, out: &mut Vec<String>, events: &mut Vec<AgentEvent>) {
+        let load = match &self.resume {
+            Some(session_id) if self.resume_supported() => {
+                Some(json!({ "sessionId": session_id, "cwd": self.cwd, "mcpServers": [] }))
             }
-            _ => json!({ "cwd": self.cwd, "mcpServers": [] }),
+            Some(session_id) => {
+                events.push(AgentEvent::Failed {
+                    code: "resume_unsupported",
+                    message: format!(
+                        "the adapter cannot load session {session_id}: it does not advertise loadSession, so the agent must be started afresh"
+                    ),
+                });
+                return;
+            }
+            None => None,
         };
-        let method = if params.get("sessionId").is_some() {
-            "session/load"
-        } else {
-            "session/new"
+        let id = self.allocate(Pending::Session);
+        let (method, params) = match load {
+            Some(params) => ("session/load", params),
+            None => ("session/new", json!({ "cwd": self.cwd, "mcpServers": [] })),
         };
         out.push(request(id, method, params));
     }
@@ -473,7 +485,7 @@ impl AcpBackend {
                 .unwrap_or(false),
         });
         self.phase = Phase::OpeningSession;
-        self.open_session(out);
+        self.open_session(out, events);
     }
 }
 
@@ -576,15 +588,23 @@ mod tests {
         assert!(out[0].contains(r#""method":"session/load""#));
         assert!(out[0].contains(r#""sessionId":"old-session""#));
 
-        // Without the capability the bridge starts a new session instead.
+        // Without the capability the launch fails instead of opening a new
+        // session that would replace the saved id.
         let mut backend = AcpBackend::new("/work".into(), Some("old-session".into()));
         let mut out = Vec::new();
         backend.start(&mut out);
-        let (out, _) = drive(
+        let (out, events) = drive(
             &mut backend,
             r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}"#,
         );
-        assert!(out[0].contains(r#""method":"session/new""#));
+        assert!(out.is_empty(), "no session request: {out:?}");
+        assert_eq!(
+            events,
+            vec![AgentEvent::Failed {
+                code: "resume_unsupported",
+                message: "the adapter cannot load session old-session: it does not advertise loadSession, so the agent must be started afresh".into()
+            }]
+        );
         assert!(!backend.resume_supported());
     }
 
