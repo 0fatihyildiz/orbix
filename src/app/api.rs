@@ -115,6 +115,23 @@ impl App {
             }
             ev => ev,
         };
+        // What a structured driver reports it spent is ledger input, like a
+        // hook's cost report; the state update below still records it.
+        if let AppEvent::DriverEvent {
+            pane_id,
+            terminal_id,
+            event: crate::driver::DriverEvent::Cost(cost),
+        } = &ev
+        {
+            let ws_idx = self
+                .state
+                .workspaces
+                .iter()
+                .position(|ws| ws.terminal_id(*pane_id) == Some(terminal_id));
+            if let Some(ws_idx) = ws_idx {
+                self.record_driver_cost(ws_idx, *pane_id, cost);
+            }
+        }
         if matches!(
             &ev,
             AppEvent::TerminalBell { .. } | AppEvent::ClipboardWrite { .. }

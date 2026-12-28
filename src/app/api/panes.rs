@@ -1835,14 +1835,70 @@ impl App {
             .pane_terminal(ws_idx, pane_id)
             .and_then(|terminal| terminal.agent_team.clone());
         let task = crate::ledger::budget::task_for_pane(&public_pane_id).or(team);
-        let Some(draft) = self
-            .security
-            .ledger()
-            .hook_draft(&public_pane_id, &report, task, None)
-        else {
+        let Some(draft) = self.security.ledger().report_draft(
+            crate::ledger::Source::Hook,
+            &public_pane_id,
+            &report,
+            task,
+            None,
+        ) else {
             return;
         };
         if let Some(recorded) = self.security.record_cost(draft) {
+            self.stop_budgets(&recorded.breaches);
+        }
+    }
+
+    /// Writes what a pane's structured driver reported the agent spent: the
+    /// session's running total, so the ledger keeps the delta over its previous
+    /// report, under the `driver` source and the task that budgets the pane.
+    pub(super) fn record_driver_cost(
+        &mut self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        cost: &crate::api::schema::DriverCost,
+    ) {
+        if cost.usd.is_none() && cost.tokens_in.is_none() && cost.tokens_out.is_none() {
+            return;
+        }
+        let Some(public_pane_id) = self.public_pane_id(ws_idx, pane_id) else {
+            return;
+        };
+        let Some(terminal) = self.pane_terminal(ws_idx, pane_id) else {
+            return;
+        };
+        let team = terminal.agent_team.clone();
+        // Dollars arrive as a float; the ledger keeps exact micro-dollars.
+        let usd = cost
+            .usd
+            .and_then(|usd| crate::ledger::Usd::parse(&format!("{usd:.6}")).ok())
+            .unwrap_or_default();
+        let report = crate::ledger::Report {
+            agent: terminal
+                .effective_agent_label()
+                .unwrap_or_default()
+                .to_owned(),
+            model: cost.model.clone(),
+            // The session totals are keyed per session; a driver that reported
+            // no id yet is one session of its own pane.
+            session: Some(
+                terminal
+                    .driver_info()
+                    .and_then(|driver| driver.session_id)
+                    .unwrap_or_else(|| public_pane_id.clone()),
+            ),
+            increment: None,
+            session_total: Some(crate::ledger::CostSoFar {
+                cost: usd,
+                tokens_in: cost.tokens_in.unwrap_or_default(),
+                tokens_out: cost.tokens_out.unwrap_or_default(),
+            }),
+        };
+        if let Some(recorded) = self.security.record_driver_cost(
+            &public_pane_id,
+            &report,
+            crate::ledger::budget::task_for_pane(&public_pane_id).or(team),
+        ) {
             self.stop_budgets(&recorded.breaches);
         }
     }

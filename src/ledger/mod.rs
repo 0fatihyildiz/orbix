@@ -239,28 +239,6 @@ pub(crate) struct CostSoFar {
     pub tokens_out: u64,
 }
 
-/// The cost a structured driver reads from an agent's own protocol or files:
-/// `cost { usd, tokens_in, tokens_out, model }`. There is no producer yet
-/// besides tests; [`crate::Security::record_driver_cost`] is the input.
-#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-// No producer until the structured drivers land; tests are the only caller now.
-#[allow(dead_code)]
-pub(crate) struct DriverCost {
-    pub usd: Usd,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens_in: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens_out: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-}
-
 /// An entry as hashed: everything on the line except `hash`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct EntryBody {
@@ -406,17 +384,18 @@ impl Ledger {
         }
     }
 
-    /// The entry a hook report adds, or `None` when the session's total has not
-    /// moved since its previous report.
-    pub(crate) fn hook_draft(
+    /// The entry a cost report adds, from a hook or a structured driver, or
+    /// `None` when the session's total has not moved since its previous report.
+    pub(crate) fn report_draft(
         &self,
+        source: Source,
         pane_id: &str,
         report: &Report,
         task: Option<String>,
         note: Option<String>,
     ) -> Option<Draft> {
         let mut draft = Draft {
-            source: Source::Hook,
+            source,
             pane_id: Some(pane_id.to_owned()),
             agent: Some(report.agent.clone()),
             kind: Some(report.agent.clone()),

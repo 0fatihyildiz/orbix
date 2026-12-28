@@ -105,16 +105,19 @@ impl Security {
         crate::ledger::budget::record(&self.ledger, &self.audit, draft)
     }
 
-    /// A structured driver's cost report for `pane_id`: the `driver` ledger
-    /// source. Charges budgets like any other entry.
-    // No producer until the structured drivers land; tests are the only caller now.
-    #[allow(dead_code)]
+    /// A structured driver's cost report for `pane_id`, the session's running
+    /// total: the `driver` ledger source records the delta over the previous
+    /// report. Charges budgets like any other entry.
     pub(crate) fn record_driver_cost(
         &self,
-        pane_id: Option<String>,
-        cost: &crate::ledger::DriverCost,
+        pane_id: &str,
+        report: &crate::ledger::Report,
+        task: Option<String>,
     ) -> Option<crate::ledger::budget::Recorded> {
-        self.record_cost(crate::ledger::budget::driver_draft(pane_id, cost))
+        let draft =
+            self.ledger
+                .report_draft(crate::ledger::Source::Driver, pane_id, report, task, None)?;
+        self.record_cost(draft)
     }
 
     pub(crate) fn registry(&self) -> &grants::GrantRegistry {

@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Draft, Entry, Ledger, Source, Usd};
+use super::{Draft, Entry, Ledger, Usd};
 use crate::security::audit::{Actor, AuditJournal, Outcome};
 
 /// The journal method of a budget breach.
@@ -258,30 +258,10 @@ pub(crate) fn stop(breaches: &[Breach], mut close: impl FnMut(&str, &str)) {
     }
 }
 
-/// A driver's cost report as a ledger draft.
-// No producer until the structured drivers land; tests are the only caller now.
-#[allow(dead_code)]
-pub(crate) fn driver_draft(pane_id: Option<String>, cost: &super::DriverCost) -> Draft {
-    Draft {
-        source: Source::Driver,
-        pane_id,
-        agent: cost.agent.clone(),
-        kind: cost.agent.clone(),
-        model: cost.model.clone(),
-        task: cost.task.clone(),
-        cost: cost.usd,
-        tokens_in: cost.tokens_in.unwrap_or_default(),
-        tokens_out: cost.tokens_out.unwrap_or_default(),
-        session: None,
-        session_cost: None,
-        note: cost.note.clone(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::{CostSoFar, Report};
+    use crate::ledger::{CostSoFar, Report, Source};
 
     fn draft(pane: &str, task: Option<&str>, cost: &str) -> Draft {
         Draft {
@@ -427,7 +407,7 @@ mod tests {
             }),
         };
         let draft = ledger
-            .hook_draft("w7:p7", &report("1.50", 1_000), None, None)
+            .report_draft(Source::Hook, "w7:p7", &report("1.50", 1_000), None, None)
             .unwrap();
         assert_eq!(draft.cost.to_decimal(), "1.5");
         assert!(record_into(&ledger, &audit, draft)
@@ -435,15 +415,15 @@ mod tests {
             .breaches
             .is_empty());
         let draft = ledger
-            .hook_draft("w7:p7", &report("2.10", 1_400), None, None)
+            .report_draft(Source::Hook, "w7:p7", &report("2.10", 1_400), None, None)
             .unwrap();
         assert_eq!(draft.cost.to_decimal(), "0.6");
         assert_eq!(draft.tokens_in, 400);
         record_into(&ledger, &audit, draft).unwrap();
-        let draft = ledger.hook_draft("w7:p7", &report("2.10", 1_400), None, None);
+        let draft = ledger.report_draft(Source::Hook, "w7:p7", &report("2.10", 1_400), None, None);
         assert!(draft.is_none(), "a total that did not move adds no entry");
         let draft = ledger
-            .hook_draft("w7:p7", &report("0.30", 200), None, None)
+            .report_draft(Source::Hook, "w7:p7", &report("0.30", 200), None, None)
             .unwrap();
         assert_eq!(
             draft.cost.to_decimal(),
@@ -454,7 +434,7 @@ mod tests {
         // A fresh ledger finds the last total in the file, so the delta survives a restart.
         let restarted = Ledger::open(dir.join("ledger.jsonl"));
         let draft = restarted
-            .hook_draft("w7:p7", &report("0.45", 300), None, None)
+            .report_draft(Source::Hook, "w7:p7", &report("0.45", 300), None, None)
             .unwrap();
         assert_eq!(draft.cost.to_decimal(), "0.15");
         let entries = super::super::read(&dir.join("ledger.jsonl")).unwrap();

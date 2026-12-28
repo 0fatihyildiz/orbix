@@ -190,23 +190,40 @@ fn notes_are_capped_and_schema_names_the_decimal_string() {
 fn a_driver_cost_report_is_recorded_through_security() {
     let dir = dir("driver");
     let security = crate::security::Security::open(dir.clone());
-    // The wire shape a driver hands over: cost { usd, tokens_in, tokens_out, model }.
-    let cost: DriverCost = serde_json::from_value(serde_json::json!({
-        "usd": "0.07", "tokens_in": 1200, "tokens_out": 300, "model": "gpt-5.1",
-        "agent": "codex", "task": "r7"
-    }))
-    .unwrap();
-    assert_eq!(cost.usd.to_decimal(), "0.07");
+    // What the driver reported is the session's running total: the ledger keeps
+    // the delta over the previous report of the same session.
+    let total = |usd: &str, tokens: u64| Report {
+        agent: "codex".into(),
+        model: Some("gpt-5.1".into()),
+        session: Some("s-7".into()),
+        increment: None,
+        session_total: Some(CostSoFar {
+            cost: Usd::parse(usd).unwrap(),
+            tokens_in: tokens,
+            tokens_out: tokens / 4,
+        }),
+    };
     let recorded = security
-        .record_driver_cost(Some("w1:p2".into()), &cost)
+        .record_driver_cost("w1:p2", &total("0.07", 1_200), Some("r7".into()))
         .unwrap();
     assert!(recorded.breaches.is_empty());
     assert_eq!(recorded.entry.body.source, Source::Driver);
     assert_eq!(recorded.entry.body.kind.as_deref(), Some("codex"));
     assert_eq!(recorded.entry.body.tokens_in, Some(1_200));
+    let recorded = security
+        .record_driver_cost("w1:p2", &total("0.10", 1_700), Some("r7".into()))
+        .unwrap();
+    assert_eq!(
+        recorded.entry.body.cost_usd.to_decimal(),
+        "0.03",
+        "the delta"
+    );
+    assert_eq!(recorded.entry.body.tokens_in, Some(500));
     let entries = read(&dir.join(LEDGER_FILE_NAME)).unwrap();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].body.task.as_deref(), Some("r7"));
+    assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .all(|entry| entry.body.task.as_deref() == Some("r7")));
     assert!(verify(&dir.join(LEDGER_FILE_NAME))
         .unwrap()
         .broken

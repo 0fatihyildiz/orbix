@@ -6,7 +6,7 @@
 use super::fake_pi::{session_file, stop_server};
 use super::harness::*;
 
-fn adapters(base: &Path) -> (PathBuf, PathBuf) {
+pub(super) fn adapters(base: &Path) -> (PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
 
     let bin = base.join("bin");
@@ -27,7 +27,7 @@ fn adapters(base: &Path) -> (PathBuf, PathBuf) {
     (bin, home)
 }
 
-fn spawn_driver_server(
+pub(super) fn spawn_driver_server(
     config_home: &Path,
     runtime_dir: &Path,
     socket_path: &Path,
@@ -541,6 +541,69 @@ fn agent_start_defaults_to_the_terminal_and_takes_the_flag() {
     assert_eq!(
         started["result"]["agent"]["driver"]["tier"], "acp",
         "{started}"
+    );
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
+fn a_drivers_usage_report_lands_in_the_ledger() {
+    let base = unique_test_dir();
+    let (bin, home) = adapters(&base);
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    let orbix = spawn_driver_server(&config_home, &runtime_dir, &socket_path, &bin, &home, &[]);
+    run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let spawned = spawn_worker(&socket_path, &[]);
+    assert_eq!(spawned["result"]["agent"]["driver"]["tier"], "acp");
+    let agent = wait_for_worker(&socket_path, "idle");
+    let session_id = agent["driver"]["session_id"].as_str().unwrap().to_owned();
+
+    // The adapter reports the session's usage and cost over the protocol; the
+    // server writes it to the ledger under the `driver` source.
+    run_cli_json(
+        &socket_path,
+        &["agent", "prompt", "worker", "run the numbers"],
+    );
+    let mut listed = Vec::new();
+    let arrived = wait_until(Duration::from_secs(20), Duration::from_millis(100), || {
+        listed = run_cli_json(&socket_path, &["ledger", "list", "--json"])["result"]["entries"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        listed.iter().any(|entry| entry["cost_usd"] == "0.02")
+    });
+    assert!(arrived, "the driver's cost report never reached the ledger");
+    // The adapter reports tokens first and the cost after, each as the session's
+    // running total: two entries whose deltas add up.
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    for entry in &listed {
+        assert_eq!(entry["source"], "driver", "{listed:?}");
+        assert_eq!(entry["pane_id"], "w1:p2");
+        assert_eq!(entry["kind"], "claude");
+        assert_eq!(entry["session"], session_id);
+    }
+    assert_eq!(listed[0]["cost_usd"], "0");
+    assert_eq!(
+        (
+            listed[0]["tokens_in"].as_u64(),
+            listed[0]["tokens_out"].as_u64()
+        ),
+        (Some(100), Some(20))
+    );
+    assert_eq!(listed[0]["model"], "fake-model");
+    assert_eq!(listed[1]["cost_usd"], "0.02");
+    let summary = run_cli_json(
+        &socket_path,
+        &["ledger", "summary", "--by", "kind", "--json"],
+    );
+    assert_eq!(
+        summary["result"]["summary"]["total"]["cost_usd"], "0.02",
+        "{summary}"
     );
 
     cleanup_spawned_orbix(orbix, base);
