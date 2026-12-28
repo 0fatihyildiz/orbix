@@ -459,7 +459,7 @@ fn a_branch_that_would_read_as_a_gh_option_never_reaches_the_pr_call() {
         "view.json",
         r#"{"number":7,"title":"t","author":{"login":"octocat"},"url":"","headRefName":"feature/login","baseRefName":"main","state":"OPEN"}"#,
     );
-    let viewed = server.json_in_repo(&["pr", "view", "--branch", "feature/login"]);
+    let viewed = server.json_in_repo(&["pr", "view", "--branch", "feature/login", "--json"]);
     assert_eq!(viewed["result"]["type"], "pr_view");
     assert_eq!(
         server.gh_calls(),
