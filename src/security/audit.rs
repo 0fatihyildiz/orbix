@@ -14,13 +14,17 @@
 //! availability. [`verify`] cannot see records that were never written; the
 //! server log is the only trace of that, and a journal that ends earlier than
 //! the session did should be read as incomplete.
+//!
+//! The chain itself is shared: [`chain_hash`], [`ChainedRecord`], and
+//! [`verify_chain`] also back the cost ledger (`ledger.jsonl`), which chains
+//! its entries the same way.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::api::schema::Method;
 use crate::redact::sha256_hex;
@@ -47,6 +51,24 @@ pub enum Actor {
     },
     /// A request signed with an api token; the token's public id.
     Token { token_id: String },
+}
+
+/// `sha256(prev_hash || canonical_json(record without hash))`.
+pub(crate) fn chain_hash(prev_hash: &str, canonical: &str) -> String {
+    let mut input = Vec::with_capacity(prev_hash.len() + canonical.len());
+    input.extend_from_slice(prev_hash.as_bytes());
+    input.extend_from_slice(canonical.as_bytes());
+    sha256_hex(&input)
+}
+
+/// One line of a hash-chained file. [`verify_chain`] walks any file whose
+/// lines implement it.
+pub trait ChainedRecord: DeserializeOwned {
+    fn seq(&self) -> u64;
+    fn ts(&self) -> Option<u64>;
+    fn prev_hash(&self) -> &str;
+    fn hash(&self) -> &str;
+    fn compute_hash(&self) -> String;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,11 +102,7 @@ impl RecordBody {
     }
 
     pub fn compute_hash(&self) -> String {
-        let canonical = self.canonical_json();
-        let mut input = Vec::with_capacity(self.prev_hash.len() + canonical.len());
-        input.extend_from_slice(self.prev_hash.as_bytes());
-        input.extend_from_slice(canonical.as_bytes());
-        sha256_hex(&input)
+        chain_hash(&self.prev_hash, &self.canonical_json())
     }
 }
 
@@ -94,6 +112,28 @@ pub struct Record {
     #[serde(flatten)]
     pub body: RecordBody,
     pub hash: String,
+}
+
+impl ChainedRecord for Record {
+    fn seq(&self) -> u64 {
+        self.body.seq
+    }
+
+    fn ts(&self) -> Option<u64> {
+        Some(self.body.ts)
+    }
+
+    fn prev_hash(&self) -> &str {
+        &self.body.prev_hash
+    }
+
+    fn hash(&self) -> &str {
+        &self.hash
+    }
+
+    fn compute_hash(&self) -> String {
+        self.body.compute_hash()
+    }
 }
 
 /// What [`verify`] found.
@@ -207,17 +247,17 @@ fn append_locked(
     params: serde_json::Value,
     outcome: Outcome,
     error: Option<&str>,
-) -> io::Result<()> {
-    let file = match state.file.as_mut() {
+) -> io::Result<u64> {
+    // The file stays behind a shared reference: the lock guard borrows it too.
+    let mut file = match state.file.as_ref() {
         Some(file) => file,
-        None => {
-            let file = open_chain(path)?;
-            let (seq, prev_hash) = read_tail(path)?.unwrap_or((0, GENESIS_HASH.to_string()));
-            state.seq = seq;
-            state.prev_hash = prev_hash;
-            state.file.insert(file)
-        }
+        None => state.file.insert(open_chain(path)?),
     };
+    // Another process (a night run) may have appended since this one last looked.
+    let _lock = crate::platform::lock_exclusive(file)?;
+    let (seq, prev_hash) = read_tail(path)?.unwrap_or((0, GENESIS_HASH.to_string()));
+    state.seq = seq;
+    state.prev_hash = prev_hash;
     let body = RecordBody {
         seq: state.seq + 1,
         ts: system_unix_ms(),
@@ -235,7 +275,7 @@ fn append_locked(
     file.flush()?;
     state.seq = body.seq;
     state.prev_hash = hash;
-    Ok(())
+    Ok(body.seq)
 }
 
 fn open_chain(path: &Path) -> io::Result<File> {
@@ -273,6 +313,12 @@ fn read_tail(path: &Path) -> io::Result<Option<(u64, String)>> {
 
 /// Walks the chain in `path`. An absent file is a valid empty journal.
 pub fn verify(path: &Path) -> io::Result<Verification> {
+    verify_chain::<Record>(path)
+}
+
+/// Walks the hash chain of `R` lines in `path`. An absent file is a valid
+/// empty chain; the first bad line ends the walk and is reported.
+pub fn verify_chain<R: ChainedRecord>(path: &Path) -> io::Result<Verification> {
     let mut verification = Verification {
         count: 0,
         first_ts: None,
@@ -295,7 +341,7 @@ pub fn verify(path: &Path) -> io::Result<Verification> {
             seq: expected_seq,
             reason,
         };
-        let record: Record = match serde_json::from_str(&line) {
+        let record: R = match serde_json::from_str(&line) {
             Ok(record) => record,
             Err(err) => {
                 verification.broken = Some(broken(format!(
@@ -304,35 +350,37 @@ pub fn verify(path: &Path) -> io::Result<Verification> {
                 return Ok(verification);
             }
         };
-        let body = &record.body;
-        if body.seq != expected_seq {
+        if record.seq() != expected_seq {
             verification.broken = Some(broken(format!(
                 "expected seq {expected_seq}, found {}",
-                body.seq
+                record.seq()
             )));
             return Ok(verification);
         }
-        if body.prev_hash != prev_hash {
+        if record.prev_hash() != prev_hash {
             verification.broken = Some(broken(format!(
                 "prev_hash {} does not match the previous record's hash {}",
-                body.prev_hash, prev_hash
+                record.prev_hash(),
+                prev_hash
             )));
             return Ok(verification);
         }
-        let computed = body.compute_hash();
-        if computed != record.hash {
+        let computed = record.compute_hash();
+        if computed != record.hash() {
             verification.broken = Some(broken(format!(
                 "hash {} does not match the record's content (computed {computed})",
-                record.hash
+                record.hash()
             )));
             return Ok(verification);
         }
-        if verification.first_ts.is_none() {
-            verification.first_ts = Some(body.ts);
+        if let Some(ts) = record.ts() {
+            if verification.first_ts.is_none() {
+                verification.first_ts = Some(ts);
+            }
+            verification.last_ts = Some(ts);
         }
-        verification.last_ts = Some(body.ts);
-        verification.count = body.seq;
-        prev_hash = record.hash;
+        verification.count = record.seq();
+        prev_hash = record.hash().to_owned();
         expected_seq += 1;
     }
     Ok(verification)

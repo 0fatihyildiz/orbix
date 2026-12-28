@@ -261,6 +261,77 @@ pub(crate) fn random_bytes(buffer: &mut [u8]) -> std::io::Result<()> {
     windows::fill_random_bytes(buffer)
 }
 
+/// Holds an exclusive advisory lock on `file` until dropped. The hash-chained
+/// journals take it around each append, so two processes (the server and
+/// `orbix night`) can write one file without forking its chain.
+#[cfg(unix)]
+pub(crate) fn lock_exclusive(file: &std::fs::File) -> std::io::Result<impl Drop + use<'_>> {
+    use std::os::unix::io::AsRawFd;
+
+    struct Guard<'a>(&'a std::fs::File);
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            // SAFETY: this live File owns the descriptor; flock neither consumes it
+            // nor dereferences pointers.
+            unsafe {
+                libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+    }
+    // SAFETY: as above; the lock is released by the guard.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+        Ok(Guard(file))
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn lock_exclusive(file: &std::fs::File) -> std::io::Result<impl Drop + use<'_>> {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Foundation::{HANDLE, OVERLAPPED};
+    use windows_sys::Win32::Storage::FileSystem::{
+        LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK,
+    };
+
+    const LENGTH: u64 = u64::MAX;
+    struct Guard(HANDLE);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+            unsafe {
+                UnlockFileEx(
+                    self.0,
+                    0,
+                    LENGTH as u32,
+                    (LENGTH >> 32) as u32,
+                    &mut overlapped,
+                );
+            }
+        }
+    }
+    let handle = file.as_raw_handle();
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is live and `overlapped` is a valid, zeroed struct for
+    // the synchronous call.
+    let locked = unsafe {
+        LockFileEx(
+            handle,
+            LOCKFILE_EXCLUSIVE_LOCK,
+            0,
+            LENGTH as u32,
+            (LENGTH >> 32) as u32,
+            &mut overlapped,
+        )
+    };
+    if locked != 0 {
+        Ok(Guard(handle))
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signal {
     Hangup,
