@@ -15,6 +15,8 @@ import {
   b64,
   createSession,
   following,
+  followingReply,
+  oneAtATime,
   pairingKeyFromFragment,
   pairingToken,
   proof,
@@ -215,6 +217,52 @@ describe("relay browser crypto against the Rust vectors", () => {
     for (const envelope of [{ seq: 0 }, { seq: 1 }, { seq: 3 }, { seq: 41 }, {}, null, { seq: "2" }]) {
       expect(() => following(1, envelope)).toThrow();
     }
+  });
+
+  // A reply is answered by its own request: one that skips ahead means the one
+  // before it was lost with a dropped connection, and must not desync the page.
+  test("a reply may skip ahead but never repeat", () => {
+    expect(followingReply(0, { seq: 1 })).toBe(1);
+    expect(followingReply(4, { seq: 9 })).toBe(9);
+    expect(followingReply(9, { seq: 10 })).toBe(10);
+    for (const envelope of [{ seq: 0 }, { seq: 9 }, { seq: 4 }, {}, null, { seq: "10" }]) {
+      expect(() => followingReply(9, envelope)).toThrow();
+    }
+  });
+
+  // The relay numbers replies in the order it answers, which need not be the
+  // order two requests were sent in: a queue keeps each reply the next expected.
+  test("reply-awaiting requests run one at a time in the order asked", async () => {
+    const run = oneAtATime();
+    const order = [];
+    let release;
+    const first = run(() => {
+      order.push("first:start");
+      return new Promise((resolve) => {
+        release = () => {
+          order.push("first:end");
+          resolve("first");
+        };
+      });
+    });
+    const second = run(async () => {
+      order.push("second:start");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      order.push("second:end");
+      return "second";
+    });
+    // The second request does not start while the first waits for its reply.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(order).toEqual(["first:start"]);
+    release();
+    expect(await first).toBe("first");
+    expect(await second).toBe("second");
+    expect(order).toEqual(["first:start", "first:end", "second:start", "second:end"]);
+    // A failed request does not hold the queue.
+    const failed = run(() => Promise.reject(new Error("lost reply")));
+    const after = run(() => "after");
+    await expect(failed).rejects.toThrow("lost reply");
+    expect(await after).toBe("after");
   });
 });
 

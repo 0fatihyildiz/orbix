@@ -169,6 +169,30 @@ export function following(last, envelope) {
   return seq;
 }
 
+// The sequence a reply must carry: ahead of the last one, by any distance. A
+// reply is answered by its own request and never carries an event, so one that
+// skips ahead only means the reply before it was lost on the way (a connection
+// that dropped after the relay sealed it); the counter moves to it. One at or
+// below the last is a replay and is refused before it is decrypted.
+export function followingReply(last, envelope) {
+  const seq = envelope && typeof envelope.seq === "number" ? envelope.seq : 0;
+  if (seq <= last) throw new Error(`reply ${seq} does not follow ${last}`);
+  return seq;
+}
+
+// Runs reply-awaiting requests one at a time, in the order the page asks for
+// them. The relay numbers its replies in the order it answers, which need not
+// be the order two requests arrived in; a queue keeps each reply the next one
+// the page expects. A failed request does not hold the queue.
+export function oneAtATime() {
+  let tail = Promise.resolve();
+  return (task) => {
+    const run = tail.then(task, task);
+    tail = run.catch(() => {});
+    return run;
+  };
+}
+
 // A client that has paired: it sends envelopes that advance, refuses any
 // that do not, and pairs again with the same key when asked.
 export function createClient() {
@@ -208,17 +232,19 @@ export function createClient() {
     return state.session.seal(DIR_CLIENT_TO_SERVER, state.c2sSeq, plaintext);
   }
 
-  // Opens the next envelope of one server channel; one that does not advance
-  // is a replay. The stream and the replies count separately.
-  async function openOn(seqName, direction, envelope) {
-    const seq = following(state[seqName], envelope);
+  // Opens the next envelope of one server channel. The stream must advance by
+  // exactly one, so a skipped event is noticed; a reply may skip ahead, since a
+  // reply is answered by its own request and a lost one is just that request's
+  // failure. The stream and the replies count separately.
+  async function openOn(seqName, direction, envelope, follows = following) {
+    const seq = follows(state[seqName], envelope);
     const plaintext = await state.session.open(direction, seq, envelope);
     state[seqName] = seq;
     return JSON.parse(plaintext);
   }
 
   const openStream = (envelope) => openOn("streamSeq", DIR_SERVER_TO_CLIENT, envelope);
-  const openReply = (envelope) => openOn("replySeq", DIR_SERVER_TO_REPLY, envelope);
+  const openReply = (envelope) => openOn("replySeq", DIR_SERVER_TO_REPLY, envelope, followingReply);
 
   return {
     pair,

@@ -15,6 +15,9 @@ let stream = null;
 let streamBackoff = 1000;
 let pending = new Map();
 let busy = new Set();
+// Refreshes and commands each await a numbered reply: one at a time, so each
+// reply is the next one expected whatever order they were asked in.
+const inReplyOrder = oneAtATime();
 
 const element = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -75,7 +78,9 @@ function errorText(error) {
   return message ? `${message}${code ? ` (${code})` : ""}` : code;
 }
 
-async function command(action, machine) {
+const command = (action, machine) => inReplyOrder(() => commandNow(action, machine));
+
+async function commandNow(action, machine) {
   const id = `c-${b64(randomBytes(9))}`;
   const envelope = await client.seal(JSON.stringify({ type: "command", id, machine, action }));
   const response = await fetch("/api/command", {
@@ -309,7 +314,9 @@ function render() {
   main.replaceChildren(...nodes);
 }
 
-async function refresh() {
+const refresh = () => inReplyOrder(refreshNow);
+
+async function refreshNow() {
   const response = await fetch("/api/state", { headers: client.headers(), cache: "no-store" });
   if (!response.ok) throw new Error(`the relay answered ${response.status}`);
   const message = await client.openReply(await response.json());
