@@ -2629,7 +2629,9 @@ command = ["sh", "-c", "printf %s ${{ORBIX_PANE_ID-unset}} > '{}'; sleep 1"]
 
     #[test]
     fn non_cli_plugin_consumers_refresh_global_enabled_state() {
-        let _guard = crate::config::test_config_env_lock().lock().unwrap();
+        let _guard = crate::config::test_config_env_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let previous_config_home = std::env::var_os("XDG_CONFIG_HOME");
         let base = unique_temp_path("plugin-global-refresh");
         std::env::set_var("XDG_CONFIG_HOME", &base);
@@ -2727,7 +2729,9 @@ command = ["sh", "-c", "printf %s ${{ORBIX_PANE_ID-unset}} > '{}'; sleep 1"]
 
     #[test]
     fn running_plugin_command_keeps_its_files_after_app_teardown() {
-        let _guard = crate::config::test_config_env_lock().lock().unwrap();
+        let _guard = crate::config::test_config_env_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let base = unique_temp_path("plugin-worker-lease");
         let previous_config = std::env::var_os("XDG_CONFIG_HOME");
         let previous_state = std::env::var_os("XDG_STATE_HOME");

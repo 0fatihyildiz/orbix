@@ -832,7 +832,10 @@ mod tests {
 
     #[test]
     fn launch_reads_the_server_injections() {
-        // Environment is process-global; this test is the only one touching it.
+        // Environment is process-global: the one test environment lock holds it still.
+        let _guard = crate::config::test_config_env_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         std::env::set_var(SOCKET_ENV_VAR, "/tmp/orbix-driver-test.sock");
         std::env::set_var(SERVER_PID_ENV_VAR, "42");
         std::env::set_var(PANE_ENV_VAR, "w1:p2");

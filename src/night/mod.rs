@@ -95,6 +95,9 @@ mod tests {
 
     #[test]
     fn the_out_folder_follows_the_config_or_the_flag_and_makes_relative_paths_absolute() {
+        let _guard = crate::config::test_config_env_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(
             NightConfig::default().out_folder(),
             home_dir().join("orbix").join("night")

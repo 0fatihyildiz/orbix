@@ -271,6 +271,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn repos_are_discovered_and_their_todos_read_once_committed() {
+        // The default roots expand `~` and git reads the home it is given:
+        // both come from the environment, which only this lock holds still.
+        let _guard = crate::config::test_config_env_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let root = TempDir::new("repos");
         let sources = crate::config::NightSourcesConfig::default();
         let repo = root.path().join("code/app");
