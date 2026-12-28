@@ -502,7 +502,7 @@ orbix agent interrupt <target>
 orbix agent send <to> <message> [--team] [--mode queue|hook|steer] [--no-inject] [--interrupt] [--wait] [--timeout MS]
 orbix agent broadcast <message> [--team TEAM] [--mode queue|hook|steer] [--no-inject] [--interrupt]
 orbix agent inbox [--all] [--wait] [--timeout MS] [--json]
-orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS] [--max-cost USD] [--park-max DURATION] [--max-cost USD] [--park-max DURATION]
+orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS] [--max-cost USD] [--park-max DURATION]
 orbix orchestrate status <run-id>
 orbix orchestrate stop <run-id>
 orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--driver TIER] [--isolation LEVEL] [--max-cost USD] [--park-max DURATION] [--no-wait] [--timeout MS] [--json]
@@ -700,7 +700,7 @@ orbix pane wait-output <pane_id> (--match <text> | --regex <pattern>) [--source 
 orbix pane resume <pane_id> [--dry-run] [--trust-program] [--json]
 ```
 
-`pane resume <pane_id>` re-queues the command a program reported over OSC 7577 (the socket API's `resume_hint`): once the program has exited and the pane is back at its shell prompt, Orbix types the stored `argv` through the same allow-listed launch line as `agent start`. The hint must be less than 7 days old. A known agent kind (`claude`, `codex`, `pi`, …) is honored without further setup; any other program needs `--trust-program` once, which remembers it for that worktree in `<state_dir>/resume-trust.json`. `--dry-run` returns the exact `argv` (`pane_resumed` with `dry_run: true`) and types nothing. Errors: `resume_hint_missing`, `resume_hint_expired`, `pane_not_idle` (the program is still running), `resume_hint_untrusted`.
+`pane resume <pane_id>` re-queues the command a program reported over OSC 7577 (the socket API's `resume_hint`): once the program has exited and the pane is back at its shell prompt, Orbix types the stored `argv` through the same allow-listed launch line as `agent start`. The hint must be less than 7 days old. A known agent kind (`claude`, `codex`, `pi`, …) is honored without further setup; any other program needs `--trust-program` once, which remembers it for that worktree in `<state_dir>/resume-trust.json`. `--dry-run` returns the exact `argv` (`pane_resumed` with `dry_run: true`) and types nothing. Errors: `resume_hint_missing`, `resume_hint_expired`, `pane_not_idle` (the program is still running), `resume_hint_untrusted`, and `isolation_required` (the pane's program ran wrapped in a sandbox, container, or microVM: its bare line is never typed; see [isolation](/docs/isolation/)).
 
 Use `pane wait-output` for normal commands and servers. Use `agent wait` for coding agents.
 
