@@ -42,6 +42,7 @@
 - **成本账本与预算**——智能体报告的每笔成本都写入一条哈希链账本（`orbix ledger list|summary|verify`）；`orchestrate run`、`agent spawn`、`fanout` 和 `night run` 上的 `--max-cost` 在超支后关闭该任务的窗格并记录 `budget.exceeded`；触发速率限制的智能体会停驻到 `reset_at`（`--park-max`）；OpenTelemetry 导出在设置 `[otel] endpoint` 前始终关闭（`orbix otel status`）。参见[CLI 参考](docs/next/website/src/content/docs/zh-cn/cli-reference.mdx)。
 - **共享任务、预留与扇出**——`orbix task add|claim|done`、`orbix reserve <paths>`（报告冲突而从不阻塞），以及 `orbix fanout --count N --prompt TEXT` 用一个提示词启动 N 个工作进程，作为一个运行由 `orchestrate stop` 精确关闭。参见[智能体编排](docs/next/website/src/content/docs/zh-cn/orchestration.mdx)。
 - **显式隔离**——每次智能体启动都带一个级别（`--isolation none|worktree|agent-sandbox|container|microvm`），不受信任的仓库强制其所需级别，主机无法提供某级别时拒绝而不是降级；容器随其窗格一起移除并记入日志。Orbix 本身不做沙箱。参见[隔离](docs/next/website/src/content/docs/zh-cn/isolation.mdx)。
+- **通过你自己的 gh 处理拉取请求**——`orbix pr create|checks|diff|route|merge` 打开请求，把差异和失败的检查作为带围栏的网页内容发给拥有该分支的智能体，并在检查全绿且拥有者空闲后合并；GitHub 只通过用户自己的 `gh` 登录访问。参见[拉取请求](docs/next/website/src/content/docs/zh-cn/pull-requests.mdx)。
 - **可查的性能数据**——每次发布附带渲染扩展、api 延迟和空闲 cpu 的实测数据及其测量硬件：[性能](docs/next/website/src/content/docs/zh-cn/performance.mdx)。
 - **键盘和鼠标都是一等公民**——tmux 风格的前缀键，*以及*点击、拖动、分割；默认值在 tmux 内同样可用，全屏程序退出后自动清理。按当下的场景选择，而不是被工具锁死。
 - **插件**——扩展窗格和工作流。

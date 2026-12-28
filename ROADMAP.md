@@ -47,6 +47,7 @@ These are on `master` and ship with the next release; preview builds already car
 - **fan-out, shared task list, file reservations** — `orbix fanout --count N` launches N workers on one prompt as one run that `orchestrate stop` closes exactly; `orbix task` and `orbix reserve` divide the work with atomic claims and conflict reports instead of clobbered files. Limits: claims and reservations are coordination hints inside the user account, not locks: [agent orchestration](docs/next/website/src/content/docs/orchestration.mdx#claims-and-reservations)
 - **isolation profiles and repo trust** — every launch carries a level (`--isolation inherit|none|worktree|agent-sandbox|container|microvm`, also on `orchestrate run` workers and `orbix fanout`), a host that cannot provide a level refuses with `isolation_unavailable`, an untrusted repository forces its required level (`orbix repo trust|untrust`), a restored agent resumes at its saved level or not at all, and `orbix pane resume` refuses an isolated pane. Limits: Orbix sandboxes nothing itself — `worktree` is a checkout, `agent-sandbox` is the vendor's sandbox: [isolation](docs/next/website/src/content/docs/isolation.mdx)
 - **container and microVM profiles** — `[isolation.container]` wraps a launch in `docker`/`podman` with labels, a mounted repository, and no network by default; `[isolation.microvm]` hands the same arguments to a launcher; a pane close, `orchestrate stop`, a budget stop, or a restart's garbage pass removes the container and journals it. Limits: `docker` or `podman` must be installed and answering, a microVM needs a launcher you supply, and a structured driver cannot run inside a profile: [isolation](docs/next/website/src/content/docs/isolation.mdx)
+- **pull request flow** — `orbix pr create|checks|diff|route|merge|owner|assign` reaches GitHub only through the user's own `gh` login, sends a branch's diff and its red checks to the agent that owns the branch as fenced web content (never into a blocked agent), and merges once green with the owner settled. Limits: GitHub only, through `gh`; without it every command answers `pr_provider_unavailable`; it hosts nothing and stores no token: [pull requests](docs/next/website/src/content/docs/pull-requests.mdx)
 
 ## in progress
 
@@ -60,7 +61,6 @@ Sizes: **S** small, **M** medium, **L** large. Order is the intended order; item
 
 | item | what it gives you | done when | size |
 | --- | --- | --- | --- |
-| pull request flow | `orbix pr` (create, checks, merge), diffs sent to the owning agent, and failed checks routed back to it | a red check is delivered to the agent that owns the branch, as fenced web content | M |
 | web dashboard and mobile approvals | a self-hosted end-to-end encrypted relay for a fleet view and approve/decline from a phone | a phone approves a blocked agent with no agent credentials on the device | L |
 
 ## non-goals
