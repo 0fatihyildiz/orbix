@@ -601,6 +601,7 @@ fn restore_tab(
                 )
             })
             .unwrap_or_default();
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut imported_runtime = old_pane_id.and_then(|old_id| imported_panes.remove(&old_id));
         let was_imported = imported_runtime.is_some();
         #[cfg(unix)]

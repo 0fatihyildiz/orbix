@@ -396,7 +396,6 @@ pub(crate) fn lock_exclusive(file: &std::fs::File) -> std::io::Result<impl Drop 
         LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
     };
     use windows_sys::Win32::System::IO::OVERLAPPED;
-    use windows_sys::Win32::System::IO::OVERLAPPED;
 
     const LENGTH: u64 = u64::MAX;
     struct Guard(HANDLE);
