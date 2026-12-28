@@ -1536,4 +1536,76 @@ mod tests {
             assert!(!valid_agent_name(name), "expected {name:?} to be invalid");
         }
     }
-}
+
+    #[tokio::test]
+    async fn pane_resume_never_types_the_bare_line_of_an_isolated_program() {
+        let (mut app, _pane_id, _bytes) = app_with_shell_pane();
+        let root = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = app.state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        let token = "unit-test-osc7577-token-isolated";
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_set_resume_token(Some(token.into()));
+        app.terminal_runtimes
+            .get(&terminal_id)
+            .unwrap()
+            .test_process_pty_bytes(&osc_7577(
+                &["/opt/bin/mytool", "--resume", "s1"],
+                token,
+                4242,
+            ));
+        let target = app.public_pane_id(0, root).unwrap();
+        let resume = |app: &mut App| {
+            app.handle_api_request(crate::api::schema::Request {
+                id: "resume".into(),
+                method: crate::api::schema::Method::PaneResume(
+                    crate::api::schema::PaneResumeParams {
+                        pane_id: target.clone(),
+                        dry_run: true,
+                        trust_program: true,
+                        json: false,
+                    },
+                ),
+            })
+        };
+        let terminal = app.state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.set_agent_isolation(Some(crate::api::schema::IsolationInfo {
+            level: crate::api::schema::IsolationLevel::Container,
+            source: crate::api::schema::IsolationSource::Explicit,
+            runtime: Some("docker".into()),
+            image: Some("orbix-agent:test".into()),
+            workdir: None,
+            network: None,
+            read_only: None,
+        }));
+        let response: serde_json::Value = serde_json::from_str(&resume(&mut app)).unwrap();
+        assert_eq!(
+            response["error"]["code"], "isolation_required",
+            "{response}"
+        );
+        // The isolation fields ride flattened beside code and message.
+        assert_eq!(response["error"]["level"], "container");
+        assert!(
+            response["error"]["remedies"][0]
+                .as_str()
+                .is_some_and(|remedy| remedy.contains("--isolation")),
+            "{response}"
+        );
+        // The pane's shell saw no resume line.
+        assert!(app.pane_info(0, root).unwrap().resume_hint.is_some());
+
+        // A pane that ran plain is answered as before, never with the refusal.
+        app.state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .set_agent_isolation(None);
+        let response: serde_json::Value = serde_json::from_str(&resume(&mut app)).unwrap();
+        assert_ne!(
+            response["error"]["code"], "isolation_required",
+            "{response}"
+        );
+    }

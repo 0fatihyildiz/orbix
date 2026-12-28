@@ -228,6 +228,42 @@ impl App {
                 ),
             );
         }
+        // A pane whose program ran isolated never gets its bare resume line: the
+        // hint carries the agent's own argv, not the wrapper it ran inside, so
+        // typing it would start the agent unwrapped. It starts again at its level.
+        let saved_level = self
+            .state
+            .workspaces
+            .get(ws_idx)
+            .and_then(|workspace| workspace.terminal_id(pane_id))
+            .and_then(|terminal_id| self.state.terminals.get(terminal_id))
+            .and_then(|terminal| {
+                terminal
+                    .agent_isolation
+                    .as_ref()
+                    .map(|info| info.level)
+                    .or(terminal
+                        .isolation_container
+                        .as_ref()
+                        .map(|_| crate::api::schema::IsolationLevel::Container))
+            })
+            .filter(|level| *level > crate::api::schema::IsolationLevel::None);
+        if let Some(level) = saved_level {
+            let refusal = crate::api::schema::IsolationRefusal::new(
+                level,
+                "the pane's program ran isolated, and its resume command does not carry the wrapper",
+                &["start it again with orbix agent start <name> --kind <kind> --isolation <level>"],
+            );
+            return super::responses::encode_error_body(
+                id,
+                crate::api::schema::ErrorBody {
+                    code: "isolation_required".into(),
+                    message: refusal.reason.clone(),
+                    candidates: Vec::new(),
+                    isolation: Some(Box::new(refusal.into())),
+                },
+            );
+        }
         let Some(shell_name) = crate::app::agents::available_shell_name(runtime) else {
             return encode_error(
                 id,

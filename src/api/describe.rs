@@ -136,7 +136,7 @@ impl Method {
             Self::PaneClearAgentAuthority(_) => ("Forget every report from one source on a pane.", "ok", &["pane_not_found"]),
             Self::PaneReleaseAgent(_) => ("End a source's lifecycle authority once its agent process exited.", "ok", &["pane_not_found", "resume_not_accepted"]),
             Self::PaneClose(_) => ("Close a pane and stop the processes in it.", "ok", &["pane_not_found", "confirmation_required"]),
-            Self::PaneResume(_) => ("Queue a program's reported resume command into its pane.", "pane_resumed", &["pane_not_found", "resume_hint_missing", "resume_hint_expired", "resume_hint_untrusted", "pane_not_idle", "resume_failed"]),
+            Self::PaneResume(_) => ("Queue a program's reported resume command into its pane.", "pane_resumed", &["pane_not_found", "resume_hint_missing", "resume_hint_expired", "resume_hint_untrusted", "pane_not_idle", "resume_failed", "isolation_required"]),
             Self::RecordStart(_) => ("Record a pane's output as an asciinema v2 cast.", "record_started", &["pane_not_found", "recording_path_exists", "recording_start_failed"]),
             Self::RecordStop(_) => ("Stop recording one pane, or every pane with `all`.", "record_stopped", &["invalid_request", "pane_not_found", "recording_not_active"]),
             Self::RecordStatus(_) => ("List the panes being recorded.", "record_status", &[]),
