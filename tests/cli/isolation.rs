@@ -799,15 +799,23 @@ fn orchestrate_stop_removes_one_container_per_isolated_worker() {
         "exactly one rm per container: {:?}",
         fixture.runtime_log()
     );
-    let journaled = fixture
-        .journal()
-        .iter()
-        .filter(|line| {
-            line.contains("isolation.container_removed")
-                && line.contains("\"phase\":\"pane_close\"")
-        })
-        .count();
-    assert_eq!(journaled, 3, "{:?}", fixture.journal());
+    // Each removal journals on its own thread once its `rm` has answered, so
+    // the last line can trail the last container by a moment.
+    assert!(
+        wait_until(Duration::from_secs(10), Duration::from_millis(50), || {
+            fixture
+                .journal()
+                .iter()
+                .filter(|line| {
+                    line.contains("isolation.container_removed")
+                        && line.contains("\"phase\":\"pane_close\"")
+                })
+                .count()
+                == 3
+        }),
+        "{:?}",
+        fixture.journal()
+    );
     let listed = run_cli_json(&fixture.socket_path, &["pane", "list"]);
     assert_eq!(
         pane_count(&fixture.socket_path),
@@ -953,12 +961,15 @@ fn a_server_restart_collects_stale_containers_and_journals_the_removal() {
         .filter(|line| line.starts_with("rm -f "))
         .count();
     assert_eq!(removals, 1, "{:?}", fixture.runtime_log());
+    // The pass journals once its `rm` has answered, a moment after the
+    // container is gone.
     assert!(
-        fixture
-            .journal()
-            .iter()
-            .any(|line| line.contains("isolation.container_removed")
-                && line.contains("\"phase\":\"server_start\"")),
+        wait_until(Duration::from_secs(10), Duration::from_millis(50), || {
+            fixture.journal().iter().any(|line| {
+                line.contains("isolation.container_removed")
+                    && line.contains("\"phase\":\"server_start\"")
+            })
+        }),
         "{:?}",
         fixture.journal()
     );
