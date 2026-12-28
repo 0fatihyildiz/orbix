@@ -54,6 +54,10 @@ orbix relay revoke <ID>                # 忘掉一部手机，让它的密钥打
 | `not_a_link` | 链接 | 该会话不是以链接身份配对的。 |
 | `machine_offline` | 命令 | 命令指向的机器未连接到中继。 |
 | `command_timeout` | 命令 | 被链接的机器在 30 秒内没有作答。 |
+| `bad_request` | HTTP | 路径或查询格式错误，或正文不是该路由读取的 JSON。 |
+| `invalid_command` | 命令 | 信封可解开，但其内容在允许列表之外（其他动作、任意按键、未知选项）。 |
+| `method_not_allowed` | HTTP | 路由存在，但不支持该 HTTP 方法。 |
+| `relay_url_invalid` | `orbix relay pair --url` | 基础 URL 不是 `http://` 或 `https://`、没有主机，或带有查询或片段。 |
 
 ## 配置
 

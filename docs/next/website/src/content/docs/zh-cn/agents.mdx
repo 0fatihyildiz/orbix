@@ -77,7 +77,7 @@ Orbix 能识别这些智能体,并从它们在屏幕上绘制的内容读取状�
 
 `auto` 在该种类有可运行的适配器时选择 ACP,否则在有原生协议时选择原生协议,再否则使用 PTY。通过 npx 运行的适配器只有在包已安装时才算可运行,因此默认的 spawn 永远不会下载任何东西;想让 npx 获取它,请传入 `--driver acp`。ACP 没有模型参数,所以带 `--model` 的 `auto` 会跳过 ACP,而 `--driver acp` 与 `--model` 同时给出会以 `invalid_agent_argument` 拒绝。`agent start` 默认为 `pty`,`agent spawn` 默认为 `auto`;`agent kinds` 列出每种类型的两个命令(`acp`、`native`)。
 
-结构化驱动器的启动(包括 `--isolation worktree` 的 spawn)只有在桥接器应答后才算就绪:服务器从启动起最多等待 10 秒,失败或始终未出现的桥接器会返回 `driver_handshake_failed`,此后只有 `auto` 会回退到终端;在那之后才出现的桥接器会被拒绝,永远不会接入该窗格。对于没有该层级的种类,或其程序不在 `PATH` 上时,`--driver acp` 或 `--driver native` 会返回 `driver_unavailable`。无论哪种情况都不会留下任何仍在运行的东西。Windows 没有结构化驱动器:`auto` 在那里就是终端,显式指定的层级会被拒绝,在其他平台保存的会话会将其结构化驱动器窗格以 `restore_error` 恢复,而不是键入一条在那里无法运行的命令。
+结构化驱动器的启动(包括 `--isolation worktree` 的 spawn)只有在桥接器应答后才算就绪:服务器从启动起最多等待 10 秒,失败或始终未出现的桥接器会返回 `driver_handshake_failed`,此后只有 `auto` 会回退到终端;在那之后才出现的桥接器会被拒绝,永远不会接入该窗格。对于没有该层级的种类,或其程序不在 `PATH` 上时,`--driver acp` 或 `--driver native` 会返回 `driver_unavailable`。无法加载已保存会话的适配器（`resume_unsupported`，出现在 `driver_handshake_failed` 或窗格的 `restore_error` 中）会保留该会话供下次启动使用，而不是在没有会话的情况下启动智能体。无论哪种情况都不会留下任何仍在运行的东西。Windows 没有结构化驱动器:`auto` 在那里就是终端,显式指定的层级会被拒绝,在其他平台保存的会话会将其结构化驱动器窗格以 `restore_error` 恢复,而不是键入一条在那里无法运行的命令。
 
 在结构化驱动器上,`agent prompt` 和 `agent send` 把文本作为一个用户轮次传递,`agent read` 返回渲染后的记录,`agent interrupt`(或窗格中的 Ctrl-C)取消当前轮次;智能体通过协议发出的权限请求会带着它自己的选项出现在 `approvals list` 中,用 `approvals answer --option ID`、`--yes` 或 `--no` 回答。会话 ID 随会话一起保存,并在重启后恢复(声明 `loadSession` 的 ACP 适配器用 `session/load`,Claude 的原生层级用 `--resume`)。没有 `loadSession` 的 ACP 适配器会拒绝恢复而不是打开新会话;桥接器未能再次启动的已恢复窗格会保留其智能体和已保存的会话供下次启动使用。两者都会在窗格上报告 `restore_error`。`driver.capabilities` 说明该层级提供什么:`permissions`(程序化审批)、`resume` 和 `cost`;`pty` 都不提供,继续使用上文所述基于检测的流程。
 
