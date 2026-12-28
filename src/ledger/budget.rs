@@ -151,10 +151,8 @@ pub(crate) fn forget(id: &str) {
     });
 }
 
-/// Ends what still points at a pane whose terminal is gone or whose agent was
-/// released: an agent's own budget goes with the agent, and the pane leaves
-/// every other budget, so nothing that runs in the pane from here on charges
-/// a task that is over.
+/// A pane whose terminal is gone leaves every budget, so nothing that runs
+/// in a pane of that id from here on charges a task that is over.
 pub(crate) fn forget_terminal(terminal_id: &str) {
     with_budgets(|budgets| {
         for budget in budgets.values_mut() {
@@ -170,6 +168,24 @@ pub(crate) fn forget_terminal(terminal_id: &str) {
             }
         }
         budgets.retain(|_, budget| !(budget.kind == BudgetKind::Agent && budget.panes.is_empty()));
+    });
+}
+
+/// An agent was released from its pane (it exited, or its name went): its own
+/// budget ends with it, and the pane stays in the run or night budget that
+/// holds it until the pane closes. A cost report the agent's hooks send after
+/// the exit was seen (a Stop or SessionEnd hook) still lands in that pane and
+/// must still be charged.
+pub(crate) fn release_agent(terminal_id: &str) {
+    with_budgets(|budgets| {
+        budgets.retain(|_, budget| {
+            let own = budget.kind == BudgetKind::Agent
+                && budget
+                    .terminals
+                    .values()
+                    .any(|shown| shown.as_str() == terminal_id);
+            !own
+        });
     });
 }
 
@@ -423,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn an_ended_pane_leaves_its_budgets() {
+    fn an_ended_agent_leaves_its_own_budget_and_its_pane_stays_in_the_runs() {
         // The budget registry is one for the whole process: tests that touch it
         // take the shared lock, so their panes and tasks never meet.
         let _registry = crate::config::test_config_env_lock()
@@ -454,7 +470,7 @@ mod tests {
             [("w1:p9".to_owned(), "t9".to_owned())],
             Usd::parse("1").unwrap(),
         );
-        forget_terminal("t1");
+        release_agent("t1");
         assert!(
             spent("budget-forget-agent").is_none(),
             "the agent's budget went with it"
@@ -465,7 +481,20 @@ mod tests {
         let dir = dir("forget");
         let ledger = Ledger::open(dir.join("ledger.jsonl"));
         let audit = AuditJournal::open(dir.join("audit.jsonl"));
-        // An entry in the released pane is no longer the run's: it charges nothing.
+        // A cost report that lands after the exit was seen still charges the run.
+        let entry = record_into(&ledger, &audit, draft("w1:p1", None, "9")).unwrap();
+        assert_eq!(
+            entry.entry.body.task.as_deref(),
+            Some("budget-forget-run"),
+            "{:?}",
+            entry.entry.body.task
+        );
+        assert_eq!(spent("budget-forget-run"), Some(Usd::parse("9").unwrap()));
+        assert_eq!(entry.breaches.len(), 1, "the run's limit is 5");
+        assert_eq!(task_for_pane("w1:p1").as_deref(), Some("budget-forget-run"));
+        // The pane itself gone: it leaves the run, and charges nothing more.
+        forget_terminal("t1");
+        assert!(task_for_pane("w1:p1").is_none());
         let entry = record_into(&ledger, &audit, draft("w1:p1", None, "9")).unwrap();
         assert!(
             entry.entry.body.task.is_none(),
