@@ -1,10 +1,12 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 
 mod approvals;
+mod budgets;
 mod io;
 mod keybinds;
 mod model;
 mod night;
+mod otel;
 mod sidebar;
 mod sound;
 mod tab_bar;
@@ -14,6 +16,7 @@ mod write;
 
 pub use self::{
     approvals::{ApprovalsConfig, ApprovalsDefault},
+    budgets::BudgetsConfig,
     io::{
         config_diagnostic_summary, config_dir, config_path, load_live_config,
         remove_keybinding_config_sections, remove_section_key, state_dir, upsert_section_bool,
@@ -32,6 +35,7 @@ pub use self::{
         UpdateChannelConfig, MAX_TOAST_DELAY_SECONDS,
     },
     night::{NightAgentConfig, NightConfig, NightSourcesConfig},
+    otel::OtelConfig,
     sidebar::{
         AgentSidebarToken, AgentsSidebarConfig, SidebarConfig, SidebarTokenStyle,
         SpaceSidebarToken, SpacesSidebarConfig,
@@ -130,6 +134,8 @@ impl Config {
             .chain(self.invalid_headless_size_diagnostic())
             .chain(self.agents_diagnostics())
             .chain(self.approvals.diagnostics())
+            .chain(self.budgets.diagnostics())
+            .chain(self.otel.diagnostics())
             .collect()
     }
 

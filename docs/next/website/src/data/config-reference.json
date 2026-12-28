@@ -1715,6 +1715,54 @@
           "description": "Folders whose repositories are scanned for TODO and FIXME comments. Replaces the defaults."
         }
       ]
+    },
+    {
+      "id": "budgets",
+      "title": "Budgets",
+      "keys": [
+        {
+          "key": "budgets.default_max_cost",
+          "type": "number",
+          "default": "0",
+          "description": "US dollars a task may spend before Orbix stops it, when the command names no --max-cost. Applies to orchestrate run, agent spawn, and night run; 0 (the default) means no budget. Spend comes from the cost ledger (`orbix ledger`); a breach stops the task's panes and writes a budget.exceeded line to the audit journal."
+        }
+      ]
+    },
+    {
+      "id": "otel",
+      "title": "OpenTelemetry export",
+      "keys": [
+        {
+          "key": "otel.endpoint",
+          "type": "string",
+          "default": "unset",
+          "description": "OTLP/HTTP receiver, like \"https://otel.example:4318\". Unset, nothing is ever sent and no connection is made; setting it turns export on."
+        },
+        {
+          "key": "otel.protocol",
+          "type": "string",
+          "default": "\"otlp-http/json\"",
+          "description": "Only \"otlp-http/json\" is supported: JSON bodies POSTed to <endpoint>/v1/metrics, /v1/traces, and /v1/logs."
+        },
+        {
+          "key": "otel.service_name",
+          "type": "string",
+          "default": "\"orbix\"",
+          "description": "service.name of the exported resource."
+        },
+        {
+          "key": "otel.headers",
+          "type": "table of strings",
+          "default": "unset",
+          "description": "Extra HTTP headers on every export POST, like `authorization = \"Bearer …\"`. Values are redacted in `orbix otel status`. http:// to a non-local host is reported as a diagnostic: headers and records travel in clear text."
+        },
+        {
+          "key": "otel.export",
+          "type": "array of strings",
+          "default": "[\"ledger\", \"audit\", \"tasks\"]",
+          "description": "Which records leave the machine: `ledger` (cost ledger entries as logs), `audit` (audit journal lines as logs, redacted as written), `tasks` (cost and token metrics, budget breaches, active agents, and one span per orchestrate or night run)."
+        }
+      ]
     }
   ]
 }

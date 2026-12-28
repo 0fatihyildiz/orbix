@@ -4,9 +4,10 @@ use crossterm::event::KeyModifiers;
 use serde::{de, Deserialize, Deserializer, Serialize};
 
 use super::{
-    ActionKeybinds, ApprovalsConfig, BindingConfig, CommandKeybindConfig, IndexedKeybind, Keybinds,
-    NightConfig, SidebarConfig, SoundConfig, TabBarRightEntryConfig, ThemeConfig,
-    DEFAULT_MOBILE_WIDTH_THRESHOLD, DEFAULT_MOUSE_SCROLL_LINES, DEFAULT_SCROLLBACK_LIMIT_BYTES,
+    ActionKeybinds, ApprovalsConfig, BindingConfig, BudgetsConfig, CommandKeybindConfig,
+    IndexedKeybind, Keybinds, NightConfig, OtelConfig, SidebarConfig, SoundConfig,
+    TabBarRightEntryConfig, ThemeConfig, DEFAULT_MOBILE_WIDTH_THRESHOLD,
+    DEFAULT_MOUSE_SCROLL_LINES, DEFAULT_SCROLLBACK_LIMIT_BYTES,
 };
 
 pub const MAX_TOAST_DELAY_SECONDS: u64 = 3600;
@@ -328,6 +329,8 @@ pub struct Config {
     pub remote: RemoteConfig,
     pub night: NightConfig,
     pub approvals: ApprovalsConfig,
+    pub budgets: BudgetsConfig,
+    pub otel: OtelConfig,
 }
 
 #[derive(Debug)]
