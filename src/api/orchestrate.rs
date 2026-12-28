@@ -1001,7 +1001,7 @@ fn wait_ready(
 /// Tracks one worker from task injection to its next settled state.
 /// Parks a run makes for one worker before it gives up on the worker. Claude
 /// Code itself stops after three automatic continuations through usage limits
-/// (https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset).
+/// (<https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset>).
 const MAX_PARKS_PER_WORKER: usize = 3;
 /// Polls after a park before a still-blocked worker counts as blocked again.
 const AFTER_RESET_POLLS: usize = 20;

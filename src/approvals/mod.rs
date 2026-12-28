@@ -1,7 +1,7 @@
 //! Approvals: every agent blocked on an approval or question dialog, the
 //! dialog classes a policy can match, and the policy that answers them.
 //!
-//! [`classes`] reads a blocked agent's dialog and names what it asks for;
+//! [`classes()`] reads a blocked agent's dialog and names what it asks for;
 //! [`policy`] decides what `[approvals.policy.<kind>]` says about that class;
 //! [`BlockedEpisodes`] remembers, per pane, when the agent became blocked and
 //! which dialog was last answered automatically, so one dialog is answered

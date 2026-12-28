@@ -358,7 +358,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// True when argv[0] names this binary `tmux`: the symlink `orbix shim install` made.
+/// True when `argv[0]` names this binary `tmux`: the symlink `orbix shim install` made.
 pub(crate) fn invoked_as_tmux(argv0: Option<&str>) -> bool {
     argv0
         .map(Path::new)

@@ -886,7 +886,7 @@ pub struct IndexedKeysConfig {
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct WorktreesConfig {
-    /// Root directory under which Orbix creates <repo>/<branch-slug> checkouts.
+    /// Root directory under which Orbix creates `<repo>/<branch-slug>` checkouts.
     pub directory: String,
     /// Most Orbix-created worktrees per repository; `worktree create` and `orchestrate run`
     /// worktree workers fail with `worktree_limit_reached` beyond it. `0` is unlimited.

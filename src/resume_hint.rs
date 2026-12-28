@@ -1,4 +1,4 @@
-//! OSC 7577 Program Resume hints (https://superlogical.com/rex/docs/build/program-resume).
+//! OSC 7577 Program Resume hints (<https://superlogical.com/rex/docs/build/program-resume>).
 //!
 //! A program reports `ESC ] 7577 ; <body> ST` where `body` is `key=value` pairs joined by
 //! `:` and ending in `mac`: the SHA-256 of the preceding body text, a `:`, and the per-pane

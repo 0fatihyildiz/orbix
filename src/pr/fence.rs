@@ -51,7 +51,7 @@ pub(crate) fn line(text: &str, max_chars: usize) -> String {
     out.trim().to_owned()
 }
 
-/// An identifier such as a login, a branch, or a check name: [`line`] with
+/// An identifier such as a login, a branch, or a check name: [`line()`] with
 /// every space removed too, so two names cannot be made to look like one.
 pub(crate) fn identifier(text: &str, max_chars: usize) -> String {
     line(text, max_chars)
