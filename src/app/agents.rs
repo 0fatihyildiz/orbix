@@ -1135,6 +1135,7 @@ mod tests {
         assert_eq!(body.code, "agent_model_unsupported");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn start_agent_with_a_slot_moves_the_configuration_home() {
         use std::os::unix::fs::PermissionsExt;

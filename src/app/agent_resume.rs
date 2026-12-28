@@ -1273,12 +1273,14 @@ mod tests {
     /// A private state directory for one test's journal; removed when the test ends.
     struct StateDir(std::path::PathBuf);
 
+    #[cfg(unix)]
     impl Drop for StateDir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
+    #[cfg(unix)]
     fn private_state_dir(tag: &str) -> StateDir {
         let dir = std::env::temp_dir().join(format!(
             "orbix-resume-isolation-{tag}-{}-{}",
@@ -1292,6 +1294,7 @@ mod tests {
         StateDir(dir)
     }
 
+    #[cfg(unix)]
     fn saved_isolation(
         level: crate::api::schema::IsolationLevel,
         runtime: Option<&str>,
@@ -1307,6 +1310,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn codex_resume_plan() -> crate::agent_resume::AgentResumePlan {
         crate::agent_resume::AgentResumePlan {
             agent: "codex".into(),
@@ -1316,6 +1320,7 @@ mod tests {
     }
 
     /// A restored, named `codex` worker saved at `saved`, with a resume plan pending.
+    #[cfg(unix)]
     fn app_with_isolated_restore(
         saved: crate::api::schema::IsolationInfo,
         state_dir: &std::path::Path,
@@ -1538,6 +1543,7 @@ mod tests {
         assert!(terminal.pending_agent_resume_plan.is_none());
     }
 
+    #[cfg(unix)]
     fn app_with_restored_slot(
         shell: &str,
         slot: Option<&str>,
@@ -1565,14 +1571,17 @@ mod tests {
     }
 
     /// Removes the test's private slot directory when the test ends.
+    #[cfg(unix)]
     struct Slots(std::path::PathBuf);
 
+    #[cfg(unix)]
     impl Drop for Slots {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
+    #[cfg(unix)]
     fn resume_plan() -> crate::agent_resume::AgentResumePlan {
         crate::agent_resume::AgentResumePlan {
             agent: "claude".into(),
