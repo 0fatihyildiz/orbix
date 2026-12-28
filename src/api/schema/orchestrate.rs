@@ -102,23 +102,11 @@ cli_params! {
         /// before the run is stopped as `budget_exceeded`. Decimal dollars;
         /// omitted, `[budgets] default_max_cost` applies.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub max_cost: Option<crate::ledger::Usd> => Field::new(None::<crate::ledger::Usd>).input(
-            crate::cli::projection::Input::value("max-cost", "USD", |slot, value| {
-                *slot = Some(crate::ledger::Usd::parse(value).map_err(crate::cli::projection::ParseError::Usage)?);
-                Ok(())
-            }).configure(|arg| arg.help("Stop the run once its workers have spent this many US dollars")),
-        ),
+        pub max_cost: Option<crate::ledger::Usd> => max_cost(),
         /// Longest a worker waits for a usage limit to reset before the run
         /// gives up on it; the plan's `park_max_ms`, or four hours.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub park_max_ms: Option<u64> => Field::new(None::<u64>).input(
-            crate::cli::projection::Input::value("park-max", "DURATION", |slot, value| {
-                *slot = Some(crate::night::util::parse_park_max_ms(value).ok_or_else(|| {
-                    crate::cli::projection::ParseError::Usage(format!("invalid park-max duration: {value}"))
-                })?);
-                Ok(())
-            }).configure(|arg| arg.help("Longest a rate-limited worker is parked before the run moves on (default 4h, 0 parks never)")),
-        ),
+        pub park_max_ms: Option<u64> => park_max(),
         #[serde(default)]
         pub workers: Vec<OrchestrateWorkerSpec> => Field::new(Vec::<OrchestrateWorkerSpec>::new()),
         /// The pane the caller runs in; workers spawn beside it.
@@ -134,7 +122,42 @@ cli_params! {
         #[serde(skip)]
         #[schemars(skip)]
         pub(crate) default_max_cost_micros: i64 => Field::new(0_i64),
+        /// Set by the api layer when the run starts: the tier its workers launch
+        /// through, as `agent spawn --driver`. A plan keeps the terminal.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub(crate) driver: crate::driver::DriverPreference => Field::new(
+            crate::driver::DriverPreference::Pty,
+        ),
     }
+}
+
+/// `--max-cost USD`: most a run's workers may spend in total before the run is
+/// stopped as `budget_exceeded`; `[budgets] default_max_cost` when omitted.
+fn max_cost() -> Field<Option<crate::ledger::Usd>> {
+    Field::new(None::<crate::ledger::Usd>).input(
+        crate::cli::projection::Input::value("max-cost", "USD", |slot, value| {
+            *slot = Some(
+                crate::ledger::Usd::parse(value)
+                    .map_err(crate::cli::projection::ParseError::Usage)?,
+            );
+            Ok(())
+        })
+        .configure(|arg| arg.help("Stop the run once its workers have spent this many US dollars")),
+    )
+}
+
+/// `--park-max DURATION`: longest a worker waits for a usage limit to reset
+/// before the run gives up on it; four hours when omitted.
+fn park_max() -> Field<Option<u64>> {
+    Field::new(None::<u64>).input(
+        crate::cli::projection::Input::value("park-max", "DURATION", |slot, value| {
+            *slot = Some(crate::night::util::parse_park_max_ms(value).ok_or_else(|| {
+                crate::cli::projection::ParseError::Usage(format!("invalid park-max duration: {value}"))
+            })?);
+            Ok(())
+        }).configure(|arg| arg.help("Longest a rate-limited worker is parked before the run moves on (default 4h, 0 parks never)")),
+    )
 }
 
 cli_params! {
@@ -247,6 +270,18 @@ cli_params! {
         /// Agent kind of every worker; `pi` when omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub kind: Option<String> => Field::new(None).input(optional_kind()),
+        /// Which driver to run every worker through, as `agent spawn --driver`;
+        /// `auto` by default.
+        #[serde(default)]
+        pub driver: crate::driver::DriverPreference => Field::new(crate::driver::DriverPreference::Auto)
+            .input(crate::cli::agent::bindings::driver()),
+        /// Most the workers may spend in total, from the cost ledger, before the
+        /// run is stopped as `budget_exceeded`; as `orchestrate run --max-cost`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub max_cost: Option<crate::ledger::Usd> => max_cost(),
+        /// Longest a worker waits for a usage limit to reset, as `orchestrate run --park-max`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub park_max_ms: Option<u64> => park_max(),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub model: Option<String> => model(),
         /// Tagged on every worker.

@@ -259,20 +259,15 @@ pub(crate) fn mark_budget_exceeded(run_id: &str) {
 
 pub(crate) fn run_orchestration(
     request_id: String,
-    mut params: OrchestrateRunParams,
+    params: OrchestrateRunParams,
     api_tx: &ApiRequestSender,
+    drivers: &crate::driver::DriverHub,
 ) -> String {
     if let Err(error) = validate_plan(&params) {
         return encode_error_body(&request_id, error);
     }
-    // The config default is resolved here, once, so a later reload does not
-    // change a running run's budget.
-    params.default_max_cost_micros = crate::config::Config::load()
-        .config
-        .budgets
-        .default_max_cost_micros();
     let run_id = next_run_id();
-    start_run(&request_id, params, run_id, api_tx)
+    start_run(&request_id, params, run_id, api_tx, drivers)
 }
 
 /// `orchestrate.fanout`: one run of `count` workers on one prompt. The run id is
@@ -283,6 +278,7 @@ pub(crate) fn fanout(
     request_id: String,
     params: FanoutParams,
     api_tx: &ApiRequestSender,
+    drivers: &crate::driver::DriverHub,
 ) -> String {
     if params.count == 0 || params.prompt.trim().is_empty() {
         return encode_error_body(
@@ -324,12 +320,14 @@ pub(crate) fn fanout(
             workers,
             caller_pane_id: params.caller_pane_id,
             caller_pid: params.caller_pid,
-            max_cost: None,
-            park_max_ms: None,
+            max_cost: params.max_cost,
+            park_max_ms: params.park_max_ms,
             default_max_cost_micros: 0,
+            driver: params.driver,
         },
         run_id,
         api_tx,
+        drivers,
     )
 }
 
@@ -353,11 +351,18 @@ fn start_run(
     mut params: OrchestrateRunParams,
     run_id: String,
     api_tx: &ApiRequestSender,
+    drivers: &crate::driver::DriverHub,
 ) -> String {
+    // The config default is resolved here, once, so a later reload does not
+    // change a running run's budget.
+    params.default_max_cost_micros = crate::config::Config::load()
+        .config
+        .budgets
+        .default_max_cost_micros();
     let speaker = settle_speaker(&mut params, request_id, api_tx);
     register(run_id.clone(), &params);
     if params.wait {
-        return execute(request_id, &run_id, &params, &speaker, api_tx);
+        return execute(request_id, &run_id, &params, &speaker, api_tx, drivers);
     }
     // The run continues on its own thread; the caller gets the live record right away.
     let thread = (
@@ -366,10 +371,11 @@ fn start_run(
         params.clone(),
         speaker,
         api_tx.clone(),
+        drivers.clone(),
     );
     if let Err(err) = crate::thread_spawn::spawn_named("orbix-orchestrate", move || {
-        let (request_id, run_id, params, speaker, api_tx) = thread;
-        let _ = execute(&request_id, &run_id, &params, &speaker, &api_tx);
+        let (request_id, run_id, params, speaker, api_tx, drivers) = thread;
+        let _ = execute(&request_id, &run_id, &params, &speaker, &api_tx, &drivers);
     }) {
         with_run(&run_id, |run| run.status = OrchestrateStatus::Failed);
         return encode_error(
@@ -439,6 +445,7 @@ fn execute(
     params: &OrchestrateRunParams,
     speaker: &Option<String>,
     api_tx: &ApiRequestSender,
+    drivers: &crate::driver::DriverHub,
 ) -> String {
     let started = Instant::now();
     let deadline = params.timeout.map(|ms| started + Duration::from_millis(ms));
@@ -464,6 +471,7 @@ fn execute(
             params,
             startup_timeout_ms,
             api_tx,
+            drivers,
         ) {
             Ok(pane_id) => previous_pane = Some(pane_id),
             Err(error) => {
@@ -692,6 +700,7 @@ fn spawn_worker(
     params: &OrchestrateRunParams,
     startup_timeout_ms: u64,
     api_tx: &ApiRequestSender,
+    drivers: &crate::driver::DriverHub,
 ) -> Result<String, ErrorBody> {
     let team = params.team.clone();
     let start = AgentStartParams {
@@ -703,8 +712,8 @@ fn spawn_worker(
         slot: None,
         env: Default::default(),
         timeout_ms: Some(startup_timeout_ms),
-        // Orchestration workers run in their terminal UI, as before drivers.
-        driver: crate::driver::DriverPreference::Pty,
+        // Fan-out passes its `--driver` through; a plan keeps the terminal UI.
+        driver: params.driver,
     };
     let (pane, workspace_id, worktree_path) = match &worker.worktree {
         Some(worktree) => {
@@ -780,13 +789,13 @@ fn spawn_worker(
                     team: team.clone(),
                     slot: None,
                     env: Default::default(),
-                    driver: crate::driver::DriverPreference::Pty,
+                    driver: params.driver,
                     max_cost: None,
                     prompt: None,
                     wait: false,
                 },
                 api_tx,
-                &crate::driver::DriverHub::default(),
+                drivers,
             );
             let spawned = crate::api::agent_spawn::decode(spawned).map_err(decode_error)?;
             let ResponseResult::AgentSpawned { pane, agent, .. } = spawned else {
@@ -1208,6 +1217,7 @@ mod tests {
             max_cost: None,
             park_max_ms: None,
             default_max_cost_micros: 0,
+            driver: crate::driver::DriverPreference::Pty,
             workers,
             caller_pane_id: None,
             caller_pid: None,

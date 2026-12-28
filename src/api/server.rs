@@ -789,10 +789,10 @@ fn handle_request(
         return super::agent_spawn::spawn_agent(request.id, params, api_tx, drivers);
     }
     if let Method::OrchestrateRun(params) = request.method {
-        return super::orchestrate::run_orchestration(request.id, params, api_tx);
+        return super::orchestrate::run_orchestration(request.id, params, api_tx, drivers);
     }
     if let Method::OrchestrateFanout(params) = request.method {
-        return super::orchestrate::fanout(request.id, params, api_tx);
+        return super::orchestrate::fanout(request.id, params, api_tx, drivers);
     }
     if let Method::OrchestrateStatus(target) = request.method {
         return super::orchestrate::status(request.id, target, api_tx);

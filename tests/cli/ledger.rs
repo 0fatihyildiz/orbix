@@ -3,7 +3,7 @@ use super::harness::*;
 /// A fake `pi` that reports its state and, with every `working` report, a cost
 /// of `USD`. A task containing "hold" keeps it working, reporting cost, until
 /// the pane is closed.
-fn write_costed_pi(bin: &Path, usd: &str) {
+pub(super) fn write_costed_pi(bin: &Path, usd: &str) {
     use std::os::unix::fs::PermissionsExt;
 
     fs::create_dir_all(bin).unwrap();
@@ -20,7 +20,7 @@ fn write_costed_pi(bin: &Path, usd: &str) {
     fs::set_permissions(&fake_pi, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn state_file(runtime_dir: &Path, name: &str) -> PathBuf {
+pub(super) fn state_file(runtime_dir: &Path, name: &str) -> PathBuf {
     runtime_dir.join("state").join(app_dir_name()).join(name)
 }
 

@@ -375,3 +375,191 @@ fn fanout_task_file_precreates_tasks_and_worktree_workers_honor_the_cap() {
 
     cleanup_spawned_orbix(orbix, base);
 }
+
+#[test]
+fn fanout_stops_at_its_budget_and_journals_the_breach() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let socket_path = runtime_dir.join("orbix.sock");
+    super::ledger::write_costed_pi(&base.join("bin"), "0.6");
+    let orbix = spawn_orbix_with_bin_ahead(
+        &config_home,
+        &runtime_dir,
+        &socket_path,
+        &base.join("bin"),
+        "onboarding = false\n",
+    );
+    wait_for_socket(&socket_path, Duration::from_secs(5));
+    run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+
+    // Two workers holding their panes report 0.6 each: the second crosses 1.
+    let report = run_cli_json(
+        &socket_path,
+        &[
+            "fanout",
+            "--count",
+            "2",
+            "--prompt",
+            "hold the fort",
+            "--kind",
+            "pi",
+            "--max-cost",
+            "1",
+            "--timeout",
+            "60000",
+        ],
+    );
+    assert_eq!(report["result"]["status"], "budget_exceeded", "{report}");
+    let status = run_cli_json(&socket_path, &["orchestrate", "status", "r1"]);
+    assert_eq!(status["result"]["run"]["status"], "budget_exceeded");
+    let panes = run_cli_json(&socket_path, &["pane", "list"])["result"]["panes"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(
+        panes, 1,
+        "the run's two worker panes close; the lead pane stays"
+    );
+    let journal =
+        fs::read_to_string(super::ledger::state_file(&runtime_dir, "audit.jsonl")).unwrap();
+    let lines: Vec<&str> = journal
+        .lines()
+        .filter(|line| line.contains("\"method\":\"budget.exceeded\""))
+        .collect();
+    assert_eq!(lines.len(), 1, "one line per breach: {journal}");
+    let line: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(line["params"]["budget"], "r1");
+    assert_eq!(line["params"]["limit_usd"], "1");
+    assert_eq!(line["params"]["spent_usd"], "1.2");
+    let entries = run_cli_json(&socket_path, &["ledger", "list", "--json"])["result"]["entries"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert!(
+        entries.iter().all(|entry| entry["task"] == "r1"),
+        "worker entries name the run that budgets them: {entries:?}"
+    );
+
+    cleanup_spawned_orbix(orbix, base);
+}
+
+#[test]
+fn fanout_passes_its_driver_to_every_worker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = unique_test_dir();
+    let (bin, home) = super::drivers::adapters(&base);
+    // Over the terminal the kind's own program runs in the pane: a fake `claude`
+    // that reports idle like a terminal agent does.
+    fs::write(
+        bin.join("claude"),
+        format!(
+            "#!/bin/sh\nexport ORBIX_AGENT=claude\n'{}' pane report-agent \"$ORBIX_PANE_ID\" --source custom:fake-claude --agent claude --state idle >/dev/null\nwhile IFS= read -r line; do :; done\n",
+            env!("CARGO_BIN_EXE_orbix")
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+    let socket_path = base.join("runtime").join("orbix.sock");
+    let orbix = super::drivers::spawn_driver_server(
+        &base.join("config"),
+        &base.join("runtime"),
+        &socket_path,
+        &bin,
+        &home,
+        &[],
+    );
+    run_cli_json(
+        &socket_path,
+        &["workspace", "create", "--cwd", base.to_str().unwrap()],
+    );
+    let tier_of = |run: &str| {
+        run_cli_json(&socket_path, &["agent", "list"])["result"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|agent| agent["name"].as_str().unwrap_or("").starts_with(run))
+            .map(|agent| {
+                (
+                    agent["name"].as_str().unwrap().to_owned(),
+                    agent["driver"]["tier"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // The default walks the ladder like `agent spawn`: ACP with the adapter installed.
+    let run = run_cli_json(
+        &socket_path,
+        &[
+            "fanout",
+            "--count",
+            "2",
+            "--prompt",
+            "sum it up",
+            "--kind",
+            "claude",
+            "--no-wait",
+        ],
+    );
+    assert_eq!(run["result"]["type"], "orchestrate_run", "{run}");
+    let mut tiers = Vec::new();
+    assert!(
+        wait_until(Duration::from_secs(20), Duration::from_millis(100), || {
+            tiers = tier_of("fan-r1-");
+            tiers.len() == 2
+        }),
+        "both workers did not appear: {tiers:?}"
+    );
+    tiers.sort();
+    assert_eq!(
+        tiers,
+        vec![
+            ("fan-r1-1".to_owned(), "acp".to_owned()),
+            ("fan-r1-2".to_owned(), "acp".to_owned())
+        ]
+    );
+    run_cli_json(&socket_path, &["orchestrate", "stop", "r1"]);
+
+    // `--driver pty` reaches every worker instead.
+    let run = run_cli_json(
+        &socket_path,
+        &[
+            "fanout",
+            "--count",
+            "2",
+            "--prompt",
+            "sum it up",
+            "--kind",
+            "claude",
+            "--driver",
+            "pty",
+            "--no-wait",
+        ],
+    );
+    assert_eq!(run["result"]["type"], "orchestrate_run", "{run}");
+    let mut tiers = Vec::new();
+    assert!(
+        wait_until(Duration::from_secs(20), Duration::from_millis(100), || {
+            tiers = tier_of("fan-r2-");
+            tiers.len() == 2
+        }),
+        "both workers did not appear: {tiers:?}"
+    );
+    tiers.sort();
+    assert_eq!(
+        tiers,
+        vec![
+            ("fan-r2-1".to_owned(), "pty".to_owned()),
+            ("fan-r2-2".to_owned(), "pty".to_owned())
+        ]
+    );
+    run_cli_json(&socket_path, &["orchestrate", "stop", "r2"]);
+
+    cleanup_spawned_orbix(orbix, base);
+}

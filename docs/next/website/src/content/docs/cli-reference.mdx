@@ -486,7 +486,7 @@ orbix agent inbox [--all] [--wait] [--timeout MS] [--json]
 orbix orchestrate run <plan.json|-> [--no-wait] [--timeout MS]
 orbix orchestrate status <run-id>
 orbix orchestrate stop <run-id>
-orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--no-wait] [--timeout MS] [--json]
+orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--driver TIER] [--max-cost USD] [--park-max DURATION] [--no-wait] [--timeout MS] [--json]
 orbix agent rename <target> <name>|--clear
 orbix agent focus <target>
 orbix agent wait <target> [--until STATUS]... [--timeout MS]
@@ -904,7 +904,7 @@ Costs come from three places. A pane's hook posts them with its state report: `p
 
 Budgets stop work: `orchestrate run --max-cost USD`, `agent spawn --max-cost USD`, and `night run --max-cost USD` cap what the task's panes may spend, from the ledger, before Orbix closes them exactly as `orchestrate stop` does; `[budgets] default_max_cost` applies when the flag names none, and `--max-cost 0` never stops. Exactly at the limit does not stop; over it, the run reads `budget_exceeded` in `orchestrate status`, and a `budget.exceeded` line with the task, limit, and spend is written to the audit journal every time, even when the pane is already gone.
 
-`otel status` shows the `[otel]` export configuration with every header value redacted, the transport (`curl` with its version, or `curl_missing`, which turns export off), the transport (`curl` with its version, or `curl_missing`, which turns export off), and the exporter's counters: batches `sent`, `failed`, `posts` (attempts including retries), events `dropped`, and `queued`.
+`otel status` shows the `[otel]` export configuration with every header value redacted, the transport (`curl` with its version, or `curl_missing`, which turns export off), and the exporter's counters: batches `sent`, `failed`, `posts` (attempts including retries), events `dropped`, and `queued`.
 
 ## Rate-limit parking
 

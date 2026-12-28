@@ -35,7 +35,7 @@ pub(crate) fn command() -> clap::Command {
     projection::command("fanout", FanoutProjection::arguments())
         .about("Start N workers on one prompt as one run that task claims and file reservations coordinate")
         .override_usage(
-            "orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--no-wait] [--timeout MS] [--json]",
+            "orbix fanout --count N --prompt TEXT [--kind K] [--model M] [--team T] [--worktree] [--cwd DIR] [--task-file PLAN.json] [--driver TIER] [--max-cost USD] [--park-max DURATION] [--no-wait] [--timeout MS] [--json]",
         )
         .after_help("Every worker gets the same prompt after a short preamble that names its index and tells it to divide the work with `orbix task claim` and `orbix reserve`. The run is an ordinary orchestrate run (`orchestrate status|stop`), so worktree caps apply with --worktree and `orchestrate stop` closes exactly its workers. --task-file is a JSON array of {title, notes?, priority?} added with `task add` before the workers start. JSON is the only output format; --json is accepted and redundant.")
 }
@@ -67,6 +67,9 @@ pub(super) fn run_fanout_command(args: &[String]) -> io::Result<i32> {
         caller_pane_id,
         caller_pid,
         layout,
+        driver,
+        max_cost,
+        park_max_ms,
     } = params;
     let cwd = match cwd {
         Some(cwd) => cwd,
@@ -96,6 +99,9 @@ pub(super) fn run_fanout_command(args: &[String]) -> io::Result<i32> {
             json: false,
             caller_pane_id,
             caller_pid,
+            driver,
+            max_cost,
+            park_max_ms,
         }),
     })?)
 }
@@ -184,9 +190,20 @@ mod tests {
             "--timeout",
             "5000",
             "--json",
+            "--driver",
+            "pty",
+            "--max-cost",
+            "2.5",
+            "--park-max",
+            "30m",
         ])
         .unwrap();
         assert_eq!(params.count, 3);
+        assert_eq!(params.driver, crate::driver::DriverPreference::Pty);
+        assert_eq!(
+            (params.max_cost.map(|c| c.to_decimal()), params.park_max_ms),
+            (Some("2.5".into()), Some(1_800_000))
+        );
         assert_eq!(params.prompt, "Fix the tests");
         assert_eq!(
             (
