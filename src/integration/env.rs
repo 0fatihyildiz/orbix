@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 #[cfg(test)]
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::MutexGuard;
 
 use portable_pty::CommandBuilder;
 
@@ -245,34 +245,65 @@ pub(crate) fn home_dir() -> io::Result<PathBuf> {
     ))
 }
 
+/// The environment an integration test replaces: the home it installs into,
+/// the XDG dirs, and every agent's configuration-home variable. A test clears
+/// or points these at its own directories and leaves them; the lock puts the
+/// process's values back when the test ends, under the lock still.
+#[cfg(test)]
+const GUARDED_ENV_KEYS: &[&str] = &[
+    "HOME",
+    "APPDATA",
+    "USERPROFILE",
+    "XDG_CONFIG_HOME",
+    "XDG_STATE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    PI_CODING_AGENT_DIR_ENV_VAR,
+    OMP_CONFIG_DIR_ENV_VAR,
+    CLAUDE_CONFIG_DIR_ENV_VAR,
+    CODEX_HOME_ENV_VAR,
+    KIMI_CODE_HOME_ENV_VAR,
+    COPILOT_HOME_ENV_VAR,
+    QODERCLI_CONFIG_DIR_ENV_VAR,
+    QWEN_HOME_ENV_VAR,
+    CURSOR_CONFIG_DIR_ENV_VAR,
+    ANTIGRAVITY_CLI_CONFIG_DIR_ENV_VAR,
+    GROK_CONFIG_DIR_ENV_VAR,
+    GROK_HOME_ENV_VAR,
+    HERMES_HOME_ENV_VAR,
+    OPENCODE_CONFIG_DIR_ENV_VAR,
+];
+
 #[cfg(test)]
 pub(crate) struct IntegrationEnvLock {
     _guard: MutexGuard<'static, ()>,
-    #[cfg(windows)]
-    appdata: Option<std::ffi::OsString>,
+    /// The guarded variables as the test found them.
+    env: Vec<(&'static str, Option<std::ffi::OsString>)>,
 }
 
 #[cfg(test)]
 impl Drop for IntegrationEnvLock {
     fn drop(&mut self) {
-        #[cfg(windows)]
-        if let Some(appdata) = self.appdata.take() {
-            std::env::set_var("APPDATA", appdata);
-        } else {
-            std::env::remove_var("APPDATA");
+        // The guard still held serializes every environment writer.
+        for (key, value) in self.env.drain(..) {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
         }
     }
 }
 
 #[cfg(test)]
 pub(crate) fn integration_env_lock() -> IntegrationEnvLock {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    let guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
-    IntegrationEnvLock {
-        _guard: guard,
-        #[cfg(windows)]
-        appdata: std::env::var_os("APPDATA"),
-    }
+    let guard = crate::config::test_config_env_lock()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let env = GUARDED_ENV_KEYS
+        .iter()
+        .map(|key| (*key, std::env::var_os(key)))
+        .collect();
+    IntegrationEnvLock { _guard: guard, env }
 }
 
 #[cfg(test)]
