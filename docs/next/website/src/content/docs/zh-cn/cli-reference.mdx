@@ -127,7 +127,7 @@ orbix relay revoke --all [--invitations] [--json]  # 忘掉所有设备以及所
 orbix relay link [--url URL] [--token KEY] [--name LABEL]   # 在另一台机器上：加入机群
 ```
 
-`serve --listen` 接受 `127.0.0.1:PORT` (仅本机)、`0.0.0.0:PORT` (局域网或 VPN) 或端口 `0` (任选空闲端口)；带 `--json` 时在开始监听后打印一行 `{"id","listen","url","loopback"}`。`pair` 打印 `http://<host>:<port>/#k=<key>` (若 `PATH` 中有 `qrencode` 还会打印二维码)，在 `[relay] pairing_ttl` (或 `--ttl`) 内有效且只能用于一台设备；`--host` 是手机能访问到的地址 (默认为监听地址，`0.0.0.0` 时为机器的局域网名)。`link` 在 `--url` 中接受完整的配对链接，或裸 URL 加 `--token`，把注册信息保存到 `<state_dir>/relay/link.json`，之后的运行不带参数即可重新连接；当中继不再认识它时以 `relay_link_revoked` 退出。配对、链接以及通过 https 从手机访问，见[中继页面](/docs/zh-cn/relay/)。
+`serve --listen` 接受 `127.0.0.1:PORT` (仅本机)、`0.0.0.0:PORT` (局域网或 VPN) 或端口 `0` (任选空闲端口)；带 `--json` 时在开始监听后打印一行 `{"id","listen","url","loopback"}`。`pair` 打印 `http://<host>:<port>/#k=<key>` (若 `PATH` 中有 `qrencode` 还会打印二维码)，在 `[relay] pairing_ttl` (或 `--ttl`) 内有效且只能用于一台设备；`--host` 是手机能访问到的地址 (默认为监听地址，`0.0.0.0` 时为机器的局域网名)。`link` 在 `--url` 中接受完整的配对链接，或裸 URL 加 `--token`，把注册信息保存到 `<state_dir>/relay/link.json`，之后的运行不带参数即可重新连接；当中继不再认识它时以 `relay_link_revoked` 退出。配对、链接以及从手机访问，见[中继页面](/docs/zh-cn/relay/)。
 
 错误以 `orbix relay: <message> (<code>)` 打印，带 `--json` 时在 stderr 上输出 `{"error":{"code","message"}}` 信封，退出码为 1：`relay_not_running` (`pair`、`status`、`revoke` 在状态目录下找不到中继)、`relay_unreachable`、`relay_disabled` (`[relay] enabled = false`)、`relay_listen_invalid`、`relay_ttl_invalid`、`relay_full` (所有配对名额都已占用)、`relay_unknown_device`、`relay_link_revoked`。用法错误为退出码 2。
 

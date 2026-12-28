@@ -17,7 +17,7 @@ orbix relay revoke <ID>                # forget a phone so its key opens nothing
 
 - **Approve or decline** a blocked agent with its kind's own answer keys, or pick one of a structured driver's options. The dialog's class travels with the answer, so one composed from the list cannot land on a dialog that replaced the one you read (`approval_dialog_changed`).
 - **Interrupt** an agent.
-- **See the fleet**: every machine, its workspaces, and each agent's kind, name, and state, with the blocked ones first and their dialog excerpt. The page updates over a stream as agents change state.
+- **See the fleet**: every machine, its workspaces, each agent's kind, name, and state, with the blocked ones first and their dialog excerpt, and every active orchestrate run plus the most recent finished ones (`orchestrate.list`). The page updates over a stream as agents change state.
 
 That is the whole vocabulary. The relay runs a phone's request as the user through the local socket API, journaled as the `relay` actor with the device that asked, so `orbix audit list` shows who approved what from where. Nothing else can be asked of a relay: no keys, no prompts, no panes.
 
@@ -34,7 +34,7 @@ On another machine with Orbix, run `orbix relay link` with a pairing link made f
 ## Reaching a phone
 
 - **On the relay machine itself**: `http://127.0.0.1:8787` works in a local browser.
-- **On a LAN or VPN**: serve with `orbix relay serve --listen 0.0.0.0:8787`. Browsers expose WebCrypto only on secure contexts, so put a TLS reverse proxy such as Caddy in front (`caddy reverse-proxy --from relay.lan --to :8787 --internal`) or use an https name such as Tailscale's; the page says so when it cannot decrypt rather than showing a blank screen. The relay itself stays plain HTTP.
+- **On a LAN or VPN**: serve with `orbix relay serve --listen 0.0.0.0:8787` and open `http://<host>:8787`. Browsers expose WebCrypto only on secure contexts, so over plain HTTP the page switches to its own built-in cryptography — a dependency-free AES-256-GCM, SHA-256, HMAC, and HKDF implementation that produces the same bytes and is checked against WebCrypto and against the Rust vectors — and says so in a notice. It is a little slower and the page itself travels in clear text, so HTTPS is still recommended: put a TLS reverse proxy such as Caddy in front (`caddy reverse-proxy --from relay.lan --to :8787 --internal`) or use an https name such as Tailscale's, and the page uses WebCrypto. The relay itself stays plain HTTP.
 - **Over the internet**: the same reverse proxy with a public certificate, or a VPN. Never expose the plain port.
 
 ## Configuration

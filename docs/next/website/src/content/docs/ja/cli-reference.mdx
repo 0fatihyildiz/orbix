@@ -127,7 +127,7 @@ orbix relay revoke --all [--invitations] [--json]  # すべてのデバイスと
 orbix relay link [--url URL] [--token KEY] [--name LABEL]   # 別のマシンで: フリートに参加
 ```
 
-`serve --listen` には `127.0.0.1:PORT` (このマシンのみ)、`0.0.0.0:PORT` (LAN や VPN)、空きポートを選ぶ `0` を指定できます。`--json` ではリッスンを開始した時点で `{"id","listen","url","loopback"}` を 1 行出力します。`pair` は `http://<host>:<port>/#k=<key>` を表示します (`qrencode` が `PATH` にあれば QR コードも)。有効期間は `[relay] pairing_ttl` (または `--ttl`)、使えるのは 1 台だけです。`--host` は電話から到達できるアドレスです (既定はリッスンアドレス、`0.0.0.0` ならマシンの LAN 名)。`link` は `--url` にペアリングリンク全体を渡すか、URL と `--token` を組み合わせて指定し、登録を `<state_dir>/relay/link.json` に保存します。以降は引数なしで再接続し、リレーが認識しなくなると `relay_link_revoked` で終了します。ペアリング、リンク、https での電話からの到達方法は[リレーのページ](/docs/ja/relay/)を参照してください。
+`serve --listen` には `127.0.0.1:PORT` (このマシンのみ)、`0.0.0.0:PORT` (LAN や VPN)、空きポートを選ぶ `0` を指定できます。`--json` ではリッスンを開始した時点で `{"id","listen","url","loopback"}` を 1 行出力します。`pair` は `http://<host>:<port>/#k=<key>` を表示します (`qrencode` が `PATH` にあれば QR コードも)。有効期間は `[relay] pairing_ttl` (または `--ttl`)、使えるのは 1 台だけです。`--host` は電話から到達できるアドレスです (既定はリッスンアドレス、`0.0.0.0` ならマシンの LAN 名)。`link` は `--url` にペアリングリンク全体を渡すか、URL と `--token` を組み合わせて指定し、登録を `<state_dir>/relay/link.json` に保存します。以降は引数なしで再接続し、リレーが認識しなくなると `relay_link_revoked` で終了します。ペアリング、リンク、電話からの到達方法は[リレーのページ](/docs/ja/relay/)を参照してください。
 
 エラーは `orbix relay: <message> (<code>)`、`--json` では stderr に `{"error":{"code","message"}}` エンベロープとして出力され、終了コードは 1 です: `relay_not_running` (`pair`、`status`、`revoke` が状態ディレクトリにリレーを見つけられない)、`relay_unreachable`、`relay_disabled` (`[relay] enabled = false`)、`relay_listen_invalid`、`relay_ttl_invalid`、`relay_full` (ペアリングの枠がすべて使用中)、`relay_unknown_device`、`relay_link_revoked`。使い方の誤りは終了コード 2 です。
 

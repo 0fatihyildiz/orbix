@@ -156,7 +156,7 @@ Orbix 接收 [OSC 7577 Program Resume](https://www.superlogical.com/rex/docs/bui
 - 配对之后的一切都是 HKDF-SHA-256 会话密钥下的 AES-256-GCM，每个方向的单调序号同时用作 nonce 和 AAD；重放或乱序的信封在两侧都会被拒绝。配对尝试和错误的证明按地址限流；命令按会话限速。
 - 手机只能做三件事：用该智能体种类的 `--yes`/`--no` 键或驱动选项回答被阻塞的智能体 (会核对对话框类别)，以及中断智能体。中继是一份允许列表，不是远程 shell。每次应答都以 `actor: {kind: "relay", relay, device}` 记入审计日志。
 - 配对链接在过期 (`[relay] pairing_ttl`，10 分钟) 或被使用之前是一个持有者密钥；已配对的设备在 `orbix relay revoke` 之前也是如此。`<state_dir>/relay/` 下静态保存的密钥位于 `0700` 目录中，权限为 `0600`。只有中继机器上的 CLI，持有所留下的管理员令牌并经由环回地址，才能配对、列出和吊销。
-- `--listen 0.0.0.0` 向局域网暴露一个加密服务：页面和 API 不会泄露任何明文，但任何能访问该端口的人都可以尝试配对，限流会约束这种尝试。中继本身是明文 HTTP；面向互联网时请使用 VPN 或 TLS 反向代理 (浏览器本来就要求 https 才能使用页面的 WebCrypto)。`orbix relay link` 只讲明文 `http://`：请通过 SSH 或 VPN 建立隧道。
+- `--listen 0.0.0.0` 向局域网暴露一个加密服务：页面和 API 不会泄露任何明文，但任何能访问该端口的人都可以尝试配对，限流会约束这种尝试。中继本身是明文 HTTP。通过明文 HTTP 时，页面使用自带的内建 AES-256-GCM (已对照 WebCrypto 和 Rust 向量验证) 代替 WebCrypto (浏览器只在 https 下提供)；API 载荷保持加密，但页面本身是明文传输的，可能在途中被替换，因此局域网同样应当使用 Caddy 之类的 TLS 反向代理。面向互联网时请使用 VPN 或该代理。`orbix relay link` 只讲明文 `http://`：请通过 SSH 或 VPN 建立隧道。
 
 ## 成本账本与 OpenTelemetry 导出
 
