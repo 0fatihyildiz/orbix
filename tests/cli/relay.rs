@@ -588,6 +588,65 @@ fn a_linked_machine_joins_the_fleet_and_answers_through_the_relay() {
     cleanup_spawned_orbix(host.orbix, host.base.clone());
 }
 
+/// The relay labels belong to the relay's own connection: a script on the host
+/// that writes them into a raw request is journaled as the user, and a pane
+/// that writes them keeps its pane identity. The answer itself still runs.
+#[test]
+fn relay_labels_from_a_plain_client_name_no_relay() {
+    // Short: the client socket path under it must stay under 108 bytes.
+    let machine = Machine::start("labels");
+    let pane = spawn_blocked(&machine, "blocked-one");
+    let approval = wait_blocked(&machine, &pane, "claude");
+    let class = approval["class"].as_str().unwrap();
+    let answered = socket_json(
+        &machine.socket_path,
+        &format!(
+            r#"{{"id":"script","method":"approvals.answer","params":{{"target":"{pane}","answer":"yes","class":"{class}"}},"caller_relay":"r-script","caller_relay_device":"d-script"}}"#
+        ),
+    );
+    assert_eq!(
+        answered["result"]["type"], "approval_answered",
+        "{answered}"
+    );
+    let lines = machine.journal_lines("approvals.answer");
+    let line = lines
+        .iter()
+        .find(|line| line["actor"]["kind"] != "pane")
+        .unwrap_or_else(|| panic!("no plain answer in {lines:?}"));
+    assert_eq!(line["actor"]["kind"], "user", "{lines:?}");
+    assert!(line["actor"].get("relay").is_none(), "{lines:?}");
+    assert!(line["actor"].get("device").is_none(), "{lines:?}");
+    assert_eq!(line["outcome"], "ok");
+
+    // From a pane that claims the relay too: the pane, as always.
+    let second = spawn_blocked(&machine, "blocked-two");
+    let approval = wait_blocked(&machine, &second, "claude");
+    let class = approval["class"].as_str().unwrap();
+    let lead = machine.lead_pane.as_str();
+    let answered = socket_json(
+        &machine.socket_path,
+        &format!(
+            r#"{{"id":"pane","method":"approvals.answer","params":{{"target":"{second}","answer":"yes","class":"{class}"}},"caller_pane_id":"{lead}","caller_relay":"r-script","caller_relay_device":"d-script"}}"#
+        ),
+    );
+    assert_eq!(
+        answered["result"]["type"], "approval_answered",
+        "{answered}"
+    );
+    let lines = machine.journal_lines("approvals.answer");
+    let pane_line = lines
+        .iter()
+        .find(|line| line["actor"]["kind"] == "pane")
+        .unwrap_or_else(|| panic!("no pane answer in {lines:?}"));
+    assert_eq!(pane_line["actor"]["pane_id"], lead, "{lines:?}");
+    assert!(pane_line["actor"].get("relay").is_none(), "{lines:?}");
+    assert!(
+        !lines.iter().any(|line| line["actor"]["kind"] == "relay"),
+        "{lines:?}"
+    );
+    cleanup_spawned_orbix(machine.orbix, machine.base.clone());
+}
+
 /// One raw newline-delimited request over the api socket, as a script sends it.
 fn socket_json(socket_path: &Path, request: &str) -> serde_json::Value {
     let mut stream = UnixStream::connect(socket_path).unwrap();

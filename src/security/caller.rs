@@ -35,8 +35,10 @@ pub struct RequestContext {
     pub auth: Option<String>,
     /// Set by `orbix relay serve` and `orbix relay link` when they run a
     /// phone's command: the relay's id, so the journal records the request as
-    /// the `relay` actor. A label only: it grants nothing, and a pane or
-    /// token caller keeps its narrower identity whatever this says.
+    /// the `relay` actor. Believed only on a connection the kernel says is a
+    /// relay process (the api layer drops it everywhere else, see
+    /// [`Self::without_relay`]); a label only, that grants nothing, and a
+    /// pane or token caller keeps its narrower identity whatever this says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caller_relay: Option<String>,
     /// The paired device the relay acted for, beside `caller_relay`.
@@ -69,6 +71,16 @@ impl RequestContext {
             relay: relay.to_owned(),
             device: self.caller_relay_device.clone().unwrap_or_default(),
         })
+    }
+
+    /// The same context with both relay labels dropped: for a request that did
+    /// not come from a relay process. Anyone may write the fields, so they are
+    /// kept only where the kernel named the connection's peer as this program
+    /// running the relay; everywhere else the request is who it otherwise is.
+    pub(crate) fn without_relay(mut self) -> Self {
+        self.caller_relay = None;
+        self.caller_relay_device = None;
+        self
     }
 }
 
@@ -484,6 +496,30 @@ mod tests {
             None
         );
         assert_eq!(RequestContext::default().relay_actor(), None);
+    }
+
+    #[test]
+    fn a_context_that_is_not_the_relay_loses_both_labels_and_nothing_else() {
+        let context = RequestContext::from_line(
+            r#"{"id":"1","method":"ping","params":{},"caller_pane_id":"w1-2","caller_pid":42,"caller_relay":"r-1","caller_relay_device":"d-1"}"#,
+        );
+        assert_eq!(
+            context.clone().without_relay(),
+            RequestContext {
+                caller_pane_id: Some("w1-2".into()),
+                caller_pid: Some(42),
+                auth: None,
+                caller_relay: None,
+                caller_relay_device: None,
+            }
+        );
+        assert_eq!(context.clone().without_relay().relay_actor(), None);
+        // The context it was taken from keeps its labels.
+        assert_eq!(context.caller_relay.as_deref(), Some("r-1"));
+        assert_eq!(
+            RequestContext::default().without_relay(),
+            RequestContext::default()
+        );
     }
 
     #[test]

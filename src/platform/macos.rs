@@ -610,7 +610,7 @@ fn process_argv0_name(pid: u32) -> Option<String> {
 }
 
 /// Raw `sysctl(KERN_PROCARGS2)` call. Returns the full buffer.
-fn kern_procargs2(pid: u32) -> Option<Vec<u8>> {
+pub(super) fn kern_procargs2(pid: u32) -> Option<Vec<u8>> {
     unsafe {
         let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
 
@@ -1023,7 +1023,7 @@ fn comm_from_bsdinfo(info: &libc::proc_bsdinfo) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-fn process_argv(pid: u32) -> Option<Vec<String>> {
+pub(super) fn process_argv(pid: u32) -> Option<Vec<String>> {
     let buf = kern_procargs2(pid)?;
     procargs2_argv(&buf)
 }

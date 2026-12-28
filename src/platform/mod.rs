@@ -224,6 +224,75 @@ pub(crate) fn local_stream_peer_credentials(
     None
 }
 
+/// Whether `pid` is this program running the relay: `orbix relay serve` on the
+/// relay's host or `orbix relay link` on a machine linked to it. The kernel
+/// names the process behind a socket, and this is what that process is as the
+/// kernel sees it: the executable is this one (a program that merely calls
+/// itself `orbix` does not pass) and its command is the relay.
+#[cfg(unix)]
+pub(crate) fn is_relay_process(pid: u32) -> bool {
+    let Some((exe, argv)) = process_image(pid) else {
+        return false;
+    };
+    std::env::current_exe()
+        .map(|current| same_file(&exe, &current))
+        .unwrap_or(false)
+        && is_relay_command(&argv)
+}
+
+/// Where the platform cannot look into a process, nothing is the relay.
+#[cfg(not(unix))]
+pub(crate) fn is_relay_process(_pid: u32) -> bool {
+    false
+}
+
+/// `orbix relay serve|link`, behind `--session`, the one global flag that may
+/// precede the command. Any other command is not the relay, whatever follows.
+fn is_relay_command(argv: &[String]) -> bool {
+    let command = match argv.get(1).map(String::as_str) {
+        Some("relay") => argv.get(2..).unwrap_or(&[]),
+        Some("--session") => match argv.get(3).map(String::as_str) {
+            Some("relay") => argv.get(4..).unwrap_or(&[]),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    matches!(command.first().map(String::as_str), Some("serve" | "link"))
+}
+
+/// Whether two paths name one file, through symlinks and hard links.
+#[cfg(unix)]
+fn same_file(left: &std::path::Path, right: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(left), std::fs::metadata(right)) {
+        (Ok(left), Ok(right)) => left.dev() == right.dev() && left.ino() == right.ino(),
+        _ => false,
+    }
+}
+
+/// The executable and the arguments of a running process.
+#[cfg(target_os = "linux")]
+fn process_image(pid: u32) -> Option<(std::path::PathBuf, Vec<String>)> {
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    Some((exe, process_argv(pid)?))
+}
+
+/// From `sysctl(KERN_PROCARGS2)`: the executable leads the buffer the
+/// arguments follow.
+#[cfg(target_os = "macos")]
+fn process_image(pid: u32) -> Option<(std::path::PathBuf, Vec<String>)> {
+    let buffer = kern_procargs2(pid)?;
+    let rest = buffer.get(4..)?;
+    let exec_end = rest.iter().position(|&byte| byte == 0)?;
+    let exe = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&rest[..exec_end]));
+    Some((exe, process_argv(pid)?))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn process_image(_pid: u32) -> Option<(std::path::PathBuf, Vec<String>)> {
+    None
+}
+
 /// The effective user id of this process.
 #[cfg(unix)]
 pub(crate) fn current_uid() -> u32 {
@@ -996,6 +1065,50 @@ fn child_exit_classification_only_checkpoints_interruptions() {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_relay_command_is_the_relay() {
+        let argv = |parts: &[&str]| {
+            parts
+                .iter()
+                .map(|part| part.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert!(is_relay_command(&argv(&[
+            "orbix", "relay", "serve", "--json"
+        ])));
+        assert!(is_relay_command(&argv(&[
+            "orbix", "relay", "link", "--url", "http://x"
+        ])));
+        assert!(is_relay_command(&argv(&[
+            "/usr/bin/orbix",
+            "--session",
+            "work",
+            "relay",
+            "serve"
+        ])));
+        assert!(!is_relay_command(&argv(&["orbix", "relay"])));
+        assert!(!is_relay_command(&argv(&["orbix", "relay", "pair"])));
+        // The words after another command name an agent, not the relay.
+        assert!(!is_relay_command(&argv(&[
+            "orbix", "agent", "spawn", "relay", "serve"
+        ])));
+        assert!(!is_relay_command(&argv(&[
+            "orbix",
+            "--session",
+            "relay",
+            "serve"
+        ])));
+        assert!(!is_relay_command(&argv(&["/bin/sh"])));
+        assert!(!is_relay_command(&argv(&[])));
+    }
+
+    #[test]
+    fn this_test_process_is_not_the_relay() {
+        assert!(!is_relay_process(std::process::id()));
+        // A pid that cannot exist either.
+        assert!(!is_relay_process(u32::MAX));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

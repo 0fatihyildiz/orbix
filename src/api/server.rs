@@ -417,9 +417,9 @@ fn handle_connection_with_stop(
     crate::logging::api_request_started(&request_id, method, changes_ui);
     // Who is asking, from the envelope or the method's own caller parameter; the
     // journal entry is prepared before dispatch consumes the request.
-    let context = RequestContext::from_line(line);
-    // A request with no pane and no token that says it ran for a relay is
-    // journaled as that relay; panes and tokens keep their own identity.
+    // A request with no pane and no token that ran for a relay is journaled as
+    // that relay; panes and tokens keep their own identity.
+    let context = relay_labelled(&stream, RequestContext::from_line(line));
     let relay = context.relay_actor();
     let mut audit = security.audit().begin(&request.method);
     let mut request = request;
@@ -666,6 +666,21 @@ fn handle_connection_with_stop(
 /// it says it acted for, or the user.
 fn user_actor(context: &RequestContext) -> Actor {
     context.relay_actor().unwrap_or(Actor::User)
+}
+
+/// The request's envelope with its relay labels kept only on a connection from
+/// the relay itself: the kernel names the peer, and it must be this program
+/// running `orbix relay serve` or `orbix relay link`. Any other client that
+/// writes `caller_relay` is who it otherwise is, so the journal never credits
+/// a phone with what a script on the host did.
+fn relay_labelled(stream: &LocalStream, context: RequestContext) -> RequestContext {
+    let from_relay = crate::platform::local_stream_peer_credentials(stream)
+        .is_some_and(|peer| crate::platform::is_relay_process(peer.pid));
+    if from_relay {
+        context
+    } else {
+        context.without_relay()
+    }
 }
 
 /// Writes the journal entry for a request whose `response` is known, or that
@@ -1506,6 +1521,53 @@ mod tests {
         let client = crate::ipc::connect_local_stream(&path).unwrap();
         let server = listener.accept().unwrap();
         (client, server, path)
+    }
+
+    #[test]
+    fn relay_labels_from_another_client_are_dropped() {
+        let directory = unique_test_path("relay-labels");
+        fs::create_dir(&directory).unwrap();
+        let security = Security::open(directory.clone());
+        let (mut client, server, api_path) = local_stream_pair("relay-labels-api");
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let worker = std::thread::spawn(move || {
+            handle_connection_with_stop(
+                server,
+                &tx,
+                &EventHub::default(),
+                &security,
+                &Arc::new(AtomicBool::new(true)),
+                None,
+                None,
+                &crate::driver::DriverHub::default(),
+                None,
+            )
+            .unwrap();
+        });
+        // This test process is not `orbix relay serve`, whatever it claims.
+        client
+            .write_all(
+                br#"{"id":"t1","method":"token.create","params":{"grants":["read"]},"caller_relay":"r-1","caller_relay_device":"d-1"}
+"#,
+            )
+            .unwrap();
+        let response: serde_json::Value = serde_json::from_str(&read_line(&mut client)).unwrap();
+        assert_eq!(response["result"]["type"], "token_created", "{response}");
+        drop(client);
+        worker.join().unwrap();
+        let journal =
+            fs::read_to_string(directory.join(crate::security::audit::JOURNAL_FILE_NAME)).unwrap();
+        let records: Vec<serde_json::Value> = journal
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records.len(), 1, "{journal}");
+        assert_eq!(records[0]["method"], "token.create");
+        assert_eq!(records[0]["actor"]["kind"], "user", "{journal}");
+        assert!(records[0]["actor"].get("relay").is_none(), "{journal}");
+        assert!(records[0]["actor"].get("device").is_none(), "{journal}");
+        let _ = fs::remove_file(api_path);
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]
