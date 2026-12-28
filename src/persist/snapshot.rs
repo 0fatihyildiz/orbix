@@ -114,8 +114,20 @@ pub struct PaneSnapshot {
     pub agent_session: Option<PaneAgentSessionSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_resume: Option<PaneAgentResumeSnapshot>,
+    /// The structured driver the pane ran through, saved once it reported a
+    /// session so the next start resumes it over the same tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<PaneDriverSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_argv: Option<Vec<String>>,
+}
+
+/// A pane's structured driver and the session to resume.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneDriverSnapshot {
+    /// `acp` or `native`.
+    pub tier: String,
+    pub session_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -385,6 +397,17 @@ fn capture_tab(
                 agent: resume.agent.clone(),
                 argv: resume.argv.clone(),
             });
+        let driver = terminal
+            .and_then(|terminal| terminal.driver.as_ref())
+            .and_then(|driver| {
+                driver
+                    .session_id
+                    .clone()
+                    .map(|session_id| PaneDriverSnapshot {
+                        tier: driver.tier.as_str().to_owned(),
+                        session_id,
+                    })
+            });
         panes.insert(
             id.raw(),
             PaneSnapshot {
@@ -396,6 +419,7 @@ fn capture_tab(
                 agent_team,
                 agent_session,
                 agent_resume,
+                driver,
                 launch_argv,
             },
         );
@@ -717,6 +741,7 @@ mod tests {
                 agent_session: None,
                 agent_resume: None,
                 agent_team: None,
+                driver: None,
                 launch_argv: None,
             },
         );
@@ -731,6 +756,7 @@ mod tests {
                 agent_session: None,
                 agent_resume: None,
                 agent_team: None,
+                driver: None,
                 launch_argv: None,
             },
         );
@@ -1452,6 +1478,7 @@ mod tests {
                 agent_session: None,
                 agent_resume: None,
                 agent_team: None,
+                driver: None,
                 launch_argv: None,
             },
         );
@@ -1468,6 +1495,7 @@ mod tests {
                 agent_session: None,
                 agent_resume: None,
                 agent_team: None,
+                driver: None,
                 launch_argv: None,
             },
         );

@@ -84,6 +84,14 @@ impl NativeBackend {
                 if let Some(cost) = result_cost(&value) {
                     events.push(AgentEvent::Cost(cost));
                 }
+                // The final message of the turn is the one a script waits for.
+                if let Some(text) = value
+                    .get("result")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                {
+                    events.push(AgentEvent::Text(text.to_owned()));
+                }
                 let stop_reason = if value.get("is_error").and_then(Value::as_bool) == Some(true) {
                     "error"
                 } else {
@@ -347,6 +355,7 @@ mod tests {
                     tokens_out: Some(30),
                     model: Some("claude-sonnet-4-5".into())
                 }),
+                AgentEvent::Text("done".into()),
                 AgentEvent::TurnEnded {
                     stop_reason: "success".into()
                 }

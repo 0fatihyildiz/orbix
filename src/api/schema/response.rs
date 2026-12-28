@@ -224,10 +224,14 @@ pub enum ResponseResult {
     },
     ApprovalAnswered {
         target: String,
-        /// The keys sent, in the agent send-keys vocabulary.
+        /// The keys sent, in the agent send-keys vocabulary; empty when a
+        /// structured driver was answered by option.
         keys: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         class: Option<String>,
+        /// The option a structured driver's permission request was answered with.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        option: Option<String>,
     },
     AgentView {
         active: bool,

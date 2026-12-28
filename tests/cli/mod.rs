@@ -8,6 +8,7 @@ mod approvals_inbox;
 mod audit;
 mod contracts;
 mod describe;
+mod drivers;
 mod fake_pi;
 mod grants;
 mod harness;

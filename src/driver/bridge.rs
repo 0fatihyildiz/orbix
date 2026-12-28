@@ -24,7 +24,6 @@ use interprocess::local_socket::ListenerNonblockingMode;
 use interprocess::TryClone as _;
 
 use crate::api::schema::DriverPermissionOption;
-use crate::detect::Agent;
 use crate::driver::acp::AcpBackend;
 use crate::driver::control::{self, BridgeMessage, BridgeState, ServerMessage};
 use crate::driver::native::NativeBackend;
@@ -37,31 +36,14 @@ use crate::ipc::{
 };
 use crate::platform::Signal;
 
-/// Environment the server injects into the launch line.
-pub(crate) const SOCKET_ENV_VAR: &str = "ORBIX_DRIVER_SOCKET";
-pub(crate) const SERVER_PID_ENV_VAR: &str = "ORBIX_DRIVER_SERVER_PID";
-const PANE_ENV_VAR: &str = "ORBIX_PANE_ID";
+use crate::driver::control::{
+    BridgeOptions, HANDSHAKE_TIMEOUT, MAX_SOCKET_PATH_BYTES, SERVER_PID_ENV_VAR, SOCKET_ENV_VAR,
+};
 
-/// How long the bridge waits for the server to connect, matching the deadline
-/// the server gives the handshake; after that nothing is left to talk to.
-pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Longest a socket path may be: the kernel's `sun_path` is 104 bytes on macOS.
-pub(crate) const MAX_SOCKET_PATH_BYTES: usize = 100;
+const PANE_ENV_VAR: &str = "ORBIX_PANE_ID";
 const SOCKET_MODE: u32 = 0o600;
 const ACCEPT_POLL: Duration = Duration::from_millis(25);
 const ADAPTER_STOP_GRACE: Duration = Duration::from_secs(2);
-
-/// What `orbix driver run` was asked to run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BridgeOptions {
-    pub kind: Agent,
-    pub tier: DriverTier,
-    pub model: Option<String>,
-    pub session: Option<String>,
-    pub cwd: Option<PathBuf>,
-    /// Everything after `--`: the adapter's own flags.
-    pub args: Vec<String>,
-}
 
 #[derive(Debug)]
 struct Launch {
@@ -846,6 +828,7 @@ impl ControlWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detect::Agent;
 
     #[test]
     fn launch_reads_the_server_injections() {

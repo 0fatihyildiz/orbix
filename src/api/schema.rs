@@ -103,6 +103,7 @@ operations::define_operations! {
     AgentStart(AgentStartParams) => "agent.start", true, false;
     AgentSpawn(AgentSpawnParams) => "agent.spawn", true, false;
     AgentPrompt(AgentPromptParams) => "agent.prompt", true, false;
+    AgentInterrupt(AgentTarget) => "agent.interrupt", true, false;
     AgentWait(AgentWaitParams) => "agent.wait", false, false;
     AgentSend(AgentSendParams) => "agent.send", true, false;
     AgentTag(AgentTagParams) => "agent.tag", false, false;

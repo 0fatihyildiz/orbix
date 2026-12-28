@@ -1,4 +1,4 @@
-//! `orbix driver run --kind KIND --tier acp|native [--model MODEL] [--session ID]
+//! `orbix driver run --kind KIND --tier acp|native [--model MODEL] [--resume ID]
 //! [--cwd PATH] [-- AGENT_ARG...]`: the in-pane bridge of a structured driver.
 //!
 //! The server starts it with the launch line it types into an agent's pane
@@ -9,7 +9,7 @@
 
 use crate::driver::{BridgeOptions, DriverTier};
 
-const USAGE: &str = "usage: orbix driver run --kind KIND --tier acp|native [--model MODEL] [--session ID] [--cwd PATH] [-- AGENT_ARG...]";
+const USAGE: &str = "usage: orbix driver run --kind KIND --tier acp|native [--model MODEL] [--resume ID] [--cwd PATH] [-- AGENT_ARG...]";
 const HELP: &str =
     "Run the bridge of a structured driver inside a pane: speak ACP or the kind's own\n\
 protocol to the agent, render the transcript to the pane, and take prompts,\n\
@@ -74,7 +74,7 @@ impl BridgeOptions {
                     "--kind" => kind = Some(value.clone()),
                     "--tier" => tier = Some(value.clone()),
                     "--model" => model = Some(value.clone()),
-                    "--session" => session = Some(value.clone()),
+                    "--resume" => session = Some(value.clone()),
                     "--cwd" => cwd = Some(value.clone()),
                     _ => return Err(format!("unknown argument {arg}")),
                 }
@@ -86,7 +86,7 @@ impl BridgeOptions {
                 "--kind" => kind = Some(value),
                 "--tier" => tier = Some(value),
                 "--model" => model = Some(value),
-                "--session" => session = Some(value),
+                "--resume" => session = Some(value),
                 "--cwd" => cwd = Some(value),
                 _ => return Err(format!("unknown argument {flag}")),
             }
@@ -101,11 +101,7 @@ impl BridgeOptions {
             "native" => DriverTier::Native,
             other => return Err(format!("--tier must be acp or native, not {other}")),
         };
-        for (what, value) in [
-            ("--model", &model),
-            ("--session", &session),
-            ("--cwd", &cwd),
-        ] {
+        for (what, value) in [("--model", &model), ("--resume", &session), ("--cwd", &cwd)] {
             if value
                 .as_deref()
                 .is_some_and(|value| value.is_empty() || value.chars().any(char::is_control))
@@ -147,7 +143,7 @@ mod tests {
             "--tier",
             "native",
             "--model=sonnet",
-            "--session",
+            "--resume",
             "s-1",
             "--cwd=/work",
             "--",
@@ -176,12 +172,7 @@ mod tests {
             BridgeOptions::parse(&argv(&["--kind", "pi", "--tier", "acp", "--model"])).is_err()
         );
         assert!(BridgeOptions::parse(&argv(&[
-            "--kind",
-            "pi",
-            "--tier",
-            "acp",
-            "--session",
-            "bad\nid"
+            "--kind", "pi", "--tier", "acp", "--resume", "bad\nid"
         ]))
         .is_err());
     }

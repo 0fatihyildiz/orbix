@@ -515,6 +515,8 @@ fn spawn_worker(
         slot: None,
         env: Default::default(),
         timeout_ms: Some(startup_timeout_ms),
+        // Orchestration workers run in their terminal UI, as before drivers.
+        driver: crate::driver::DriverPreference::Pty,
     };
     let (pane, workspace_id, worktree_path) = match &worker.worktree {
         Some(worktree) => {
@@ -590,10 +592,12 @@ fn spawn_worker(
                     team: team.clone(),
                     slot: None,
                     env: Default::default(),
+                    driver: crate::driver::DriverPreference::Pty,
                     prompt: None,
                     wait: false,
                 },
                 api_tx,
+                &crate::driver::DriverHub::default(),
             );
             let spawned = crate::api::agent_spawn::decode(spawned).map_err(decode_error)?;
             let ResponseResult::AgentSpawned { pane, agent, .. } = spawned else {

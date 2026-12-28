@@ -435,7 +435,6 @@ impl Backend for AcpBackend {
         })
     }
 }
-
 impl AcpBackend {
     fn initialized(&mut self, result: Value, out: &mut Vec<String>, events: &mut Vec<AgentEvent>) {
         let version = result.get("protocolVersion").and_then(Value::as_u64);

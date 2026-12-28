@@ -334,6 +334,11 @@ impl HeadlessServer {
         let should_quit = server_stop.flag().clone();
         let mut app = app;
         app.security = security.clone();
+        // One hub for both sides: the api layer waits on launches, the app
+        // starts them and answers prompts through the same links.
+        if let Some(api_server) = &api_server {
+            app.driver_hub = api_server.drivers().clone();
+        }
         let client_path = client_socket_path();
         prepare_socket_path(&client_path)?;
 

@@ -183,6 +183,8 @@ fn approvals_inbox_lists_a_blocked_agent_and_answers_it_with_one_key() {
             "reviewer",
             "--kind",
             "claude",
+            "--driver",
+            "pty",
             "--timeout",
             "8000",
         ],

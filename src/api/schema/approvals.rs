@@ -49,6 +49,10 @@ pub struct ApprovalInfo {
     /// The keys that answer this kind's dialog, when the catalog knows them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_keys: Option<ApprovalAnswerKeys>,
+    /// The ways a structured driver's permission request can be answered, as
+    /// the agent offered them; `approvals answer --option ID` names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<DriverPermissionOption>>,
 }
 
 /// One way an agent's structured permission request can be answered, as the
@@ -89,4 +93,9 @@ pub struct ApprovalsAnswerParams {
     /// class, so an answer composed from a list cannot land on a new dialog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<String>,
+    /// Pick the option with this id from a structured driver's permission
+    /// request, as `approvals list` lists them. Exactly one of `answer`,
+    /// `keys`, and `option`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<String>,
 }

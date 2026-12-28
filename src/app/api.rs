@@ -1248,6 +1248,9 @@ impl App {
                     "agent.spawn is composed by the api server from pane.split and agent.start",
                 )
             }
+            Method::AgentInterrupt(target) => {
+                return self.handle_agent_interrupt(request.id, target);
+            }
             Method::AgentPrompt(_) => {
                 return responses::encode_error(
                     request.id,

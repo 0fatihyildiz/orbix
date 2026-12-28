@@ -16,19 +16,38 @@ use crate::api::schema::{DriverCost, DriverPermissionOption};
 use crate::detect::AgentState;
 use crate::driver::render;
 
+/// Environment the server injects into the bridge's launch line: the control
+/// socket the bridge listens on and the server it must see connect.
+pub(crate) const SOCKET_ENV_VAR: &str = "ORBIX_DRIVER_SOCKET";
+pub(crate) const SERVER_PID_ENV_VAR: &str = "ORBIX_DRIVER_SERVER_PID";
+
+/// How long the bridge waits for the server to connect, matching the deadline
+/// the server gives the handshake; after that nothing is left to talk to.
+pub(crate) const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Longest a socket path may be: `sun_path` holds 104 bytes on macOS and 108
+/// on Linux, one of them the terminating NUL.
+pub(crate) const MAX_SOCKET_PATH_BYTES: usize = 103;
+
+/// What `orbix driver run` was asked to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BridgeOptions {
+    pub kind: crate::detect::Agent,
+    pub tier: crate::driver::DriverTier,
+    pub model: Option<String>,
+    pub session: Option<String>,
+    pub cwd: Option<std::path::PathBuf>,
+    /// Everything after `--`: the adapter's own flags.
+    pub args: Vec<String>,
+}
+
 /// Longest line either side reads; a bridge that sends more is dropped.
 pub(crate) const MAX_CONTROL_LINE_BYTES: usize = 1024 * 1024;
 /// Longest prompt the bridge accepts in one message.
 pub(crate) const MAX_PROMPT_BYTES: usize = 256 * 1024;
-// Bounds of what the server believes of a bridge; `validate_incoming` reads
-// them, which lands with the server integration.
-#[allow(dead_code)]
+// Bounds of what the server believes of a bridge; `validate_incoming` reads them.
 const MAX_PERMISSION_OPTIONS: usize = 32;
-#[allow(dead_code)]
 const MAX_ID_CHARS: usize = 256;
-#[allow(dead_code)]
 const MAX_SUMMARY_CHARS: usize = 2048;
-#[allow(dead_code)]
 const MAX_LABEL_CHARS: usize = 256;
 
 /// Server to bridge.
@@ -99,9 +118,6 @@ pub(crate) enum BridgeState {
 }
 
 impl BridgeState {
-    // Read by the server-side event handler; see the note on `DriverPreference`
-    // in the catalog.
-    #[allow(dead_code)]
     pub(crate) fn agent_state(self) -> AgentState {
         match self {
             Self::Idle | Self::Done => AgentState::Idle,
@@ -111,17 +127,45 @@ impl BridgeState {
     }
 }
 
+/// What the bridge reported, as the app loop consumes it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum DriverEvent {
+    /// The bridge passed its handshake; its pid is the one the kernel reported.
+    Connected {
+        bridge_pid: u32,
+    },
+    State(AgentState),
+    /// The agent asks the human to approve a tool call.
+    Permission {
+        request_id: String,
+        summary: String,
+        options: Vec<DriverPermissionOption>,
+    },
+    Session {
+        id: String,
+    },
+    Cost(DriverCost),
+    /// An error the bridge reported after it was ready.
+    Failed {
+        code: String,
+        message: String,
+    },
+    /// The control channel closed. `after_ready` is `false` when that ended
+    /// a launch that never reached its first state.
+    Closed {
+        after_ready: bool,
+    },
+}
+
 /// Why the server refuses a bridge message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InvalidMessage {
     TooLong,
     /// A field is empty, too long, or carries a value the server will not store.
-    #[allow(dead_code)]
     Malformed(&'static str),
 }
 
 /// An identifier the server will store: not empty, short, and free of controls.
-#[allow(dead_code)]
 fn check_id(id: &str, what: &'static str) -> Result<(), InvalidMessage> {
     if id.is_empty() || id.chars().count() > MAX_ID_CHARS || id.chars().any(char::is_control) {
         return Err(InvalidMessage::Malformed(what));
@@ -130,7 +174,6 @@ fn check_id(id: &str, what: &'static str) -> Result<(), InvalidMessage> {
 }
 
 /// An option's kind as ACP spells it, or absent.
-#[allow(dead_code)]
 fn option_kind(kind: Option<String>) -> Option<String> {
     kind.filter(|kind| {
         !kind.is_empty()
@@ -143,7 +186,6 @@ fn option_kind(kind: Option<String>) -> Option<String> {
 /// returns it with every free-text field sanitized for display: agent text
 /// reaches the approvals list and the journal through here, so it carries no
 /// terminal controls even if a bridge skipped its own sanitizing.
-#[allow(dead_code)]
 pub(crate) fn validate_incoming(message: BridgeMessage) -> Result<BridgeMessage, InvalidMessage> {
     let label = |text: &str, max: usize| render::truncate_chars(&render::one_line(text), max);
     Ok(match message {
@@ -229,28 +271,29 @@ pub(crate) fn validate_incoming(message: BridgeMessage) -> Result<BridgeMessage,
     })
 }
 
-/// Reads one line of at most [`MAX_CONTROL_LINE_BYTES`] from `reader`.
+/// Reads one line of at most [`MAX_CONTROL_LINE_BYTES`] from `reader`,
+/// skipping blank lines; `None` is the closed channel.
 pub(crate) fn read_line(
-    reader: impl std::io::BufRead,
+    reader: &mut impl std::io::BufRead,
 ) -> std::io::Result<Result<Option<String>, InvalidMessage>> {
-    let mut line = Vec::new();
-    let read = reader
-        .take(MAX_CONTROL_LINE_BYTES as u64 + 1)
-        .read_until(b'\n', &mut line)?;
-    if read == 0 {
-        return Ok(Ok(None));
+    loop {
+        let mut line = Vec::new();
+        let read = std::io::Read::take(&mut *reader, MAX_CONTROL_LINE_BYTES as u64 + 1)
+            .read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok(Ok(None));
+        }
+        if line.len() > MAX_CONTROL_LINE_BYTES {
+            return Ok(Err(InvalidMessage::TooLong));
+        }
+        while matches!(line.last(), Some(b'\n' | b'\r')) {
+            line.pop();
+        }
+        let text = String::from_utf8_lossy(&line).into_owned();
+        if !text.is_empty() {
+            return Ok(Ok(Some(text)));
+        }
     }
-    if line.len() > MAX_CONTROL_LINE_BYTES {
-        return Ok(Err(InvalidMessage::TooLong));
-    }
-    while matches!(line.last(), Some(b'\n' | b'\r')) {
-        line.pop();
-    }
-    let text = String::from_utf8_lossy(&line).into_owned();
-    if text.is_empty() {
-        return Ok(Ok(None));
-    }
-    Ok(Ok(Some(text)))
 }
 
 #[cfg(test)]
@@ -398,7 +441,6 @@ mod tests {
     fn read_line_bounds_the_line_and_strips_the_terminator() {
         let mut reader = std::io::Cursor::new(b"a\r\n\nb\n");
         assert_eq!(read_line(&mut reader).unwrap(), Ok(Some("a".into())));
-        assert_eq!(read_line(&mut reader).unwrap(), Ok(None));
         assert_eq!(read_line(&mut reader).unwrap(), Ok(Some("b".into())));
         assert_eq!(read_line(&mut reader).unwrap(), Ok(None));
         let long = vec![b'x'; MAX_CONTROL_LINE_BYTES + 1];

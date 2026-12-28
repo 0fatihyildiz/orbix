@@ -64,8 +64,19 @@ pub(crate) fn spool_dir_under(
     session: Option<&str>,
     socket_override: Option<&str>,
 ) -> PathBuf {
+    state_dir_under(state_dir, "mail", session, socket_override)
+}
+
+/// `<state_dir>/<category>/<session>`: a directory of the running server,
+/// named for its session since pane ids are only unique inside one server.
+pub(crate) fn state_dir_under(
+    state_dir: &std::path::Path,
+    category: &str,
+    session: Option<&str>,
+    socket_override: Option<&str>,
+) -> PathBuf {
     state_dir
-        .join("mail")
+        .join(category)
         .join(session_dir_name(session, socket_override))
 }
 

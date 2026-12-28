@@ -223,6 +223,7 @@ mod tests {
             "agent.start",
             "agent.spawn",
             "agent.prompt",
+            "agent.interrupt",
             "agent.send",
             "agent.broadcast",
             "agent.send_keys",

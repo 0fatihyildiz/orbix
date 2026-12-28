@@ -1644,6 +1644,11 @@ impl AppState {
                     .collect()
                 }
             }
+            AppEvent::DriverEvent {
+                pane_id,
+                terminal_id,
+                event,
+            } => self.handle_driver_event(pane_id, terminal_id, &event),
             // Host-local effects are intercepted by HeadlessServer and forwarded to the
             // foreground client; they never touch AppState. Kept for AppEvent exhaustiveness.
             AppEvent::TerminalBell { .. } => Vec::new(),
@@ -1697,6 +1702,39 @@ impl AppState {
             AppEvent::TabBarCommandFinished { .. } => Vec::new(),
             AppEvent::PluginCommandFinished { .. } => Vec::new(),
         }
+    }
+
+    /// Applies one report from a pane's driver bridge. A launch that never
+    /// reached its first state leaves nothing behind: the name and the driver
+    /// record go, as the bridge already exited.
+    fn handle_driver_event(
+        &mut self,
+        pane_id: PaneId,
+        terminal_id: crate::terminal::TerminalId,
+        event: &crate::driver::DriverEvent,
+    ) -> Vec<PaneStateUpdate> {
+        let current = self.workspaces.iter().any(|ws| {
+            ws.pane_state(pane_id)
+                .is_some_and(|pane| pane.attached_terminal_id == terminal_id)
+        });
+        if !current {
+            return Vec::new();
+        }
+        let launch_failed = matches!(
+            event,
+            crate::driver::DriverEvent::Closed { after_ready: false }
+        );
+        let update = self.update_terminal_state(pane_id, |terminal| {
+            if launch_failed {
+                terminal.driver_launch_failed()
+            } else {
+                terminal.apply_driver_event(event)
+            }
+        });
+        if launch_failed {
+            self.mark_session_dirty();
+        }
+        update.into_iter().collect()
     }
 
     fn update_terminal_state<F>(&mut self, pane_id: PaneId, update: F) -> Option<PaneStateUpdate>

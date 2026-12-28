@@ -13,6 +13,10 @@ use crate::api::schema::{
 use crate::api::server::{dispatch_to_app_with_timeout, APP_RESPONSE_TIMEOUT};
 use crate::api::ApiRequestSender;
 use crate::app::agents::StartedAgent;
+use crate::driver::{DriverPreference, DriverTier, HANDSHAKE_TIMEOUT};
+
+/// The error a structured launch answers when its bridge failed or never came up.
+const BRIDGE_HANDSHAKE_FAILED: &str = "driver_handshake_failed";
 
 /// Matches the CLI's `agent start` window for a pane shell that is still initializing.
 const PANE_SHELL_READINESS_RETRY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -25,6 +29,7 @@ pub(crate) fn spawn_agent(
     request_id: String,
     params: AgentSpawnParams,
     api_tx: &ApiRequestSender,
+    drivers: &crate::driver::DriverHub,
 ) -> String {
     let AgentSpawnParams {
         name,
@@ -42,6 +47,7 @@ pub(crate) fn spawn_agent(
         team,
         slot,
         env,
+        driver,
         ..
     } = params;
     let direction = direction.unwrap_or(SplitDirection::Right);
@@ -95,20 +101,53 @@ pub(crate) fn spawn_agent(
         slot,
         env,
         timeout_ms,
+        driver,
     };
-    let started = match start_agent_in_pane(&request_id, &pane, start_params, team, api_tx) {
+    let close_pane = |request_id: &str| {
+        // The split was ours alone; a failed start must not leave a stray pane behind.
+        let _ = dispatch(
+            request_id,
+            "close",
+            Method::PaneClose(crate::api::schema::PaneTarget {
+                pane_id: pane.pane_id.clone(),
+            }),
+            api_tx,
+        );
+    };
+    let started = match start_agent_in_pane(
+        &request_id,
+        &pane,
+        start_params.clone(),
+        team.clone(),
+        api_tx,
+    ) {
         Ok(started) => started,
         Err(response) => {
-            // The split was ours alone; a failed start must not leave a stray pane behind.
-            let _ = dispatch(
-                &request_id,
-                "close",
-                Method::PaneClose(crate::api::schema::PaneTarget {
-                    pane_id: pane.pane_id.clone(),
-                }),
-                api_tx,
-            );
+            close_pane(&request_id);
             return response;
+        }
+    };
+    let started = match await_bridge(drivers, &started.agent) {
+        Ok(()) => started,
+        Err(message) => {
+            // Only `auto` falls back, and only to the terminal; an explicit
+            // tier fails the spawn with nothing left running.
+            let fallback = AgentStartParams {
+                driver: DriverPreference::Pty,
+                ..start_params
+            };
+            let retried = if driver == DriverPreference::Auto {
+                start_agent_in_pane(&request_id, &pane, fallback, team, api_tx)
+            } else {
+                Err(String::new())
+            };
+            match retried {
+                Ok(started) => started,
+                Err(_) => {
+                    close_pane(&request_id);
+                    return encode_error(&request_id, BRIDGE_HANDSHAKE_FAILED, message);
+                }
+            }
         }
     };
     encode_success(
@@ -179,6 +218,18 @@ fn start_when_shell_ready(
     params: AgentStartParams,
     api_tx: &ApiRequestSender,
 ) -> Dispatched {
+    start_when_pane_ready(request_id, &pane.pane_id, &pane.terminal_id, params, api_tx)
+}
+
+/// [`start_when_shell_ready`] for a caller that knows the pane by its ids, as
+/// the fallback of a failed structured launch does.
+fn start_when_pane_ready(
+    request_id: &str,
+    pane_id: &str,
+    terminal_id: &str,
+    params: AgentStartParams,
+    api_tx: &ApiRequestSender,
+) -> Dispatched {
     let deadline = Instant::now() + PANE_SHELL_READINESS_RETRY_TIMEOUT;
     loop {
         let error = match dispatch(
@@ -192,8 +243,7 @@ fn start_when_shell_ready(
         };
         let retryable = error_code(&error).as_deref() == Some("agent_pane_busy")
             && Instant::now() < deadline
-            && pane_terminal_id(request_id, &pane.pane_id, api_tx).as_deref()
-                == Some(pane.terminal_id.as_str());
+            && pane_terminal_id(request_id, pane_id, api_tx).as_deref() == Some(terminal_id);
         if !retryable {
             return Err(error);
         }
@@ -295,6 +345,70 @@ pub(super) fn decode(response: String) -> Dispatched {
     match serde_json::from_value::<SuccessResponse>(value) {
         Ok(success) => Ok(success.result),
         Err(_) => Err(unexpected_response("", "app")),
+    }
+}
+
+/// Waits for the bridge of a structured launch: `Ok` once it reported its first
+/// state, `Err` with the reason when it failed or did not come up in time.
+/// A terminal launch is ready as soon as the app answered.
+pub(super) fn await_bridge(
+    drivers: &crate::driver::DriverHub,
+    agent: &crate::api::schema::AgentInfo,
+) -> Result<(), String> {
+    let structured = agent
+        .driver
+        .as_ref()
+        .is_some_and(|driver| matches!(driver.tier, DriverTier::Acp | DriverTier::Native));
+    if !structured {
+        return Ok(());
+    }
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    match drivers.wait_handshake(&agent.terminal_id, deadline) {
+        Some(crate::driver::hub::HandshakeOutcome::Ready) => Ok(()),
+        Some(crate::driver::hub::HandshakeOutcome::Failed { message, .. }) => Err(message),
+        None => {
+            let message = "the driver bridge did not finish its handshake in time".to_owned();
+            drivers.abandon(&agent.terminal_id, BRIDGE_HANDSHAKE_FAILED, &message);
+            Err(message)
+        }
+    }
+}
+
+/// Finishes `agent.start` for a structured launch: waits for its bridge, and
+/// falls back to the terminal in the same pane when `auto` asked for the tier.
+pub(super) fn finish_agent_start(
+    request_id: String,
+    preference: DriverPreference,
+    fallback: AgentStartParams,
+    response: String,
+    api_tx: &ApiRequestSender,
+    drivers: &crate::driver::DriverHub,
+) -> String {
+    let decoded = match decode(response.clone()) {
+        Ok(decoded) => decoded,
+        Err(_) => return response,
+    };
+    let ResponseResult::AgentStarted { agent, .. } = decoded else {
+        return response;
+    };
+    match await_bridge(drivers, &agent) {
+        Ok(()) => response,
+        Err(message) => match preference {
+            DriverPreference::Auto => {
+                let pane_id = agent.pane_id.clone();
+                match start_when_pane_ready(
+                    &request_id,
+                    &pane_id,
+                    &agent.terminal_id,
+                    fallback,
+                    api_tx,
+                ) {
+                    Ok(result) => encode_success(request_id, result),
+                    Err(error) => error,
+                }
+            }
+            _ => encode_error(&request_id, BRIDGE_HANDSHAKE_FAILED, message),
+        },
     }
 }
 

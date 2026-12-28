@@ -1796,6 +1796,11 @@
                 }
               ]
             },
+            "driver": {
+              "$ref": "#/schemas/request/$defs/DriverPreference",
+              "default": "auto",
+              "description": "Which driver to run the agent through; `auto` by default, so a spawn\ntakes ACP when the kind has a runnable adapter, else its native\nprotocol, else the agent's terminal UI."
+            },
             "env": {
               "additionalProperties": {
                 "type": [
@@ -1884,6 +1889,11 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "driver": {
+              "$ref": "#/schemas/request/$defs/DriverPreference",
+              "default": "pty",
+              "description": "Which driver to run the agent through. `agent.start` defaults to the\nagent's terminal UI (`pty`); `agent.spawn` defaults to `auto`."
             },
             "env": {
               "additionalProperties": {
@@ -2321,6 +2331,13 @@
                 "null"
               ]
             },
+            "option": {
+              "description": "Pick the option with this id from a structured driver's permission\nrequest, as `approvals list` lists them. Exactly one of `answer`,\n`keys`, and `option`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "target": {
               "type": "string"
             }
@@ -2413,6 +2430,16 @@
             "command_id"
           ],
           "type": "object"
+        },
+        "DriverPreference": {
+          "description": "What a caller asked for with `--driver`: `auto` takes ACP when the kind\nhas an adapter that is runnable, else the native protocol when the kind has\none, else PTY.",
+          "enum": [
+            "auto",
+            "acp",
+            "native",
+            "pty"
+          ],
+          "type": "string"
         },
         "EmptyParams": {
           "type": "object"
@@ -6581,6 +6608,22 @@
         {
           "properties": {
             "method": {
+              "const": "agent.interrupt",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "agent.wait",
               "type": "string"
             },
@@ -8694,6 +8737,16 @@
                 "null"
               ]
             },
+            "options": {
+              "description": "The ways a structured driver's permission request can be answered, as\nthe agent offered them; `approvals answer --option ID` names one.",
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/DriverPermissionOption"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "pane_id": {
               "type": "string"
             },
@@ -8827,6 +8880,31 @@
           "required": [
             "tier",
             "capabilities"
+          ],
+          "type": "object"
+        },
+        "DriverPermissionOption": {
+          "description": "One way an agent's structured permission request can be answered, as the\nagent itself offered it over its protocol.",
+          "properties": {
+            "id": {
+              "description": "What `approvals answer --option` names.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "The option's kind when the protocol states one: `allow_once`,\n`allow_always`, `reject_once`, or `reject_always` for ACP.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "label": {
+              "description": "The agent's label for the option.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "label"
           ],
           "type": "object"
         },
@@ -12462,11 +12540,18 @@
                   ]
                 },
                 "keys": {
-                  "description": "The keys sent, in the agent send-keys vocabulary.",
+                  "description": "The keys sent, in the agent send-keys vocabulary; empty when a\nstructured driver was answered by option.",
                   "items": {
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "option": {
+                  "description": "The option a structured driver's permission request was answered with.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "target": {
                   "type": "string"

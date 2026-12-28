@@ -44,6 +44,7 @@ pub struct ServerHandle {
     path: PathBuf,
     identity: SocketFileIdentity,
     running: Arc<AtomicBool>,
+    drivers: crate::driver::DriverHub,
 }
 
 impl Drop for ServerHandle {
@@ -61,6 +62,12 @@ impl Drop for ServerHandle {
 impl ServerHandle {
     pub(crate) fn remove_socket_file_if_owned(&self) -> std::io::Result<()> {
         remove_socket_file_if_owned(&self.path, &self.identity)
+    }
+
+    /// The control channels of structured-driver panes; the headless server
+    /// hands the same hub to the app.
+    pub(crate) fn drivers(&self) -> &crate::driver::DriverHub {
+        &self.drivers
     }
 }
 
@@ -132,6 +139,8 @@ fn start_server_inner(
 
     let running = Arc::new(AtomicBool::new(true));
     let listener_running = Arc::clone(&running);
+    let drivers = crate::driver::DriverHub::default();
+    let connection_drivers = drivers.clone();
     let spawned = crate::thread_spawn::spawn_named("orbix-api-accept", move || {
         run_accept_loop(
             listener.incoming(),
@@ -143,6 +152,7 @@ fn start_server_inner(
                 let security = security.clone();
                 let capabilities = capabilities.clone();
                 let server_stop = server_stop.clone();
+                let drivers = connection_drivers.clone();
                 let connection_running = Arc::clone(&listener_running);
                 #[cfg(unix)]
                 let ssh_agents = ssh_agents.clone();
@@ -155,6 +165,7 @@ fn start_server_inner(
                         &connection_running,
                         capabilities,
                         server_stop.as_ref(),
+                        &drivers,
                         #[cfg(unix)]
                         ssh_agents.as_ref(),
                     ) {
@@ -179,6 +190,7 @@ fn start_server_inner(
         path,
         identity,
         running,
+        drivers,
     })
 }
 
@@ -337,6 +349,7 @@ fn handle_connection(
         running,
         capabilities,
         None,
+        &crate::driver::DriverHub::default(),
         #[cfg(unix)]
         None,
     )
@@ -350,6 +363,7 @@ fn handle_connection_with_stop(
     running: &Arc<AtomicBool>,
     capabilities: Option<ServerCapabilities>,
     server_stop: Option<&ServerStop>,
+    drivers: &crate::driver::DriverHub,
     #[cfg(unix)] ssh_agents: Option<&crate::platform::ssh_agent::SshAgentRegistry>,
 ) -> std::io::Result<()> {
     if let Err(err) = stream.set_send_timeout(Some(STREAM_WRITE_TIMEOUT)) {
@@ -589,6 +603,7 @@ fn handle_connection_with_stop(
                 server_stop,
                 stop_caller,
                 Some(response_write_rx),
+                drivers,
             );
             // Before the write: `server.stop` can end the process as soon as the
             // client has its answer.
@@ -679,6 +694,7 @@ fn handle_request(
     server_stop: Option<&ServerStop>,
     stop_caller: Option<String>,
     response_write_complete: Option<std::sync::mpsc::Receiver<()>>,
+    drivers: &crate::driver::DriverHub,
 ) -> String {
     if matches!(&request.method, Method::Ping(_)) {
         return serde_json::to_string(&SuccessResponse {
@@ -770,7 +786,7 @@ fn handle_request(
     }
 
     if let Method::AgentSpawn(params) = request.method {
-        return super::agent_spawn::spawn_agent(request.id, params, api_tx);
+        return super::agent_spawn::spawn_agent(request.id, params, api_tx, drivers);
     }
     if let Method::OrchestrateRun(params) = request.method {
         return super::orchestrate::run_orchestration(request.id, params, api_tx);
@@ -806,6 +822,30 @@ fn handle_request(
             request.id,
             "server_unavailable",
             "server is shutting down".into(),
+        );
+    }
+
+    // A structured launch is only ready once its bridge answered; the wait and
+    // the fallback of `auto` happen here, on the connection thread.
+    if let Method::AgentStart(params) = request.method {
+        let preference = params.driver;
+        let fallback = crate::api::schema::AgentStartParams {
+            driver: crate::driver::DriverPreference::Pty,
+            ..params.clone()
+        };
+        let id = request.id;
+        let response = dispatch_to_app(
+            Request {
+                id: id.clone(),
+                method: Method::AgentStart(params),
+            },
+            api_tx,
+            None,
+            response_write_complete,
+            None,
+        );
+        return super::agent_spawn::finish_agent_start(
+            id, preference, fallback, response, api_tx, drivers,
         );
     }
 
@@ -1389,6 +1429,7 @@ mod tests {
                 &Arc::new(AtomicBool::new(true)),
                 None,
                 None,
+                &crate::driver::DriverHub::default(),
                 Some(&worker_registry),
             )
             .unwrap();
@@ -1697,6 +1738,7 @@ mod tests {
             None,
             None,
             None,
+            &crate::driver::DriverHub::default(),
         );
 
         let parsed: SuccessResponse = serde_json::from_str(&response).unwrap();
@@ -1719,6 +1761,7 @@ mod tests {
             Some(&stop),
             Some("pid 42 (orbix)".into()),
             None,
+            &crate::driver::DriverHub::default(),
         );
 
         let response: serde_json::Value = serde_json::from_str(&response).unwrap();
@@ -1743,6 +1786,7 @@ mod tests {
             Some(&stop),
             None,
             None,
+            &crate::driver::DriverHub::default(),
         );
         let rejected: serde_json::Value = serde_json::from_str(&rejected).unwrap();
         assert_eq!(rejected["error"]["code"], "server_unavailable");
@@ -1767,6 +1811,7 @@ mod tests {
                 None,
                 None,
                 None,
+                &crate::driver::DriverHub::default(),
             )
         });
 

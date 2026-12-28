@@ -34,25 +34,30 @@ impl DriverTier {
         }
     }
 
+    /// The tier a snapshot or a `--tier` value spells, or `None` for any other word.
+    pub(crate) fn from_wire(value: &str) -> Option<Self> {
+        Some(match value {
+            "pty" => Self::Pty,
+            "acp" => Self::Acp,
+            "native" => Self::Native,
+            _ => return None,
+        })
+    }
+
     /// Whether a session of this tier can be resumed after a restart.
-    // Read by the server-side restore path; see the note on `DriverPreference`.
-    #[allow(dead_code)]
     pub(crate) fn supports_resume(self) -> bool {
         matches!(self, Self::Acp | Self::Native)
     }
 }
 
-/// What a caller asked for with `--driver`.
-// Read by the server-side ladder (`agent start|spawn --driver`), which lands
-// with the server integration; the tests below are its only caller until then.
-#[allow(dead_code)]
+/// What a caller asked for with `--driver`: `auto` takes ACP when the kind
+/// has an adapter that is runnable, else the native protocol when the kind has
+/// one, else PTY.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum DriverPreference {
-    /// ACP when the kind has an adapter that is runnable, else the native
-    /// protocol when the kind has one, else PTY.
     #[default]
     Auto,
     Acp,
@@ -72,8 +77,6 @@ pub(crate) struct DriverCommand {
 
 /// Where the executable of a command was found, and for `npx` entries whether
 /// the package is already on disk.
-// Consumed by the server-side ladder; see the note on `DriverPreference`.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Availability {
     Runnable {
@@ -161,8 +164,6 @@ pub struct DriverCapabilities {
 }
 
 impl DriverCapabilities {
-    // Read by the server-side ladder; see the note on `DriverPreference`.
-    #[allow(dead_code)]
     pub(crate) fn for_tier(tier: DriverTier) -> Self {
         match tier {
             // The screen is the only channel: approvals are read from it and
@@ -190,6 +191,34 @@ impl DriverCapabilities {
             },
         }
     }
+}
+
+/// The resume line of a restored driver pane, as the deferred resume types it
+/// into the pane: the bridge with the saved session.
+pub(crate) fn resume_plan(
+    kind: Agent,
+    tier: DriverTier,
+    session_id: &str,
+) -> Option<crate::agent_resume::AgentResumePlan> {
+    if !tier.supports_resume() {
+        return None;
+    }
+    let label = crate::detect::agent_label(kind);
+    Some(crate::agent_resume::AgentResumePlan {
+        agent: label.to_owned(),
+        argv: vec![
+            "orbix".into(),
+            "driver".into(),
+            "run".into(),
+            "--kind".into(),
+            label.into(),
+            "--tier".into(),
+            tier.as_str().into(),
+            "--session".into(),
+            session_id.to_owned(),
+        ],
+        dedupe_key: format!("orbix:driver\0{}\0{session_id}", tier.as_str()),
+    })
 }
 
 /// The first executable of `command` on `PATH`, or `None`.
@@ -260,9 +289,7 @@ pub(crate) fn availability(
     }
 }
 
-/// Why a tier cannot be used, as the spawn's error says it.
-// Consumed by the server-side ladder; see the note on `DriverPreference`.
-#[allow(dead_code)]
+/// Why a launch cannot take a tier; the spawn fails with `driver_unavailable`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DriverUnavailable {
     /// The kind has no command for that tier.
@@ -270,70 +297,29 @@ pub(crate) enum DriverUnavailable {
         kind: &'static str,
         tier: DriverTier,
     },
-    /// The command exists but cannot start here.
-    NotRunnable {
+    /// The kind has the command, but its program is not on `PATH`.
+    ProgramMissing {
         kind: &'static str,
         tier: DriverTier,
-        availability: Availability,
     },
-    /// Structured drivers need a Unix socket control channel.
-    UnsupportedPlatform,
 }
 
 impl DriverUnavailable {
-    /// The error code: `driver_unavailable` for a kind or machine that cannot
-    /// run the tier at all, `driver_handshake_failed` for one that should.
-    // Read by the server-side ladder; see the note on `DriverPreference`.
-    #[allow(dead_code)]
-    pub(crate) fn code(&self) -> &'static str {
-        match self {
-            Self::NoDriver { .. } | Self::UnsupportedPlatform => "driver_unavailable",
-            Self::NotRunnable { availability, .. } => match availability {
-                Availability::ProgramMissing => "driver_unavailable",
-                Availability::PackageNotInstalled | Availability::Runnable { .. } => {
-                    "driver_handshake_failed"
-                }
-            },
-        }
-    }
-
-    // Read by the server-side ladder; see the note on `DriverPreference`.
-    #[allow(dead_code)]
     pub(crate) fn message(&self) -> String {
         match self {
             Self::NoDriver { kind, tier } => format!(
                 "agent kind {kind} has no {} driver; pass --driver pty or another tier",
                 tier.as_str()
             ),
-            Self::NotRunnable {
-                kind,
-                tier,
-                availability,
-            } => match availability {
-                Availability::ProgramMissing => format!(
-                    "the {} driver of agent kind {kind} needs a program that is not on PATH",
-                    tier.as_str()
-                ),
-                Availability::PackageNotInstalled => format!(
-                    "the {} driver of agent kind {kind} runs an npx package that is not installed yet; install it once before asking for it, or pass --driver acp to let npx fetch it",
-                    tier.as_str()
-                ),
-                Availability::Runnable { .. } => format!(
-                    "the {} driver of agent kind {kind} cannot run here",
-                    tier.as_str()
-                ),
-            },
-            Self::UnsupportedPlatform => {
-                "structured drivers need a Unix socket control channel, which this platform does not have; pass --driver pty"
-                    .to_owned()
-            }
+            Self::ProgramMissing { kind, tier } => format!(
+                "the {} driver of agent kind {kind} needs a program that is not on PATH",
+                tier.as_str()
+            ),
         }
     }
 }
 
 /// The result of the ladder for one launch.
-// Consumed by the server-side ladder; see the note on `DriverPreference`.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Negotiated {
     pub tier: DriverTier,
@@ -346,8 +332,6 @@ pub(crate) struct Negotiated {
 /// native protocol when that is runnable, else PTY. ACP has no model flag, so
 /// `auto` with a model skips it. `acp` and `native` refuse with
 /// [`DriverUnavailable`] instead of falling back; `pty` never fails.
-// Called by the server-side ladder; see the note on `DriverPreference`.
-#[allow(dead_code)]
 pub(crate) fn negotiate(
     kind: Agent,
     preference: DriverPreference,
@@ -361,11 +345,9 @@ pub(crate) fn negotiate(
             command_for(kind, tier).ok_or(DriverUnavailable::NoDriver { kind: label, tier })?;
         match availability(&command, path, home) {
             Availability::Runnable { .. } | Availability::PackageNotInstalled => Ok(command),
-            availability => Err(DriverUnavailable::NotRunnable {
-                kind: label,
-                tier,
-                availability,
-            }),
+            Availability::ProgramMissing => {
+                Err(DriverUnavailable::ProgramMissing { kind: label, tier })
+            }
         }
     };
     let auto_tier = |tier: DriverTier| -> Option<DriverCommand> {
@@ -647,14 +629,12 @@ mod tests {
 
         let unsupported =
             negotiate(Agent::Pi, DriverPreference::Acp, false, &empty, None).unwrap_err();
-        assert_eq!(unsupported.code(), "driver_unavailable");
         assert!(unsupported
             .message()
             .contains("agent kind pi has no acp driver"));
 
         let missing =
             negotiate(Agent::Claude, DriverPreference::Acp, false, &empty, None).unwrap_err();
-        assert_eq!(missing.code(), "driver_unavailable");
         assert!(missing.message().contains("not on PATH"));
 
         // An explicit tier accepts an npx package that is not installed: the
@@ -676,12 +656,34 @@ mod tests {
             DriverTier::Pty
         );
         assert_eq!(
-            negotiate(Agent::Claude, DriverPreference::Native, true, &empty, None)
-                .unwrap_err()
-                .code(),
-            "driver_unavailable"
+            negotiate(Agent::Claude, DriverPreference::Native, true, &empty, None).unwrap_err(),
+            DriverUnavailable::ProgramMissing {
+                kind: "claude",
+                tier: DriverTier::Native
+            }
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resume_plan_spells_the_bridge_line() {
+        let plan = resume_plan(Agent::Claude, DriverTier::Acp, "s-1").unwrap();
+        assert_eq!(
+            plan.argv,
+            vec![
+                "orbix",
+                "driver",
+                "run",
+                "--kind",
+                "claude",
+                "--tier",
+                "acp",
+                "--session",
+                "s-1"
+            ]
+        );
+        assert_eq!(plan.dedupe_key, "orbix:driver\0acp\0s-1");
+        assert!(resume_plan(Agent::Claude, DriverTier::Pty, "s-1").is_none());
     }
 
     #[test]

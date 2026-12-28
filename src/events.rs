@@ -190,6 +190,14 @@ pub enum AppEvent {
         known_agent: Option<Agent>,
         seq: Option<u64>,
     },
+    /// The bridge of a pane's structured driver reported: its state, a
+    /// permission request, its session, cost, or a closed control channel.
+    /// `terminal_id` guards against a pane id reused by a newer terminal.
+    DriverEvent {
+        pane_id: PaneId,
+        terminal_id: crate::terminal::TerminalId,
+        event: crate::driver::DriverEvent,
+    },
     /// A new version is available through the active installation manager.
     UpdateReady {
         version: String,

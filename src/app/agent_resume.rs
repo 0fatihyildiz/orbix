@@ -238,12 +238,41 @@ impl App {
             return false;
         }
 
-        let Some(resume_command) = self
+        // A pane that ran through a structured driver resumes over the bridge,
+        // with a control socket of this server; the link thread starts once the
+        // line is typed.
+        let driver = self
             .state
             .terminals
             .get(&terminal_id)
-            .and_then(|terminal| self.agent_resume_command(&plan, terminal))
-        else {
+            .and_then(|terminal| terminal.driver.clone())
+            .filter(|driver| driver.session_id.is_some());
+        let ws_idx = self
+            .state
+            .workspaces
+            .iter()
+            .position(|ws| ws.pane_state(pane_id).is_some());
+        let driver_socket = match &driver {
+            Some(_) => {
+                let socket =
+                    ws_idx.and_then(|ws_idx| self.driver_socket_path(ws_idx, pane_id).ok());
+                let Some(socket) = socket else {
+                    if let Some(terminal) = self.state.terminals.get_mut(&terminal_id) {
+                        terminal.pending_agent_resume_plan = None;
+                        terminal.restore_error = Some(
+                            "This machine cannot run the agent's structured driver again; start the agent afresh.".into(),
+                        );
+                        terminal.revision = terminal.revision.saturating_add(1);
+                    }
+                    return true;
+                };
+                Some(socket)
+            }
+            None => None,
+        };
+        let Some(resume_command) = self.state.terminals.get(&terminal_id).and_then(|terminal| {
+            self.agent_resume_command(&plan, terminal, driver.as_ref(), driver_socket.as_deref())
+        }) else {
             tracing::warn!(
                 pane = pane_id.raw(),
                 terminal = %terminal_id,
@@ -319,6 +348,16 @@ impl App {
             terminal.pending_agent_resume_plan = None;
             terminal.respawn_shell_on_exit = false;
         }
+        if let (Some(driver), Some(socket), Some(ws_idx)) = (driver, driver_socket, ws_idx) {
+            let _ = self.launch_driver_link(
+                ws_idx,
+                pane_id,
+                terminal_id,
+                driver.kind,
+                driver.tier,
+                socket,
+            );
+        }
         true
     }
 
@@ -329,6 +368,8 @@ impl App {
         &self,
         plan: &crate::agent_resume::AgentResumePlan,
         terminal: &crate::terminal::TerminalState,
+        driver: Option<&crate::terminal::DriverState>,
+        driver_socket: Option<&std::path::Path>,
     ) -> Option<String> {
         let kind = crate::detect::parse_agent_label(&plan.agent)?;
         let envs = crate::detect::agent_config_dir_envs(kind).unwrap_or(&[]);
@@ -346,12 +387,49 @@ impl App {
             }
             None => Vec::new(),
         };
+        let argv = match (driver, driver_socket) {
+            (Some(driver), Some(socket)) => {
+                let label = crate::detect::agent_label(driver.kind);
+                let mut assignments = assignments;
+                assignments.extend([
+                    (
+                        crate::driver::SOCKET_ENV_VAR.to_owned(),
+                        socket.display().to_string(),
+                    ),
+                    (
+                        crate::driver::SERVER_PID_ENV_VAR.to_owned(),
+                        std::process::id().to_string(),
+                    ),
+                    ("ORBIX_AGENT".to_owned(), label.to_owned()),
+                ]);
+                let env = self
+                    .state
+                    .agent_env_policy
+                    .launch_env(envs, assignments, &[]);
+                return crate::platform::interactive_shell_command(
+                    &[
+                        std::env::current_exe().ok()?.display().to_string(),
+                        "driver".to_owned(),
+                        "run".to_owned(),
+                        "--kind".to_owned(),
+                        label.to_owned(),
+                        "--tier".to_owned(),
+                        driver.tier.as_str().to_owned(),
+                        "--resume".to_owned(),
+                        driver.session_id.clone()?,
+                    ],
+                    &crate::pane::pane_shell(&self.state.default_shell),
+                    Some(&env),
+                );
+            }
+            _ => plan.argv.clone(),
+        };
         let env = self
             .state
             .agent_env_policy
             .launch_env(envs, assignments, &[]);
         crate::platform::interactive_shell_command(
-            &plan.argv,
+            &argv,
             &crate::pane::pane_shell(&self.state.default_shell),
             Some(&env),
         )
@@ -1016,7 +1094,9 @@ mod tests {
         let (app, terminal_id) = app_with_restored_slot("/bin/bash", Some("work"));
         let _slots = Slots(app.state.slots_directory.clone());
         let terminal = app.state.terminals.get(&terminal_id).unwrap();
-        let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
+        let command = app
+            .agent_resume_command(&resume_plan(), terminal, None, None)
+            .unwrap();
         let slot_dir = crate::worktree::canonical_or_original(
             &app.state.slots_directory.join("claude").join("work"),
         );
@@ -1036,7 +1116,9 @@ mod tests {
         let (app, terminal_id) = app_with_restored_slot("/bin/bash", None);
         let _slots = Slots(app.state.slots_directory.clone());
         let terminal = app.state.terminals.get(&terminal_id).unwrap();
-        let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
+        let command = app
+            .agent_resume_command(&resume_plan(), terminal, None, None)
+            .unwrap();
         assert!(
             command.contains("${CLAUDE_CONFIG_DIR+\"CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR\"}")
                 && !command.contains("/claude/work"),
@@ -1050,7 +1132,9 @@ mod tests {
         let (app, terminal_id) = app_with_restored_slot("pwsh", Some("work"));
         let _slots = Slots(app.state.slots_directory.clone());
         let terminal = app.state.terminals.get(&terminal_id).unwrap();
-        let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
+        let command = app
+            .agent_resume_command(&resume_plan(), terminal, None, None)
+            .unwrap();
         assert!(command.starts_with("$orbix_keep = @("), "{command}");
         assert!(command.contains("$env:CLAUDE_CONFIG_DIR = "), "{command}");
         assert!(
@@ -1069,7 +1153,9 @@ mod tests {
         app.state.agent_env_policy =
             crate::agent_env::EnvPolicy::new(false, &[], &std::collections::BTreeMap::new());
         let terminal = app.state.terminals.get(&terminal_id).unwrap();
-        let command = app.agent_resume_command(&resume_plan(), terminal).unwrap();
+        let command = app
+            .agent_resume_command(&resume_plan(), terminal, None, None)
+            .unwrap();
         let slot_dir = crate::worktree::canonical_or_original(
             &app.state.slots_directory.join("claude").join("work"),
         );

@@ -206,7 +206,16 @@ cli_params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub timeout_ms: Option<u64> => Field::new(None).input(bindings::timeout()
             .help("Wait for interactive readiness (default: 30000; max: 300000)")),
+        /// Which driver to run the agent through. `agent.start` defaults to the
+        /// agent's terminal UI (`pty`); `agent.spawn` defaults to `auto`.
+        #[serde(default = "driver_preference_pty")]
+        pub driver: crate::driver::DriverPreference => Field::new(crate::driver::DriverPreference::Pty)
+            .input(bindings::driver()),
     }
+}
+
+fn driver_preference_pty() -> crate::driver::DriverPreference {
+    crate::driver::DriverPreference::Pty
 }
 
 cli_params! {
@@ -269,6 +278,12 @@ cli_params! {
         /// Environment overrides, as for `agent.start`.
         #[serde(default, skip_serializing_if = "HashMap::is_empty")]
         pub env: HashMap<String, Option<String>> => Field::new(HashMap::new()).input(bindings::env()),
+        /// Which driver to run the agent through; `auto` by default, so a spawn
+        /// takes ACP when the kind has a runnable adapter, else its native
+        /// protocol, else the agent's terminal UI.
+        #[serde(default)]
+        pub driver: crate::driver::DriverPreference => Field::new(crate::driver::DriverPreference::Auto)
+            .input(bindings::driver()),
         /// CLI-only: prompt submitted once the agent is ready.
         #[serde(skip)]
         #[schemars(skip)]

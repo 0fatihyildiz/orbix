@@ -10,13 +10,21 @@ pub(crate) mod acp;
 pub(crate) mod bridge;
 pub(crate) mod catalog;
 pub(crate) mod control;
+pub(crate) mod hub;
 pub(crate) mod native;
 pub(crate) mod protocol;
 pub(crate) mod render;
 
-#[cfg(unix)]
-pub(crate) use bridge::BridgeOptions;
+pub(crate) use control::{
+    BridgeOptions, HANDSHAKE_TIMEOUT, MAX_SOCKET_PATH_BYTES, SERVER_PID_ENV_VAR, SOCKET_ENV_VAR,
+};
+pub(crate) use hub::DriverHub;
 
 pub(crate) use catalog::{
-    acp_command, native_command, DriverCapabilities, DriverCommand, DriverTier,
+    acp_command, native_command, negotiate, resume_plan, DriverCapabilities, DriverCommand,
+    DriverPreference, DriverTier, Negotiated,
 };
+pub(crate) use control::DriverEvent;
+
+/// Whether this platform can run a structured driver at all.
+pub(crate) const STRUCTURED_DRIVERS: bool = cfg!(unix);

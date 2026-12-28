@@ -187,7 +187,7 @@ impl App {
         &mut self,
         params: AgentStartParams,
     ) -> Result<StartedAgent, AgentStartError> {
-        let name = params.name;
+        let name = params.name.clone();
         if !valid_agent_name(&name) {
             return Err(AgentStartError::InvalidName);
         }
@@ -231,7 +231,7 @@ impl App {
         let conflicts = self.agent_name_conflicts(&name, "");
         if !conflicts.is_empty() {
             return Err(AgentStartError::DuplicateName {
-                name,
+                name: name.clone(),
                 candidates: conflicts,
             });
         }
@@ -260,11 +260,10 @@ impl App {
         let shell_name = available_shell_name(runtime)
             .ok_or_else(|| AgentStartError::TargetBusy(params.pane_id.clone()))?;
 
-        let mut argv = vec![crate::detect::interactive_agent_executable(kind).to_string()];
-        if let (Some(model_flag), Some(model)) = (model_flag, params.model.as_deref()) {
-            argv.extend([model_flag.flag.to_string(), model.to_string()]);
-        }
-        argv.extend(params.args);
+        // The tier the launch runs through: the agent's own terminal, or the
+        // bridge of a structured driver that speaks to it over a protocol.
+        let negotiated = self.negotiate_driver(kind, params.driver, params.model.is_some())?;
+        let tier = negotiated.tier;
         let mut assignments = Vec::new();
         let mut passthrough = Vec::new();
         if let Some(slot) = &slot {
@@ -280,6 +279,65 @@ impl App {
                 None => passthrough.push(name.clone()),
             }
         }
+        let socket = match tier {
+            crate::driver::DriverTier::Pty => None,
+            _ => Some(self.driver_socket_path(ws_idx, pane_id)?),
+        };
+        let mut argv = Vec::new();
+        match &socket {
+            None => {
+                argv.push(crate::detect::interactive_agent_executable(kind).to_string());
+                if let (Some(model_flag), Some(model)) = (model_flag, params.model.as_deref()) {
+                    argv.extend([model_flag.flag.to_string(), model.to_string()]);
+                }
+            }
+            Some(socket) => {
+                // The pane's program is this binary in bridge mode; the agent
+                // runs behind it with pipes. The control socket and the server's
+                // pid let the bridge accept this server and nothing else, and
+                // ORBIX_AGENT keeps process detection knowing the pane's kind.
+                let label = crate::detect::agent_label(kind);
+                argv.extend([
+                    std::env::current_exe()
+                        .map_err(|err| AgentStartError::Driver {
+                            code: "driver_unavailable".into(),
+                            message: format!(
+                                "cannot locate the orbix binary for the bridge: {err}"
+                            ),
+                        })?
+                        .display()
+                        .to_string(),
+                    "driver".into(),
+                    "run".into(),
+                    "--kind".into(),
+                    label.to_owned(),
+                    "--tier".into(),
+                    tier.as_str().to_owned(),
+                ]);
+                if tier == crate::driver::DriverTier::Native {
+                    if let Some(model) = params.model.as_deref() {
+                        argv.extend(["--model".into(), model.to_owned()]);
+                    }
+                }
+                argv.extend([
+                    "--cwd".into(),
+                    terminal.cwd.display().to_string(),
+                    "--".into(),
+                ]);
+                assignments.extend([
+                    (
+                        crate::driver::SOCKET_ENV_VAR.to_owned(),
+                        socket.display().to_string(),
+                    ),
+                    (
+                        crate::driver::SERVER_PID_ENV_VAR.to_owned(),
+                        std::process::id().to_string(),
+                    ),
+                    ("ORBIX_AGENT".to_owned(), label.to_owned()),
+                ]);
+            }
+        }
+        argv.extend(params.args);
         let env = self.state.agent_env_policy.launch_env(
             slot.as_ref().map_or(&[][..], |slot| slot.envs),
             assignments,
@@ -307,15 +365,28 @@ impl App {
             .terminals
             .get_mut(&terminal_id)
             .ok_or_else(|| AgentStartError::TargetUnavailable(params.pane_id.clone()))?;
-        terminal.begin_managed_agent(name.clone(), kind, now, AGENT_START_SETTLE_DELAY, timeout);
+        // A bridge reports the moment it is ready, so it gets no settle delay.
+        let settle = if socket.is_some() {
+            Duration::ZERO
+        } else {
+            AGENT_START_SETTLE_DELAY
+        };
+        terminal.begin_managed_agent(name.clone(), kind, now, settle, timeout);
+        terminal.begin_driver(kind, tier);
         terminal.set_agent_model(params.model.clone());
         terminal.set_agent_slot(slot.as_ref().map(|slot| slot.name.clone()));
-        if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
-            terminal.clear_agent_name();
-            return Err(AgentStartError::InputFailed(err.to_string()));
-        }
         if let Some(session) = persisted_agent_session {
             terminal.set_managed_agent_launch_session(session);
+        }
+        if let Err(err) = runtime.try_send_bytes(Bytes::from(bytes)) {
+            terminal.clear_agent_name();
+            terminal.clear_driver();
+            return Err(AgentStartError::InputFailed(err.to_string()));
+        }
+        if let Some(socket) = socket {
+            // The link thread starts after the line is typed; a failure here
+            // already forgot the launch, and the bridge exits on its own.
+            self.launch_driver_link(ws_idx, pane_id, terminal_id, kind, tier, socket)?;
         }
         self.state.mark_session_dirty();
         self.schedule_session_save();
@@ -329,6 +400,116 @@ impl App {
             slot: slot.as_ref().map(|slot| slot.name.clone()),
             slot_dir: slot.map(|slot| slot.dir.display().to_string()),
         })
+    }
+
+    /// Walks the tier ladder for a launch. Only a platform with a control
+    /// channel gets a structured tier: elsewhere `auto` is the terminal and an
+    /// explicit `acp`/`native` is refused.
+    fn negotiate_driver(
+        &self,
+        kind: crate::detect::Agent,
+        preference: crate::driver::DriverPreference,
+        wants_model: bool,
+    ) -> Result<crate::driver::Negotiated, AgentStartError> {
+        if !crate::driver::STRUCTURED_DRIVERS {
+            return match preference {
+                crate::driver::DriverPreference::Acp | crate::driver::DriverPreference::Native => {
+                    Err(AgentStartError::Driver {
+                        code: "driver_unavailable".into(),
+                        message: "structured drivers need a Unix socket control channel, \
+                                  which this platform does not have; pass --driver pty"
+                            .into(),
+                    })
+                }
+                _ => Ok(crate::driver::Negotiated {
+                    tier: crate::driver::DriverTier::Pty,
+                    command: None,
+                }),
+            };
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        crate::driver::negotiate(kind, preference, wants_model, &path, home.as_deref()).map_err(
+            |err| AgentStartError::Driver {
+                code: "driver_unavailable".to_owned(),
+                message: err.message(),
+            },
+        )
+    }
+
+    /// The control socket of a pane's bridge: under the state directory, one
+    /// per pane, in a directory private to this user.
+    pub(super) fn driver_socket_path(
+        &self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+    ) -> Result<std::path::PathBuf, AgentStartError> {
+        let unavailable = |message: String| AgentStartError::Driver {
+            code: "driver_unavailable".into(),
+            message,
+        };
+        let public = self
+            .public_pane_id(ws_idx, pane_id)
+            .ok_or_else(|| unavailable("the pane has no public id".to_owned()))?;
+        let dir = crate::driver::hub::drivers_dir();
+        crate::platform::create_private_dir(&dir).map_err(|err| {
+            unavailable(format!(
+                "cannot create the driver socket directory {}: {err}",
+                dir.display()
+            ))
+        })?;
+        let socket = crate::driver::hub::socket_path_for(&dir, &public);
+        if socket.as_os_str().len() > crate::driver::MAX_SOCKET_PATH_BYTES {
+            return Err(unavailable(format!(
+                "{} is too long for a Unix socket; move the state directory",
+                socket.display()
+            )));
+        }
+        Ok(socket)
+    }
+
+    /// Starts the thread that connects to the pane's bridge and carries its
+    /// events; the api layer waits for the handshake it reports.
+    pub(super) fn launch_driver_link(
+        &mut self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        terminal_id: crate::terminal::TerminalId,
+        kind: crate::detect::Agent,
+        tier: crate::driver::DriverTier,
+        socket: std::path::PathBuf,
+    ) -> Result<(), AgentStartError> {
+        let public =
+            self.public_pane_id(ws_idx, pane_id)
+                .ok_or_else(|| AgentStartError::Driver {
+                    code: "driver_unavailable".into(),
+                    message: "the pane has no public id".to_owned(),
+                })?;
+        let shell_pid = self
+            .terminal_runtimes
+            .get(&terminal_id)
+            .and_then(|runtime| runtime.child_pid());
+        let launched = self.driver_hub.launch(crate::driver::hub::DriverLaunch {
+            terminal_id: terminal_id.clone(),
+            pane_id,
+            public_pane_id: public,
+            kind,
+            tier,
+            socket,
+            shell_pid,
+            event_tx: self.event_tx.clone(),
+        });
+        if let Err(err) = launched {
+            if let Some(terminal) = self.state.terminals.get_mut(&terminal_id) {
+                terminal.clear_agent_name();
+                terminal.clear_driver();
+            }
+            return Err(AgentStartError::Driver {
+                code: "driver_handshake_failed".into(),
+                message: format!("could not start the driver link thread: {err}"),
+            });
+        }
+        Ok(())
     }
 
     /// Resolves `--slot`: the kind's configuration-home variable and a private directory
@@ -423,6 +604,9 @@ impl App {
             AgentStartError::InputFailed(message) => crate::api::schema::ErrorBody {
                 code: "agent_start_input_failed".into(),
                 message, candidates: Vec::new(),
+},
+            AgentStartError::Driver { code, message } => crate::api::schema::ErrorBody {
+                code, message, candidates: Vec::new(),
 },
             AgentStartError::DuplicateName { name, candidates } => crate::api::schema::ErrorBody {
                 code: "agent_name_taken".into(),
@@ -559,7 +743,7 @@ impl App {
             foreground_cwd: pane.foreground_cwd,
             revision: pane.revision,
             resume_hint: pane.resume_hint,
-            driver: None,
+            driver: terminal.driver_info(),
         })
     }
 
@@ -640,6 +824,11 @@ pub(super) enum AgentStartError {
     TargetBusy(String),
     TargetUnavailable(String),
     InputFailed(String),
+    /// The tier could not be used: `driver_unavailable` or `driver_handshake_failed`.
+    Driver {
+        code: String,
+        message: String,
+    },
     DuplicateName {
         name: String,
         candidates: Vec<crate::api::schema::AgentInfo>,
@@ -707,6 +896,7 @@ mod tests {
             slot: None,
             env: Default::default(),
             timeout_ms: Some(10_000),
+            driver: crate::driver::DriverPreference::Pty,
         }
     }
 

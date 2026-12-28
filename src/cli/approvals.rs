@@ -84,6 +84,7 @@ pub(crate) struct Answer {
     pub(crate) text: Option<String>,
     pub(crate) yes: bool,
     pub(crate) no: bool,
+    pub(crate) option: Option<String>,
     pub(crate) class: Option<String>,
     pub(crate) workspace: Option<String>,
     pub(crate) team: Option<String>,
@@ -114,6 +115,10 @@ cli_projection! {
             *slot = true;
             Ok(())
         }).help("Answer with the agent kind's own \"no\" key (classes lists them)")),
+        option => Field::new(None).input(optional_text("option", "ID").configure(|arg| {
+            arg.conflicts_with("keys").conflicts_with("text").conflicts_with("yes").conflicts_with("no")
+                .help("Pick this option of a structured driver's permission request (approvals list names the options)")
+        })),
         class => Field::new(None).input(optional_text("class", "CLASS").configure(|arg| {
             arg.help("Only dialogs of this class (approvals classes), and refuse if the dialog changed; with --all, answer every blocked agent of this class")
         })),
@@ -163,6 +168,7 @@ enum Operation {
 enum AnswerInput {
     Kind(ApprovalsAnswer),
     Keys(Vec<String>),
+    Option(String),
 }
 
 fn leaf(name: &'static str, arguments: Vec<clap::Arg>, about: &'static str) -> Command {
@@ -194,7 +200,7 @@ pub(crate) fn command() -> Command {
                 AnswerProjection::arguments(),
                 "Answer a blocked agent's dialog",
             )
-            .override_usage("orbix approvals answer (<TARGET>|--all) (--yes|--no|--keys K1,K2,...|--text TEXT) [--class CLASS] [--workspace ID] [--team TEAM]")
+            .override_usage("orbix approvals answer (<TARGET>|--all) (--yes|--no|--option ID|--keys K1,K2,...|--text TEXT) [--class CLASS] [--workspace ID] [--team TEAM]")
             .group(ArgGroup::new("approvals_target").args(["target", "all"]).required(true))
             .after_help("The target is checked to still be blocked right before anything is sent. Detection reports the blocked state, not which key approves, so there is no default answer: --yes and --no use the agent kind's own keys (approvals classes lists them) and are refused for a kind without them; otherwise pass --keys in the agent send-keys vocabulary (esc to cancel) or --text. --class answers only a dialog of that class and fails with approval_dialog_changed when the dialog is no longer one. --all sends the same input to every blocked agent that matches --class/--workspace/--team and reports one result per target, like agent broadcast; a failing target does not stop the others."),
         )
@@ -311,6 +317,8 @@ fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
                 AnswerInput::Kind(ApprovalsAnswer::Yes)
             } else if answer.no {
                 AnswerInput::Kind(ApprovalsAnswer::No)
+            } else if let Some(option) = answer.option {
+                AnswerInput::Option(option)
             } else {
                 let mut keys = answer.keys;
                 if let Some(text) = &answer.text {
@@ -397,29 +405,34 @@ fn answer_params(target: &str, answer: &AnswerInput, class: Option<&str>) -> App
         target: target.to_owned(),
         answer: match answer {
             AnswerInput::Kind(answer) => Some(*answer),
-            AnswerInput::Keys(_) => None,
+            AnswerInput::Keys(_) | AnswerInput::Option(_) => None,
         },
         keys: match answer {
-            AnswerInput::Kind(_) => None,
+            AnswerInput::Kind(_) | AnswerInput::Option(_) => None,
             AnswerInput::Keys(keys) => Some(keys.clone()),
         },
         class: class.map(str::to_owned),
+        option: match answer {
+            AnswerInput::Option(option) => Some(option.clone()),
+            AnswerInput::Kind(_) | AnswerInput::Keys(_) => None,
+        },
     }
 }
 
+/// `Err` carries the server's error envelope; `Ok` carries the `approval_answered` result.
 fn answer_approval(
     id: &str,
     target: &str,
     answer: &AnswerInput,
     class: Option<&str>,
-) -> std::io::Result<Result<(), serde_json::Value>> {
+) -> std::io::Result<Result<serde_json::Value, serde_json::Value>> {
     let response = super::send_request(&Request {
         id: id.into(),
         method: Method::ApprovalsAnswer(answer_params(target, answer, class)),
     })?;
     match response.get("error") {
         Some(_) => Ok(Err(response)),
-        None => Ok(Ok(())),
+        None => Ok(Ok(response["result"].clone())),
     }
 }
 
@@ -476,6 +489,19 @@ fn print_approvals(
         writeln!(out)?;
         for line in approval.excerpt.lines() {
             writeln!(out, "  {line}")?;
+        }
+        // A structured driver's request is answered by option id.
+        if let Some(options) = &approval.options {
+            for option in options {
+                write!(out, "  {}", option.id)?;
+                if option.label != option.id {
+                    write!(out, "  {}", option.label)?;
+                }
+                if let Some(kind) = &option.kind {
+                    write!(out, "  [{kind}]")?;
+                }
+                writeln!(out)?;
+            }
         }
     }
     Ok(0)
@@ -564,8 +590,11 @@ fn wait_for_approvals(filters: Filters, timeout_ms: Option<u64>) -> std::io::Res
 
 fn answer_one(target: &str, answer: AnswerInput, class: Option<&str>) -> std::io::Result<i32> {
     match answer_approval(ANSWER_ID, target, &answer, class)? {
-        Ok(()) => {
-            let sent = json!({"to": target, "ok": true});
+        Ok(result) => {
+            let mut sent = json!({"to": target, "ok": true});
+            if let Some(option) = result["option"].as_str() {
+                sent["option"] = json!(option);
+            }
             super::print_response(&answered(ANSWER_ID, vec![sent]))
         }
         Err(error) => super::print_response(&error),
@@ -580,14 +609,16 @@ fn answer_all(answer: AnswerInput, class: Option<&str>, filters: &Filters) -> st
     let mut results = Vec::with_capacity(approvals.len());
     for approval in approvals {
         let to = approval.name.unwrap_or_else(|| approval.pane_id.clone());
-        let error = match answer_approval(ANSWER_ID, &approval.pane_id, &answer, class)? {
-            Ok(()) => None,
-            Err(error) => Some(error["error"].clone()),
+        let result = match answer_approval(ANSWER_ID, &approval.pane_id, &answer, class)? {
+            Ok(answered) => {
+                let mut sent = json!({"to": to, "ok": true});
+                if let Some(option) = answered["option"].as_str() {
+                    sent["option"] = json!(option);
+                }
+                sent
+            }
+            Err(error) => json!({"to": to, "ok": false, "error": error["error"].clone()}),
         };
-        let mut result = json!({"to": to, "ok": error.is_none()});
-        if let Some(error) = error {
-            result["error"] = error;
-        }
         results.push(result);
     }
     super::print_response(&answered(ANSWER_ID, results))

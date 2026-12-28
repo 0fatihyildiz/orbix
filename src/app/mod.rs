@@ -12,7 +12,7 @@ pub(crate) mod agent_view;
 pub(crate) mod agents;
 pub(crate) use agents::{AGENT_START_SETTLE_DELAY, MAX_AGENT_START_TIMEOUT};
 mod api;
-mod mail_spool;
+pub(crate) mod mail_spool;
 #[cfg(test)]
 pub(crate) use api::test_support::exiting_test_command;
 mod api_helpers;
@@ -117,6 +117,10 @@ pub struct App {
     pub(crate) event_rx: mpsc::Receiver<AppEvent>,
     pub(crate) api_rx: tokio::sync::mpsc::UnboundedReceiver<crate::api::ApiRequestMessage>,
     pub(crate) event_hub: crate::api::EventHub,
+    /// The control channels of structured-driver panes, shared with the api
+    /// layer, which waits on each launch's handshake; empty until the headless
+    /// server installs the hub its api server holds.
+    pub(crate) driver_hub: crate::driver::DriverHub,
     /// The journal, grant registry, and token store shared with the api socket
     /// layer; `detached()` until the headless server installs its own.
     pub(crate) security: crate::security::Security,
@@ -733,6 +737,7 @@ impl App {
             last_presentation_at: None,
             api_rx,
             event_hub,
+            driver_hub: crate::driver::DriverHub::default(),
             security: crate::security::Security::detached(),
             last_focus,
             policy,
@@ -3095,6 +3100,7 @@ mod tests {
                 slot: None,
                 env: Default::default(),
                 timeout_ms: Some(1_000),
+                driver: crate::driver::DriverPreference::Pty,
             }),
         });
         let response: serde_json::Value = serde_json::from_str(&response).unwrap();
@@ -3140,6 +3146,7 @@ mod tests {
                 slot: None,
                 env: Default::default(),
                 timeout_ms: Some(4_000),
+                driver: crate::driver::DriverPreference::Pty,
             }),
         };
         let response = app.handle_api_request(request());

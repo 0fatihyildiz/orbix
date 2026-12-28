@@ -74,26 +74,53 @@ impl App {
         blocked
             .into_iter()
             .map(|agent| {
-                let text = self
-                    .parse_current_public_pane_id(&agent.pane_id)
-                    .and_then(|(ws_idx, pane_id)| self.lookup_runtime(ws_idx, pane_id))
-                    .map(|(runtime, _)| dialog_text(runtime))
-                    .unwrap_or_default();
-                let dialog = excerpt(&text);
-                let class = classify(agent.agent.as_deref(), &dialog);
+                // A structured driver asked over its protocol: the request is
+                // the dialog, with the options the agent offered.
+                let permission = self
+                    .state
+                    .terminals
+                    .get(agent.terminal_id.as_str())
+                    .and_then(|terminal| {
+                        terminal
+                            .driver
+                            .as_ref()
+                            .and_then(|driver| driver.permission.clone())
+                    });
+                let (dialog, class, options) = match &permission {
+                    Some(permission) => (
+                        permission.summary.clone(),
+                        None,
+                        Some(permission.options.clone()),
+                    ),
+                    None => {
+                        let text = self
+                            .parse_current_public_pane_id(&agent.pane_id)
+                            .and_then(|(ws_idx, pane_id)| self.lookup_runtime(ws_idx, pane_id))
+                            .map(|(runtime, _)| dialog_text(runtime))
+                            .unwrap_or_default();
+                        let dialog = excerpt(&text);
+                        (
+                            dialog.clone(),
+                            classify(agent.agent.as_deref(), &dialog).map(|class| class.id),
+                            None,
+                        )
+                    }
+                };
                 ApprovalInfo {
                     blocked_for_ms: self
                         .state
                         .approvals
                         .get(&agent.terminal_id)
                         .map(|episode| now_ms.saturating_sub(episode.since_ms)),
-                    answer_keys: answer_keys(agent.agent.as_deref()).map(|keys| {
-                        ApprovalAnswerKeys {
+                    answer_keys: if permission.is_some() {
+                        None
+                    } else {
+                        answer_keys(agent.agent.as_deref()).map(|keys| ApprovalAnswerKeys {
                             yes: keys.yes.iter().map(|key| (*key).to_owned()).collect(),
                             no: keys.no.iter().map(|key| (*key).to_owned()).collect(),
-                        }
-                    }),
-                    class: class.map(|class| class.id),
+                        })
+                    },
+                    class,
                     excerpt: dialog,
                     pane_id: agent.pane_id,
                     name: agent.name,
@@ -102,6 +129,7 @@ impl App {
                     team: agent.team,
                     workspace_id: agent.workspace_id,
                     cwd: agent.cwd,
+                    options,
                 }
             })
             .collect()
@@ -112,19 +140,25 @@ impl App {
         id: String,
         params: ApprovalsAnswerParams,
     ) -> String {
+        let stated = [
+            ("answer", params.answer.is_some()),
+            ("keys", params.keys.is_some()),
+            ("option", params.option.is_some()),
+        ];
+        if stated.iter().filter(|(_, given)| *given).count() != 1 {
+            return encode_error(
+                id,
+                "invalid_request",
+                "approvals.answer takes exactly one of answer, keys, or option",
+            );
+        }
         let explicit_keys = match (&params.answer, &params.keys) {
-            (Some(_), Some(_)) | (None, None) => {
-                return encode_error(
-                    id,
-                    "invalid_request",
-                    "approvals.answer takes exactly one of answer or keys",
-                )
-            }
             (_, Some(keys)) if keys.is_empty() => {
                 return encode_error(id, "invalid_request", "keys must name at least one key")
             }
             (_, Some(keys)) => Some(keys.clone()),
             (Some(_), None) => None,
+            (None, None) => None,
         };
         let resolved = match self.resolve_agent_target(&params.target) {
             Ok(resolved) => resolved,
@@ -148,6 +182,35 @@ impl App {
             );
         }
         let kind = agent.agent.as_deref();
+        if let Some(permission) = self
+            .state
+            .terminals
+            .get(agent.terminal_id.as_str())
+            .and_then(|terminal| {
+                terminal
+                    .driver
+                    .as_ref()
+                    .and_then(|driver| driver.permission.clone())
+            })
+        {
+            let target = self
+                .public_pane_id(resolved.ws_idx, resolved.pane_id)
+                .unwrap_or(params.target.clone());
+            return self.answer_driver_permission(
+                id,
+                params,
+                permission,
+                agent.terminal_id.to_string(),
+                target,
+            );
+        }
+        if params.option.is_some() {
+            return encode_error(
+                id,
+                "invalid_request",
+                "option answers a structured driver's permission request; this agent has none",
+            );
+        }
         let keys = match (params.answer, explicit_keys) {
             (Some(answer), _) => {
                 let Some(known) = answer_keys(kind) else {
@@ -212,6 +275,87 @@ impl App {
                     .unwrap_or(params.target),
                 keys,
                 class: params.class,
+                option: None,
+            },
+        )
+    }
+
+    /// Answers a structured driver's permission request: `--option` names one
+    /// of the agent's options, `--yes` and `--no` pick its allow or reject
+    /// option, and keys are refused since there is no dialog to type into.
+    fn answer_driver_permission(
+        &self,
+        id: String,
+        params: ApprovalsAnswerParams,
+        permission: crate::terminal::DriverPermission,
+        terminal_id: String,
+        target: String,
+    ) -> String {
+        if params.class.is_some() {
+            return encode_error(
+                id,
+                "approval_answer_unsupported",
+                "a structured permission request has no dialog class; answer it with --option, --yes, or --no",
+            );
+        }
+        if params.keys.is_some() {
+            return encode_error(
+                id,
+                "approval_answer_unsupported",
+                "a structured permission request is answered with --option, --yes, or --no, not with keys",
+            );
+        }
+        let option_id = params.option.clone().or_else(|| {
+            let wanted: &[&str] = match params.answer {
+                Some(ApprovalsAnswer::Yes) => &["allow_once", "allow_always"],
+                Some(ApprovalsAnswer::No) => &["reject_once", "reject_always"],
+                None => return None,
+            };
+            permission
+                .options
+                .iter()
+                .find(|option| {
+                    option
+                        .kind
+                        .as_deref()
+                        .is_some_and(|kind| wanted.contains(&kind))
+                })
+                .map(|option| option.id.clone())
+        });
+        let Some(option_id) = option_id else {
+            return encode_error(
+                id,
+                "approval_answer_unsupported",
+                "the request offers no option of that kind; pick one with --option",
+            );
+        };
+        let Some(option) = permission
+            .options
+            .iter()
+            .find(|option| option.id == option_id)
+        else {
+            return encode_error(
+                id,
+                "invalid_request",
+                format!("unknown option {option_id:?}; approvals list names the options"),
+            );
+        };
+        if let Err(message) = self.driver_hub.send(
+            &terminal_id,
+            &crate::driver::control::ServerMessage::Permission {
+                request_id: permission.request_id,
+                option_id: option.id.clone(),
+            },
+        ) {
+            return encode_error(id, "approval_answer_failed", message);
+        }
+        encode_success(
+            id,
+            ResponseResult::ApprovalAnswered {
+                target,
+                keys: Vec::new(),
+                class: None,
+                option: Some(option.label.clone()),
             },
         )
     }

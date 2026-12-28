@@ -258,6 +258,8 @@ impl HeadlessServer {
         let client_socket_identity = socket_file_identity(&client_path)?;
         listener.set_nonblocking(ListenerNonblockingMode::Accept)?;
 
+        // The new api server brings its own hub of driver links; the app follows it.
+        self.app.driver_hub = api_server.drivers().clone();
         self.api_server = Some(api_server);
         self.client_listener = listener;
         self.client_socket_path = client_path;

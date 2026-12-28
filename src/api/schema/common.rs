@@ -139,6 +139,16 @@ pub(crate) const READ_FORMATS: &[crate::cli::projection::Choice<ReadFormat>] = &
     crate::cli::projection::Choice::new("ansi", ReadFormat::Ansi),
 ];
 
+/// Every `--driver` value, as `agent start|spawn --driver` spells it.
+pub(crate) const DRIVER_PREFERENCES: &[crate::cli::projection::Choice<
+    crate::driver::DriverPreference,
+>] = &[
+    crate::cli::projection::Choice::new("auto", crate::driver::DriverPreference::Auto),
+    crate::cli::projection::Choice::new("acp", crate::driver::DriverPreference::Acp),
+    crate::cli::projection::Choice::new("native", crate::driver::DriverPreference::Native),
+    crate::cli::projection::Choice::new("pty", crate::driver::DriverPreference::Pty),
+];
+
 crate::cli::projection::cli_params! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct NotificationShowParams => NotificationShowProjection {

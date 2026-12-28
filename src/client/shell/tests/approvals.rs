@@ -56,6 +56,7 @@ fn detail(
             yes: yes.iter().map(|key| (*key).to_owned()).collect(),
             no: no.iter().map(|key| (*key).to_owned()).collect(),
         }),
+        options: None,
     }
 }
 

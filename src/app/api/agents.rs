@@ -220,18 +220,23 @@ impl App {
         if terminal.managed_agent_launch_pending() {
             return Err(agent_not_ready(id, &params.target));
         }
-        let Some(runtime) = self.lookup_runtime_sender(resolved.ws_idx, resolved.pane_id) else {
-            return Err(agent_not_found(id, &params.target));
-        };
-        if !super::super::agents::runtime_hosts_agent(runtime, expected_agent) {
-            return Err(encode_error(
-                id,
-                "agent_not_ready",
-                format!(
-                    "agent {} is no longer the pane foreground process",
-                    params.target
-                ),
-            ));
+        // A connected bridge owns the pane's prompt path; its word stands in
+        // for the process-tree check a terminal agent gets.
+        if !terminal.driver_connected() {
+            let Some(runtime) = self.lookup_runtime_sender(resolved.ws_idx, resolved.pane_id)
+            else {
+                return Err(agent_not_found(id, &params.target));
+            };
+            if !super::super::agents::runtime_hosts_agent(runtime, expected_agent) {
+                return Err(encode_error(
+                    id,
+                    "agent_not_ready",
+                    format!(
+                        "agent {} is no longer the pane foreground process",
+                        params.target
+                    ),
+                ));
+            }
         }
         let Some(agent) = self.agent_info(resolved.ws_idx, resolved.pane_id) else {
             return Err(agent_not_found(id, &params.target));
@@ -243,6 +248,35 @@ impl App {
             expected_agent,
             agent,
         })
+    }
+
+    /// Submits a prompt to a pane's driver bridge: the bridge queues it while a
+    /// turn is open and offers it to the agent as one user turn.
+    fn submit_driver_prompt(
+        &mut self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        text: &str,
+    ) -> Result<std::sync::mpsc::Receiver<std::io::Result<()>>, String> {
+        let Some(terminal_id) = self
+            .state
+            .workspaces
+            .get(ws_idx)
+            .and_then(|workspace| workspace.terminal_id(pane_id))
+        else {
+            return Err("agent pane is gone".to_owned());
+        };
+        self.driver_hub.send(
+            terminal_id.as_str(),
+            &crate::driver::control::ServerMessage::Prompt {
+                text: text.to_owned(),
+            },
+        )?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        // The bridge takes the prompt as written; the state it reports next is
+        // what a `--wait` caller watches.
+        let _ = tx.send(Ok(()));
+        Ok(rx)
     }
 
     pub(super) fn submit_agent_prompt(
@@ -264,6 +298,12 @@ impl App {
             expected_agent,
             agent,
         } = validated;
+        if self.prompt_goes_to_driver(ws_idx, pane_id) {
+            let completion = self
+                .submit_driver_prompt(ws_idx, pane_id, &params.text)
+                .map_err(|message| encode_error(id.clone(), "agent_prompt_failed", message))?;
+            return Ok((id, agent, completion));
+        }
         let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) else {
             return Err(agent_not_found(id, &params.target));
         };
@@ -305,6 +345,57 @@ impl App {
             )
             .map_err(|err| encode_error(id.clone(), "agent_prompt_failed", err.to_string()))?;
         Ok((id, agent, completion))
+    }
+
+    /// Whether the pane's prompt goes over its bridge rather than its keyboard.
+    fn prompt_goes_to_driver(&self, ws_idx: usize, pane_id: crate::layout::PaneId) -> bool {
+        self.state
+            .workspaces
+            .get(ws_idx)
+            .and_then(|workspace| workspace.terminal_id(pane_id))
+            .and_then(|terminal_id| self.state.terminals.get(terminal_id))
+            .is_some_and(|terminal| terminal.driver_connected())
+    }
+
+    /// `agent.interrupt`: cancel the turn of a structured driver over its
+    /// protocol, or send Ctrl-C to a terminal agent.
+    pub(super) fn handle_agent_interrupt(&mut self, id: String, target: AgentTarget) -> String {
+        let resolved = match self.resolve_agent_target(&target.target) {
+            Ok(resolved) => resolved,
+            Err(err) => return encode_error_body(id, self.agent_target_error_body(err)),
+        };
+        let Some(terminal_id) = self
+            .state
+            .workspaces
+            .get(resolved.ws_idx)
+            .and_then(|workspace| workspace.terminal_id(resolved.pane_id))
+        else {
+            return agent_not_found(id, &target.target);
+        };
+        if self
+            .state
+            .terminals
+            .get(terminal_id)
+            .is_some_and(|terminal| terminal.driver_connected())
+        {
+            if let Err(message) = self.driver_hub.send(
+                terminal_id.as_str(),
+                &crate::driver::control::ServerMessage::Interrupt,
+            ) {
+                return encode_error(id, "agent_interrupt_failed", message);
+            }
+        } else if let Err(error) = self.send_keys_to_pane(
+            resolved.ws_idx,
+            resolved.pane_id,
+            &target.target,
+            &["ctrl+c".to_owned()],
+        ) {
+            return encode_error_body(id, error);
+        }
+        match self.agent_info(resolved.ws_idx, resolved.pane_id) {
+            Some(agent) => encode_success(id, ResponseResult::AgentInfo { agent }),
+            None => agent_not_found(id, &target.target),
+        }
     }
 
     pub(super) fn handle_agent_read(

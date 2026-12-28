@@ -48,6 +48,7 @@ impl ClientApprovalAnswer {
                 Self::Key(key) => Some(vec![key.to_string()]),
                 _ => None,
             },
+            option: None,
             class: class.map(str::to_owned),
         }
     }

@@ -105,6 +105,7 @@ fn agent_start_and_prompt_requests_round_trip() {
             ("MY_TOOL_TOKEN".to_string(), None),
         ]),
         timeout_ms: Some(30_000),
+        driver: crate::driver::DriverPreference::Pty,
     };
     let start = Request {
         id: "start".into(),

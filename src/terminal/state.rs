@@ -172,6 +172,34 @@ pub struct TerminalState {
     agent_process_acquisition_pending: bool,
     pub pending_agent_resume_plan: Option<crate::agent_resume::AgentResumePlan>,
     pub restore_error: Option<String>,
+    /// The structured driver the pane runs through, from `agent start|spawn
+    /// --driver`; `None` for a plain terminal agent.
+    pub driver: Option<DriverState>,
+}
+
+/// A pane's structured driver: the tier it runs over, what the bridge last
+/// reported, and the session to resume after a restart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DriverState {
+    pub kind: Agent,
+    pub tier: crate::driver::DriverTier,
+    pub session_id: Option<String>,
+    /// The last state the bridge reported; `Unknown` until it reported one.
+    pub state: AgentState,
+    /// The bridge's control channel is connected to this server.
+    pub connected: bool,
+    /// The last usage or cost report.
+    pub cost: Option<crate::api::schema::DriverCost>,
+    /// The permission request the agent is waiting to have answered.
+    pub permission: Option<DriverPermission>,
+}
+
+/// A permission request the agent made over its protocol.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriverPermission {
+    pub request_id: String,
+    pub summary: String,
+    pub options: Vec<crate::api::schema::DriverPermissionOption>,
 }
 
 impl TerminalState {
@@ -218,6 +246,7 @@ impl TerminalState {
             agent_process_acquisition_pending: false,
             pending_agent_resume_plan: None,
             restore_error: None,
+            driver: None,
         }
     }
 
@@ -2212,6 +2241,9 @@ impl TerminalState {
     }
 
     pub fn effective_agent_label(&self) -> Option<&str> {
+        if let Some(driver) = self.driver.as_ref().filter(|driver| driver.connected) {
+            return Some(crate::detect::agent_label(driver.kind));
+        }
         if let Some(status) = self.program_status {
             return status
                 .agent
@@ -2258,7 +2290,7 @@ impl TerminalState {
     }
 
     pub fn full_lifecycle_hook_authority_active(&self) -> bool {
-        self.live_full_lifecycle_hook_authority()
+        self.live_full_lifecycle_hook_authority() || self.driver_connected()
     }
 
     fn visible_blocker_overrides_hook(&self) -> bool {
@@ -2335,6 +2367,8 @@ impl TerminalState {
             agent_label: crate::detect::agent_label(kind).to_string(),
             session_ref: None,
         });
+        // A new launch replaces whatever driver record the pane carried.
+        self.driver = None;
         self.managed_agent = Some(ManagedAgent {
             kind,
             phase: ManagedAgentPhase::Pending {
@@ -2517,6 +2551,148 @@ impl TerminalState {
         self.agent_model = None;
         self.agent_team = None;
         self.agent_slot = None;
+        // The record of the pane's driver (its session) outlives the name; the
+        // bridge's pending question does not.
+        if let Some(driver) = &mut self.driver {
+            driver.permission = None;
+        }
+    }
+
+    /// Records the structured driver a launch runs through, before its bridge
+    /// connects; the state it reports is the pane's from then on.
+    pub fn begin_driver(&mut self, kind: Agent, tier: crate::driver::DriverTier) {
+        self.driver = Some(DriverState {
+            kind,
+            tier,
+            session_id: None,
+            state: AgentState::Unknown,
+            connected: false,
+            cost: None,
+            permission: None,
+        });
+    }
+
+    /// Whether the pane's driver bridge is connected: its state, not the
+    /// screen or the process tree, says what the agent is doing.
+    pub fn driver_connected(&self) -> bool {
+        self.driver.as_ref().is_some_and(|driver| driver.connected)
+    }
+
+    /// The driver as `AgentInfo.driver` reports it.
+    pub fn driver_info(&self) -> Option<crate::api::schema::DriverInfo> {
+        let driver = self.driver.as_ref()?;
+        Some(crate::api::schema::DriverInfo {
+            tier: driver.tier,
+            session_id: driver.session_id.clone(),
+            capabilities: crate::driver::DriverCapabilities::for_tier(driver.tier),
+            cost: driver.cost.clone(),
+            connected: driver.connected,
+        })
+    }
+
+    /// Applies one report from the pane's driver bridge. Every state report
+    /// recomputes the pane's effective state; the bridge's word is the
+    /// authority while it is connected.
+    pub fn apply_driver_event(
+        &mut self,
+        event: &crate::driver::DriverEvent,
+    ) -> Option<TerminalStateMutation> {
+        let driver = self.driver.as_mut()?;
+        match event {
+            crate::driver::DriverEvent::Connected { .. } => driver.connected = true,
+            crate::driver::DriverEvent::State(state) => {
+                driver.state = *state;
+                if *state != AgentState::Blocked {
+                    driver.permission = None;
+                }
+            }
+            crate::driver::DriverEvent::Permission {
+                request_id,
+                summary,
+                options,
+            } => {
+                driver.permission = Some(DriverPermission {
+                    request_id: request_id.clone(),
+                    summary: summary.clone(),
+                    options: options.clone(),
+                });
+            }
+            crate::driver::DriverEvent::Session { id } => driver.session_id = Some(id.clone()),
+            crate::driver::DriverEvent::Cost(cost) => driver.cost = Some(cost.clone()),
+            crate::driver::DriverEvent::Failed { .. } => return None,
+            crate::driver::DriverEvent::Closed { .. } => {
+                driver.connected = false;
+                driver.state = AgentState::Unknown;
+                driver.permission = None;
+            }
+        }
+        let now = Instant::now();
+        let previous_agent_label = self.effective_agent_label().map(str::to_string);
+        let previous_known_agent = self.effective_known_agent();
+        let previous_state = self.state;
+        let previous_presentation = self.effective_presentation_for_state_at(previous_state, now);
+        let previous_session = self.current_session_identity_for_persistence();
+        Some(TerminalStateMutation {
+            effective_state_change: self.recompute_effective_state(
+                previous_agent_label,
+                previous_known_agent,
+                previous_state,
+                previous_presentation,
+                now,
+            ),
+            session_ref_changed: previous_session
+                != self.current_session_identity_for_persistence(),
+            agent_released: false,
+        })
+    }
+
+    /// Forgets the pane's driver record.
+    pub fn clear_driver(&mut self) {
+        self.driver = None;
+    }
+
+    /// Restores a pane's driver record from a snapshot: the tier and session
+    /// come back, disconnected until the bridge is launched again.
+    pub fn restore_driver(
+        &mut self,
+        kind: Agent,
+        tier: crate::driver::DriverTier,
+        session_id: String,
+    ) {
+        self.driver = Some(DriverState {
+            kind,
+            tier,
+            session_id: Some(session_id),
+            state: AgentState::Unknown,
+            connected: false,
+            cost: None,
+            permission: None,
+        });
+    }
+
+    /// A structured launch that never reached its first state: the bridge
+    /// exited, so the name and the driver record go and the pane is a shell.
+    pub fn driver_launch_failed(&mut self) -> Option<TerminalStateMutation> {
+        let now = Instant::now();
+        let previous_agent_label = self.effective_agent_label().map(str::to_string);
+        let previous_known_agent = self.effective_known_agent();
+        let previous_state = self.state;
+        let previous_presentation = self.effective_presentation_for_state_at(previous_state, now);
+        let previous_session = self.current_session_identity_for_persistence();
+        self.driver = None;
+        self.clear_agent_name();
+        Some(TerminalStateMutation {
+            effective_state_change: self.recompute_effective_state(
+                previous_agent_label,
+                previous_known_agent,
+                previous_state,
+                previous_presentation,
+                now,
+            ),
+            session_ref_changed: previous_session
+                != self.current_session_identity_for_persistence(),
+            agent_released: true,
+        })
     }
 
     /// Records the identity slot of the managed agent, if it was started with one.
@@ -2544,6 +2720,7 @@ impl TerminalState {
         self.reset_process_detection();
         self.hook_authority = None;
         self.persisted_agent_session = None;
+        self.driver = None;
         self.agent_metadata.clear();
         self.metadata_report_agents.clear();
         self.suppressed_full_lifecycle_hook_reports.clear();
@@ -2620,7 +2797,9 @@ impl TerminalState {
         previous_presentation: EffectivePresentation,
         now: Instant,
     ) -> Option<EffectiveStateChange> {
-        let state = if let Some(status) = self.program_status {
+        let state = if let Some(driver) = self.driver.as_ref().filter(|driver| driver.connected) {
+            driver.state
+        } else if let Some(status) = self.program_status {
             status.state
         } else if self.visible_blocker_overrides_hook() {
             AgentState::Blocked

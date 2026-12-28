@@ -174,7 +174,8 @@ fn now_ms() -> u64 {
 ///
 /// `blocked` is never injected (the text could answer an approval dialog), a
 /// pending launch is not ready, and `working`/`unknown` only yield to an
-/// explicit interrupt.
+/// explicit interrupt. A connected driver bridge takes a turn at any time and
+/// queues it itself, so mail never waits there.
 pub(crate) fn delivery_decision(
     terminal: &TerminalState,
     inject: bool,
@@ -182,6 +183,12 @@ pub(crate) fn delivery_decision(
 ) -> AgentDelivery {
     if !inject {
         return AgentDelivery::Inbox;
+    }
+    if terminal.driver_connected() {
+        return match terminal.state {
+            AgentState::Blocked => AgentDelivery::Queued,
+            _ => AgentDelivery::Injected,
+        };
     }
     match terminal.state {
         AgentState::Blocked => AgentDelivery::Queued,
@@ -548,9 +555,11 @@ impl App {
             .unwrap_or_else(|| key.clone());
         // `hook` wants the recipient's own hook surface, and `steer` wants it for a
         // working recipient; without one the message is refused and nothing is stored.
+        // A driver bridge takes every mode as a protocol turn instead.
         let kind = terminal.effective_agent_label();
-        let wants_hook = mode == AgentMessageMode::Hook
-            || (mode == AgentMessageMode::Steer && terminal.state == AgentState::Working);
+        let wants_hook = !terminal.driver_connected()
+            && (mode == AgentMessageMode::Hook
+                || (mode == AgentMessageMode::Steer && terminal.state == AgentState::Working));
         if wants_hook {
             if !hook_surface(kind) {
                 return Err(hook_unsupported(&to, kind));

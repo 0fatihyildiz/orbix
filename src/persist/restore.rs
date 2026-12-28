@@ -544,9 +544,19 @@ fn restore_tab(
         let saved_launch_argv = saved_pane.and_then(|p| p.launch_argv.clone());
         let saved_agent_session = saved_pane.and_then(|p| p.agent_session.as_ref());
         let saved_agent_resume = saved_pane.and_then(saved_reported_resume);
+        // A pane that ran through a structured driver resumes its session over
+        // the same tier: the bridge owns the conversation, so it replaces
+        // whatever resume the hook or the agent's session would have typed.
+        let restored_driver = saved_pane
+            .and_then(|pane| pane.driver.as_ref())
+            .and_then(|driver| {
+                let kind = saved_managed_agent?;
+                let tier = crate::driver::DriverTier::from_wire(&driver.tier)?;
+                Some((kind, tier, driver.session_id.clone()))
+            });
         let saved_history =
             old_id.and_then(|old_id| history.and_then(|history| history.panes.get(old_id)));
-        let startup = {
+        let mut startup = {
             let mut agent_restore = AgentRestoreState {
                 enabled: runtime_context.resume_agents_on_restore,
                 resumed_sessions: resumed_agent_sessions,
@@ -559,6 +569,13 @@ fn restore_tab(
                 &mut agent_restore,
             )
         };
+        if let Some(plan) = restored_driver
+            .as_ref()
+            .and_then(|(kind, tier, id)| crate::driver::resume_plan(*kind, *tier, id))
+        {
+            startup.restore_plan = Some(plan);
+            startup.initial_history_ansi = None;
+        }
         let restored_agent_resume = saved_agent_resume
             .filter(|_| !startup.duplicate_agent_session)
             .map(reported_resume_from_snapshot);
@@ -619,6 +636,9 @@ fn restore_tab(
             }
             terminal.restore_agent_slot(saved_agent_slot.clone());
             terminal.restore_agent_team(saved_agent_team.clone());
+            if let Some((kind, tier, session_id)) = &restored_driver {
+                terminal.restore_driver(*kind, *tier, session_id.clone());
+            }
             if let Some(agent) = initial_restore_agent {
                 let _ = terminal.set_detected_state_with_screen_signals_at(
                     Some(agent),
@@ -723,6 +743,9 @@ fn restore_tab(
                 }
                 terminal.restore_agent_slot(saved_agent_slot.clone());
                 terminal.restore_agent_team(saved_agent_team.clone());
+                if let Some((kind, tier, session_id)) = &restored_driver {
+                    terminal.restore_driver(*kind, *tier, session_id.clone());
+                }
                 if let Some(agent) = initial_restore_agent {
                     let _ = terminal.set_detected_state_with_screen_signals_at(
                         Some(agent),
@@ -1572,6 +1595,7 @@ mod tests {
                             }),
                             agent_resume: None,
                             agent_team: None,
+                            driver: None,
                             launch_argv: None,
                         },
                     )]),
@@ -1660,6 +1684,7 @@ mod tests {
                                 agent_session: None,
                                 agent_resume: None,
                                 agent_team: None,
+                                driver: None,
                                 launch_argv: None,
                             },
                         ),
@@ -1674,6 +1699,7 @@ mod tests {
                                 agent_session: None,
                                 agent_resume: None,
                                 agent_team: None,
+                                driver: None,
                                 launch_argv: None,
                             },
                         ),
@@ -1730,6 +1756,7 @@ mod tests {
                     agent_session: None,
                     agent_resume: None,
                     agent_team: None,
+                    driver: None,
                     launch_argv: None,
                 },
             )
@@ -1748,6 +1775,7 @@ mod tests {
             }),
             agent_resume: None,
             agent_team: None,
+            driver: None,
             launch_argv: None,
         };
         let snapshot = SessionSnapshot {
@@ -1852,6 +1880,7 @@ mod tests {
                     }
                 }),
                 agent_resume: None,
+                driver: None,
                 launch_argv: None,
             }
         };
@@ -1996,6 +2025,7 @@ mod tests {
                             }),
                             agent_resume: None,
                             agent_team: None,
+                            driver: None,
                             launch_argv: None,
                         },
                     )]),
@@ -2304,6 +2334,7 @@ mod tests {
                 agent_session: None,
                 agent_resume: None,
                 agent_team: None,
+                driver: None,
                 launch_argv: None,
             },
         );

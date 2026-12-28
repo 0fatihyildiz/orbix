@@ -61,6 +61,7 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Rename(params) => agent_rename(params),
         Operation::Tag(params) => agent_tag(params),
         Operation::Wait(params) => agent_wait(params),
+        Operation::Interrupt(params) => agent_interrupt(params),
         Operation::Prompt(params) => agent_prompt(params),
         Operation::Send(params) => agent_send(params),
         Operation::Broadcast(params) => agent_broadcast(params),
@@ -270,6 +271,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
         slot,
         env,
         timeout_ms,
+        driver,
     } = params;
     let Some(expected_kind) = crate::detect::parse_agent_label(&kind) else {
         eprintln!("unsupported interactive agent kind: {kind}");
@@ -308,6 +310,7 @@ fn agent_start(params: AgentStartParams) -> std::io::Result<i32> {
                 slot: slot.clone(),
                 env: env.clone(),
                 timeout_ms,
+                driver,
             }),
         })?;
         if response.get("error").is_none() {
@@ -448,6 +451,14 @@ fn agent_spawn(params: AgentSpawnParams) -> std::io::Result<i32> {
     if wait_for_prompt {
         response["result"]["agent"] = prompted["result"]["agent"].clone();
     }
+    super::print_response(&response)
+}
+
+fn agent_interrupt(params: AgentTarget) -> std::io::Result<i32> {
+    let response = super::send_request(&Request {
+        id: "cli:agent:interrupt".into(),
+        method: Method::AgentInterrupt(params),
+    })?;
     super::print_response(&response)
 }
 

@@ -115,7 +115,9 @@ impl Rig {
         dialog: &str,
         team: Option<&str>,
     ) -> String {
-        let mut args = vec!["agent", "spawn", name, "--kind", kind];
+        // These dialogs are read off a terminal; `auto` would take the fake
+        // `claude`'s native tier instead.
+        let mut args = vec!["agent", "spawn", name, "--kind", kind, "--driver", "pty"];
         if let Some(team) = team {
             args.extend(["--team", team]);
         }
@@ -893,6 +895,8 @@ fn timing_spawn(rig: &Rig, name: &str, timing: &str) -> String {
             name,
             "--kind",
             "claude",
+            "--driver",
+            "pty",
             "--timeout",
             "8000",
             "--",
