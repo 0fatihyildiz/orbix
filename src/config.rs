@@ -7,6 +7,7 @@ mod keybinds;
 mod model;
 mod night;
 mod otel;
+mod pr;
 mod sidebar;
 mod sound;
 mod tab_bar;
@@ -38,6 +39,7 @@ pub use self::{
     },
     night::{NightAgentConfig, NightConfig, NightSourcesConfig},
     otel::OtelConfig,
+    pr::PrConfig,
     sidebar::{
         AgentSidebarToken, AgentsSidebarConfig, SidebarConfig, SidebarTokenStyle,
         SpaceSidebarToken, SpacesSidebarConfig,
@@ -143,6 +145,7 @@ impl Config {
             .chain(self.otel.diagnostics())
             .chain(self.tasks.diagnostics())
             .chain(self.isolation_diagnostics())
+            .chain(self.pr.diagnostics())
             .collect()
     }
 

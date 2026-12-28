@@ -13,6 +13,7 @@ pub mod orchestrate;
 pub mod otel;
 pub mod panes;
 pub mod plugins;
+pub mod pr;
 pub mod recording;
 pub mod response;
 pub mod server;
@@ -35,6 +36,7 @@ pub use orchestrate::*;
 pub use otel::*;
 pub use panes::*;
 pub use plugins::*;
+pub use pr::*;
 pub use recording::*;
 pub use response::*;
 pub use server::*;
@@ -206,6 +208,15 @@ operations::define_operations! {
     ReserveList(ReserveListParams) => "reserve.list", false, false;
     ReserveRelease(ReserveReleaseParams) => "reserve.release", false, false;
     OrchestrateFanout(FanoutParams) => "orchestrate.fanout", true, false;
+    PrList(PrListParams) => "pr.list", false, false;
+    PrView(PrViewParams) => "pr.view", false, false;
+    PrOwner(PrOwnerParams) => "pr.owner", false, false;
+    PrChecks(PrChecksParams) => "pr.checks", false, false;
+    PrCreate(PrCreateParams) => "pr.create", false, false;
+    PrAssign(PrAssignParams) => "pr.assign", false, false;
+    PrDiff(PrDiffParams) => "pr.diff", false, false;
+    PrRoute(PrRouteParams) => "pr.route", false, false;
+    PrMerge(PrMergeParams) => "pr.merge", false, false;
 }
 
 #[cfg(test)]

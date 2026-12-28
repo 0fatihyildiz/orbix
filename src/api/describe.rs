@@ -30,6 +30,32 @@ pub(crate) struct MethodDoc {
 }
 
 const AGENT_TARGET_ERRORS: &[&str] = &["agent_not_found", "ambiguous_target"];
+/// What every method that reaches GitHub can answer with.
+const PR_ERRORS: &[&str] = &[
+    "invalid_cwd",
+    "pr_provider_unavailable",
+    "pr_not_found",
+    "pr_timeout",
+    "pr_failed",
+];
+/// A read that resolves the owner of a branch instead of reaching GitHub.
+const PR_OWNER_ERRORS: &[&str] = &[
+    "invalid_cwd",
+    "not_git_worktree",
+    "pr_owner_unknown",
+    "ambiguous_target",
+];
+/// A delivery to the owner: GitHub, then the owner, then the agent it goes to.
+const PR_DELIVERY_ERRORS: &[&str] = &[
+    "invalid_cwd",
+    "not_git_worktree",
+    "pr_provider_unavailable",
+    "pr_not_found",
+    "pr_timeout",
+    "pr_failed",
+    "pr_owner_unknown",
+    "ambiguous_target",
+];
 
 impl Method {
     pub(crate) fn doc(&self) -> MethodDoc {
@@ -177,6 +203,15 @@ impl Method {
             Self::ReserveCreate(_) => ("Reserve repo-relative paths for the caller until they expire; one conflict with another holder reserves nothing.", "reservations_placed", &["invalid_cwd", "invalid_agent_name", "path_outside_repo", "reservation_invalid_path", "reservation_conflict", "task_not_found", "tasks_unavailable"]),
             Self::ReserveList(_) => ("List every active reservation of the caller's repository list.", "reservation_list", &["invalid_cwd", "tasks_unavailable"]),
             Self::ReserveRelease(_) => ("Release the caller's reservations by repo-relative path, or every one of them with `all`.", "reservations_released", &["invalid_cwd", "path_outside_repo", "reservation_invalid_path", "tasks_unavailable"]),
+            Self::PrList(_) => ("List the open pull requests of the repository through the user's own `gh`, newest first.", "pr_list", PR_ERRORS),
+            Self::PrView(_) => ("Describe the pull request of a branch through the user's own `gh`.", "pr_view", PR_ERRORS),
+            Self::PrOwner(_) => ("Name the agent that owns a branch: the one `pr.assign` named, else the agent working in a checkout of the branch, else the one team working in the repository.", "pr_owner", PR_OWNER_ERRORS),
+            Self::PrChecks(_) => ("List the checks of a pull request from `gh pr checks --json`; with `watch`, poll until none is pending and deliver the failed ones to the owner like `pr.route`.", "pr_checks", &["pr_checks_timeout", "invalid_cwd", "not_git_worktree", "pr_provider_unavailable", "pr_not_found", "pr_timeout", "pr_failed", "pr_owner_unknown", "ambiguous_target"]),
+            Self::PrCreate(_) => ("Open a pull request for the branch through `gh pr create`; refuses with `pr_no_commits` when nothing is ahead of the base.", "pr_created", &["invalid_cwd", "pr_no_commits", "pr_provider_unavailable", "pr_not_found", "pr_timeout", "pr_failed"]),
+            Self::PrAssign(_) => ("Record that an agent owns a branch of the repository.", "pr_assigned", &["invalid_cwd", "not_git_worktree", "invalid_agent_name", "pr_assign_failed"]),
+            Self::PrDiff(_) => ("Submit the pull request's diff to the agent that owns the branch, to `to`, or to every live member of `team`, as fenced untrusted web content through `agent.send --mode queue`.", "pr_diff_sent", &["invalid_params", "invalid_agent_name", "invalid_agent_team", "pr_diff_save_failed", "agent_not_found", "team_not_found", "invalid_cwd", "not_git_worktree", "pr_provider_unavailable", "pr_not_found", "pr_timeout", "pr_failed", "pr_owner_unknown", "ambiguous_target"]),
+            Self::PrRoute(_) => ("Deliver the failed checks of a pull request to the agent that owns the branch, as fenced untrusted web content; green checks deliver nothing.", "pr_routed", PR_DELIVERY_ERRORS),
+            Self::PrMerge(_) => ("Merge the pull request through `gh pr merge`; refuses while a check fails or is pending (`pr_checks_not_green`, unless `auto`) or the owner is working or blocked (`pr_owner_busy`).", "pr_merged", &["pr_checks_not_green", "pr_owner_busy", "invalid_cwd", "not_git_worktree", "pr_provider_unavailable", "pr_not_found", "pr_timeout", "pr_failed"]),
         };
         MethodDoc {
             summary,

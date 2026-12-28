@@ -7,6 +7,7 @@ mod env;
 mod integrations;
 mod layouts;
 mod messaging;
+pub(crate) use messaging::web_sender_stamp;
 mod panes;
 pub(crate) mod plugins;
 mod recording;
@@ -1415,6 +1416,21 @@ impl App {
                     request.id,
                     "invalid_request",
                     "ledger and otel methods are answered by the api server",
+                )
+            }
+            Method::PrList(_)
+            | Method::PrView(_)
+            | Method::PrOwner(_)
+            | Method::PrChecks(_)
+            | Method::PrCreate(_)
+            | Method::PrAssign(_)
+            | Method::PrDiff(_)
+            | Method::PrRoute(_)
+            | Method::PrMerge(_) => {
+                return responses::encode_error(
+                    request.id,
+                    "invalid_request",
+                    "pr methods are answered by the api server",
                 )
             }
             Method::PopupClose(_) => {

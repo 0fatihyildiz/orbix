@@ -5,6 +5,7 @@ mod event_hub;
 mod ledger;
 mod messaging;
 pub(crate) mod orchestrate;
+mod pr;
 pub mod schema;
 mod server;
 mod status;

@@ -8,7 +8,7 @@
 //! server's lifetime, and tokens. Reads, waits, observations (`pane.report_*`),
 //! and client-only presentation state are not recorded.
 
-use crate::api::schema::Method;
+use crate::api::schema::{Method, PrChecksParams};
 use crate::security::grants::Grant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +191,18 @@ impl Method {
             Method::ReserveList(_) => READ,
             Method::ReserveRelease(_) => audited(SPAWN),
             Method::OrchestrateFanout(_) => audited(ORCHESTRATE),
+            // Reading pull requests and their owner changes nothing. A watch
+            // routes the failed checks to the owner, so it is orchestration.
+            Method::PrChecks(PrChecksParams { watch: true, .. }) => audited(ORCHESTRATE),
+            Method::PrList(_) | Method::PrView(_) | Method::PrOwner(_) | Method::PrChecks(_) => {
+                READ
+            }
+            Method::PrCreate(_) => audited(ORCHESTRATE),
+            Method::PrAssign(_) => audited(ORCHESTRATE),
+            Method::PrDiff(_) => audited(ORCHESTRATE),
+            Method::PrRoute(_) => audited(ORCHESTRATE),
+            // A merge changes what the repository becomes for everyone.
+            Method::PrMerge(_) => audited(MANAGE),
         }
     }
 
@@ -350,6 +362,15 @@ mod tests {
         ("reserve.list", Grant::Read, false),
         ("reserve.release", Grant::Spawn, true),
         ("orchestrate.fanout", Grant::Orchestrate, true),
+        ("pr.list", Grant::Read, false),
+        ("pr.view", Grant::Read, false),
+        ("pr.owner", Grant::Read, false),
+        ("pr.checks", Grant::Read, false),
+        ("pr.create", Grant::Orchestrate, true),
+        ("pr.assign", Grant::Orchestrate, true),
+        ("pr.diff", Grant::Orchestrate, true),
+        ("pr.route", Grant::Orchestrate, true),
+        ("pr.merge", Grant::Manage, true),
     ];
 
     #[test]
@@ -379,6 +400,21 @@ mod tests {
             );
             assert_eq!(request.method.is_audited(), class.audited);
         }
+    }
+
+    #[test]
+    fn watching_checks_is_orchestration_like_routing_them() {
+        let mut watch = sample_request("pr.checks");
+        if let Method::PrChecks(params) = &mut watch.method {
+            params.watch = true;
+        }
+        assert_eq!(
+            watch.method.class(),
+            Class {
+                grant: Grant::Orchestrate,
+                audited: true
+            }
+        );
     }
 
     #[test]

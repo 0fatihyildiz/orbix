@@ -870,12 +870,12 @@
             },
             {
               "const": "orchestrate",
-              "description": "Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`.",
+              "description": "Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`,\nand the pull request methods that deliver to an agent (`pr.create`,\n`pr.assign`, `pr.diff`, `pr.route`, `pr.checks` with `watch`).",
               "type": "string"
             },
             {
               "const": "manage",
-              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, `record.start|stop`, and `token.*`.",
+              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, `record.start|stop`, `token.*`, and `pr.merge`.",
               "type": "string"
             }
           ]
@@ -3186,12 +3186,12 @@
             },
             {
               "const": "orchestrate",
-              "description": "Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`.",
+              "description": "Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`,\nand the pull request methods that deliver to an agent (`pr.create`,\n`pr.assign`, `pr.diff`, `pr.route`, `pr.checks` with `watch`).",
               "type": "string"
             },
             {
               "const": "manage",
-              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, `record.start|stop`, and `token.*`.",
+              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, `record.start|stop`, `token.*`, and `pr.merge`.",
               "type": "string"
             }
           ]
@@ -5398,6 +5398,283 @@
               "type": "string"
             }
           ]
+        },
+        "PrAssignParams": {
+          "description": "`pr.assign`: record that an agent owns a branch of the repository. The\nrecord lives under `<state_dir>/pr/owners.json`, keyed by repository.",
+          "properties": {
+            "agent": {
+              "description": "The agent, by name.",
+              "type": "string"
+            },
+            "branch": {
+              "description": "The head branch.",
+              "type": "string"
+            },
+            "cwd": {
+              "description": "Absolute path of a checkout of the repository.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cwd",
+            "branch",
+            "agent"
+          ],
+          "type": "object"
+        },
+        "PrChecksParams": {
+          "description": "`pr.checks`: the checks of one pull request from `gh pr checks --json`.\nWith `watch`, poll until none is pending and deliver the failed ones to\nthe owner like `pr.route` does.",
+          "properties": {
+            "branch": {
+              "description": "Head branch; the current branch when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "description": "Absolute path of a checkout of the repository.",
+              "type": "string"
+            },
+            "timeout_ms": {
+              "description": "Longest to watch; `[pr] checks_timeout` when omitted, `0` for no limit.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "watch": {
+              "description": "Poll every `[pr] checks_poll` until no check is pending, then route\nthe failures to the owner.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
+        },
+        "PrCreateParams": {
+          "description": "`pr.create`: `gh pr create` for the branch. Refused with `pr_no_commits`\nwhen the branch has no commit ahead of its base.",
+          "properties": {
+            "base": {
+              "description": "Base branch; `[pr] base` when omitted, else the repository default.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "body_file": {
+              "description": "File the body is read from.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "description": "Head branch; the current branch when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "description": "Absolute path of the checkout the branch lives in.",
+              "type": "string"
+            },
+            "draft": {
+              "description": "Open it as a draft.",
+              "type": "boolean"
+            },
+            "title": {
+              "description": "Title; `gh` takes it from the commits when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
+        },
+        "PrDiffParams": {
+          "description": "`pr.diff`: submit the pull request's diff to the agent that owns the\nbranch (or to `to`, or to every live member of `team`) as fenced,\nuntrusted web content through `agent.send --mode queue`.",
+          "properties": {
+            "branch": {
+              "description": "Head branch; the current branch when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "description": "Absolute path of a checkout of the repository.",
+              "type": "string"
+            },
+            "max_bytes": {
+              "description": "Most bytes of the diff to submit; `[pr] diff_max_bytes` when omitted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "team": {
+              "description": "Deliver to every live member of this team instead of the owner.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "to": {
+              "description": "Deliver to this agent instead of the owner.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
+        },
+        "PrListParams": {
+          "description": "`pr.list`: the open pull requests of the repository, newest first.",
+          "properties": {
+            "author": {
+              "description": "Only pull requests opened by this login.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "description": "Only the pull request of this head branch.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "description": "Absolute path of a checkout of the repository.",
+              "type": "string"
+            },
+            "limit": {
+              "description": "Most pull requests to list.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
+        },
+        "PrMergeParams": {
+          "description": "`pr.merge`: `gh pr merge`. Refused with `pr_checks_not_green` while a\ncheck fails or is pending unless `auto` is set, and with `pr_owner_busy`\nwhile the owner of the branch is working or blocked.",
+          "properties": {
+            "auto": {
+              "description": "Merge once the requirements are met instead of now.",
+              "type": "boolean"
+            },
+            "branch": {
+              "description": "Head branch; the current branch when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "description": "Absolute path of a checkout of the repository.",
+              "type": "string"
+            },
+            "delete_branch": {
+              "description": "Delete the branch after the merge.",
+              "type": "boolean"
+            },
+            "merge": {
+              "type": "boolean"
+            },
+            "rebase": {
+              "type": "boolean"
+            },
+            "squash": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
+        },
+        "PrOwnerParams": {
+          "description": "`pr.owner`: who owns a branch: the agent `pr.assign` named, else the\nagent working in a checkout of the branch, else the one team working in\nthe repository.",
+          "properties": {
+            "branch": {
+              "description": "Head branch; the current branch when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "description": "Absolute path of a checkout of the repository.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
+        },
+        "PrRouteParams": {
+          "description": "`pr.route`: deliver the failed checks of one pull request to the agent\nthat owns the branch now; green checks deliver nothing.",
+          "properties": {
+            "branch": {
+              "description": "Head branch; the current branch when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "description": "Absolute path of a checkout of the repository.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
+        },
+        "PrViewParams": {
+          "description": "`pr.view`: one pull request.",
+          "properties": {
+            "branch": {
+              "description": "Head branch; the current branch when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cwd": {
+              "description": "Absolute path of a checkout of the repository.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cwd"
+          ],
+          "type": "object"
         },
         "ProductAnnouncementDismissParams": {
           "properties": {
@@ -9005,6 +9282,150 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pr.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PrListParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pr.view",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PrViewParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pr.owner",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PrOwnerParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pr.checks",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PrChecksParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pr.create",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PrCreateParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pr.assign",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PrAssignParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pr.diff",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PrDiffParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pr.route",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PrRouteParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pr.merge",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/PrMergeParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -9758,6 +10179,11 @@
             {
               "const": "token",
               "description": "A scoped api token.",
+              "type": "string"
+            },
+            {
+              "const": "web",
+              "description": "Web content Orbix fetched on the user's behalf, such as a GitHub pull\nrequest through `gh` (`pr.diff`, `pr.route`); fenced as untrusted.",
               "type": "string"
             }
           ]
@@ -11032,12 +11458,12 @@
             },
             {
               "const": "orchestrate",
-              "description": "Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`.",
+              "description": "Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`,\nand the pull request methods that deliver to an agent (`pr.create`,\n`pr.assign`, `pr.diff`, `pr.route`, `pr.checks` with `watch`).",
               "type": "string"
             },
             {
               "const": "manage",
-              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, `record.start|stop`, and `token.*`.",
+              "description": "Change or end what others made: close, move, and resize panes, rename and\nrelease agents, remove worktrees, manage plugins and integrations,\n`server.stop`, `record.start|stop`, `token.*`, and `pr.merge`.",
               "type": "string"
             }
           ]
@@ -13460,6 +13886,271 @@
             }
           ]
         },
+        "PrCheck": {
+          "description": "One check of a pull request from `gh pr checks --json`.",
+          "properties": {
+            "bucket": {
+              "$ref": "#/schemas/success_response/$defs/PrCheckBucket"
+            },
+            "link": {
+              "description": "`https://…`, or empty when the check has no usable link.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "state": {
+              "description": "`gh`'s `state`: `success`, `failure`, `pending`, `skipped`, …",
+              "type": "string"
+            },
+            "workflow": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "state",
+            "bucket",
+            "link"
+          ],
+          "type": "object"
+        },
+        "PrCheckBucket": {
+          "description": "How a check counts toward merging: `gh`'s own `bucket`.",
+          "oneOf": [
+            {
+              "enum": [
+                "pass"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "fail",
+              "description": "Failed, errored, or timed out.",
+              "type": "string"
+            },
+            {
+              "const": "pending",
+              "description": "Queued or running.",
+              "type": "string"
+            },
+            {
+              "const": "skipping",
+              "description": "Skipped by a condition; does not count against a merge.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "Cancelled; counts against a merge like a failure.",
+              "type": "string"
+            }
+          ]
+        },
+        "PrDelivery": {
+          "description": "One message `pr.diff`, `pr.route`, or `pr.checks --watch` stored for an agent.",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bytes": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "delivery": {
+              "$ref": "#/schemas/success_response/$defs/AgentDelivery",
+              "description": "How `agent send --mode queue` placed it: `injected` into an idle agent\nnow, or `queued` for a working, blocked, or unknown one."
+            },
+            "message_id": {
+              "description": "The stored message's id, as `agent inbox` lists it.",
+              "type": "string"
+            },
+            "pane_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pane_id",
+            "message_id",
+            "delivery",
+            "bytes"
+          ],
+          "type": "object"
+        },
+        "PrInfo": {
+          "description": "One pull request as `gh pr view --json` reports it, bounded and made safe\nfor a terminal: the title and the author are single lines without control\ncharacters, and `url` is an `http(s)` URL or empty.",
+          "properties": {
+            "additions": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "author": {
+              "description": "Author login.",
+              "type": "string"
+            },
+            "base": {
+              "description": "Base branch.",
+              "type": "string"
+            },
+            "changed_files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "deletions": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "head": {
+              "description": "Head branch.",
+              "type": "string"
+            },
+            "head_sha": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "is_draft": {
+              "type": "boolean"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "description": "`open`, `closed`, or `merged`.",
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "description": "`https://…`, or empty when GitHub gave no usable URL.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "author",
+            "url",
+            "head",
+            "base",
+            "state",
+            "is_draft"
+          ],
+          "type": "object"
+        },
+        "PrOwner": {
+          "description": "The agent that owns a branch.",
+          "properties": {
+            "agent": {
+              "description": "The owning agent, for `assigned` and `worktree`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "type": "string"
+            },
+            "members": {
+              "description": "The panes of the team's live members in the repository, for `team`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "pane_id": {
+              "description": "Its pane while it is live.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/schemas/success_response/$defs/PrOwnerSource"
+            },
+            "team": {
+              "description": "The owning team, for `team`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "worktree": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/PrWorktree"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The checkout of the branch the owning agent works in, for `worktree`."
+            }
+          },
+          "required": [
+            "branch",
+            "source"
+          ],
+          "type": "object"
+        },
+        "PrOwnerSource": {
+          "description": "Where the owner of a branch came from, in the order `pr.owner` tries.",
+          "oneOf": [
+            {
+              "const": "assigned",
+              "description": "`pr.assign` named the agent for the branch.",
+              "type": "string"
+            },
+            {
+              "const": "worktree",
+              "description": "The agent works in a checkout of the branch.",
+              "type": "string"
+            },
+            {
+              "const": "team",
+              "description": "The one team whose agents work in the repository.",
+              "type": "string"
+            }
+          ]
+        },
+        "PrWorktree": {
+          "description": "The checkout the owning agent works in.",
+          "properties": {
+            "managed_by": {
+              "$ref": "#/schemas/success_response/$defs/ManagedBy"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "managed_by"
+          ],
+          "type": "object"
+        },
         "ReadFormat": {
           "enum": [
             "text",
@@ -15680,6 +16371,272 @@
                 "type",
                 "scope",
                 "released"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The open pull requests `pr.list` matched.",
+              "properties": {
+                "prs": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/PrInfo"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "pr_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "prs"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The pull request of a branch.",
+              "properties": {
+                "pr": {
+                  "$ref": "#/schemas/success_response/$defs/PrInfo"
+                },
+                "type": {
+                  "const": "pr_view",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "pr"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The pull request `pr.create` opened.",
+              "properties": {
+                "base": {
+                  "type": "string"
+                },
+                "head": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "pr_created",
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "url",
+                "head",
+                "base"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The diff `pr.diff` submitted, and to whom.",
+              "properties": {
+                "bytes": {
+                  "description": "Bytes of the diff submitted.",
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "delivered": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/PrDelivery"
+                  },
+                  "type": "array"
+                },
+                "diff_path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "owner": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/schemas/success_response/$defs/PrOwner"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The owner the diff went to; absent when `to` or `team` named the recipients."
+                },
+                "pr": {
+                  "$ref": "#/schemas/success_response/$defs/PrInfo"
+                },
+                "total_bytes": {
+                  "description": "Bytes of the whole diff.",
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "truncated": {
+                  "description": "The diff was cut at the limit; `diff_path` then names the saved full diff.",
+                  "type": "boolean"
+                },
+                "type": {
+                  "const": "pr_diff_sent",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "pr",
+                "delivered",
+                "bytes",
+                "total_bytes",
+                "truncated"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The checks of a pull request from `pr.checks`, and the deliveries `watch` made.",
+              "properties": {
+                "bucket": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/schemas/success_response/$defs/PrCheckBucket"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The worst bucket among the checks; absent when there are none."
+                },
+                "checks": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/PrCheck"
+                  },
+                  "type": "array"
+                },
+                "delivered": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/PrDelivery"
+                  },
+                  "type": "array"
+                },
+                "failing": {
+                  "description": "Names of the failed checks.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "pr": {
+                  "$ref": "#/schemas/success_response/$defs/PrInfo"
+                },
+                "type": {
+                  "const": "pr_checks",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "pr",
+                "checks",
+                "failing",
+                "delivered"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "What `pr.route` delivered: nothing when no check failed.",
+              "properties": {
+                "delivered": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/PrDelivery"
+                  },
+                  "type": "array"
+                },
+                "failing": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "pr": {
+                  "$ref": "#/schemas/success_response/$defs/PrInfo"
+                },
+                "type": {
+                  "const": "pr_routed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "pr",
+                "failing",
+                "delivered"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The pull request `pr.merge` merged, or enabled auto-merge for.",
+              "properties": {
+                "auto": {
+                  "type": "boolean"
+                },
+                "delete_branch": {
+                  "type": "boolean"
+                },
+                "pr": {
+                  "$ref": "#/schemas/success_response/$defs/PrInfo"
+                },
+                "type": {
+                  "const": "pr_merged",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "pr",
+                "auto",
+                "delete_branch"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The owner of a branch.",
+              "properties": {
+                "owner": {
+                  "$ref": "#/schemas/success_response/$defs/PrOwner"
+                },
+                "type": {
+                  "const": "pr_owner",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "owner"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The assignment `pr.assign` recorded.",
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "pr_assigned",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "branch",
+                "agent"
               ],
               "type": "object"
             },

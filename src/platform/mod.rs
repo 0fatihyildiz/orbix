@@ -442,6 +442,28 @@ pub(crate) fn configure_background_command(command: &mut std::process::Command) 
     configure_background_command_platform(command);
 }
 
+/// Starts `command` in a process group of its own, so a timeout can end it
+/// together with everything it spawned. A Windows child is ended alone.
+pub(crate) fn isolate_process_group(command: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+
+        command.process_group(0);
+    }
+}
+
+/// Ends `child` and, where it was isolated, every process it spawned.
+pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    // SAFETY: a negative pid signals the process group; an unknown group is a
+    // no-op, and the child itself is killed below in every case.
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+    }
+    let _ = child.kill();
+}
+
 #[cfg(not(windows))]
 fn configure_background_command_platform(_command: &mut std::process::Command) {}
 

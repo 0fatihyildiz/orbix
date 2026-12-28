@@ -412,6 +412,9 @@ pub enum AgentSenderKind {
     Agent,
     /// A scoped api token.
     Token,
+    /// Web content Orbix fetched on the user's behalf, such as a GitHub pull
+    /// request through `gh` (`pr.diff`, `pr.route`); fenced as untrusted.
+    Web,
 }
 
 /// What happened to a message right after `agent.send` stored it.

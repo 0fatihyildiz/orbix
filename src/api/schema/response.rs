@@ -22,6 +22,7 @@ use super::plugins::{
     InstalledPluginInfo, PluginActionInfo, PluginCommandLogInfo, PluginInvocationContext,
     PluginPaneInfo,
 };
+use super::pr::{PrCheck, PrCheckBucket, PrDelivery, PrInfo, PrOwner};
 use super::recording::RecordingInfo;
 use super::server::ServerCapabilities;
 use super::session::SessionSnapshot;
@@ -471,6 +472,66 @@ pub enum ResponseResult {
     ReservationsReleased {
         scope: String,
         released: Vec<Reservation>,
+    },
+    /// The open pull requests `pr.list` matched.
+    PrList {
+        prs: Vec<PrInfo>,
+    },
+    /// The pull request of a branch.
+    PrView {
+        pr: Box<PrInfo>,
+    },
+    /// The pull request `pr.create` opened.
+    PrCreated {
+        url: String,
+        head: String,
+        base: String,
+    },
+    /// The diff `pr.diff` submitted, and to whom.
+    PrDiffSent {
+        pr: Box<PrInfo>,
+        /// The owner the diff went to; absent when `to` or `team` named the recipients.
+        owner: Option<PrOwner>,
+        delivered: Vec<PrDelivery>,
+        /// Bytes of the diff submitted.
+        bytes: usize,
+        /// Bytes of the whole diff.
+        total_bytes: usize,
+        /// The diff was cut at the limit; `diff_path` then names the saved full diff.
+        truncated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff_path: Option<String>,
+    },
+    /// The checks of a pull request from `pr.checks`, and the deliveries `watch` made.
+    PrChecks {
+        pr: Box<PrInfo>,
+        checks: Vec<PrCheck>,
+        /// The worst bucket among the checks; absent when there are none.
+        bucket: Option<PrCheckBucket>,
+        /// Names of the failed checks.
+        failing: Vec<String>,
+        delivered: Vec<PrDelivery>,
+    },
+    /// What `pr.route` delivered: nothing when no check failed.
+    PrRouted {
+        pr: Box<PrInfo>,
+        failing: Vec<String>,
+        delivered: Vec<PrDelivery>,
+    },
+    /// The pull request `pr.merge` merged, or enabled auto-merge for.
+    PrMerged {
+        pr: Box<PrInfo>,
+        auto: bool,
+        delete_branch: bool,
+    },
+    /// The owner of a branch.
+    PrOwner {
+        owner: Box<PrOwner>,
+    },
+    /// The assignment `pr.assign` recorded.
+    PrAssigned {
+        branch: String,
+        agent: String,
     },
     Ok {},
 }

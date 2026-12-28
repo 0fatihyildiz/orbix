@@ -315,6 +315,19 @@ fn check_scope(caller: &Caller, method: &Method) -> Result<(), String> {
                 id = token.id
             ));
         }
+        // Content a `pr.*` method delivers reaches an agent the way `agent.send`
+        // does: only the token's own team, named by `team` (stamped when the
+        // request named none) and never a single other agent through `to`.
+        if delivers_content(name, &params) {
+            let unnamed = name == "pr.diff" && params["team"].is_null() && params["to"].is_null();
+            let narrowed = params["team"].as_str() == Some(team.as_str()) || unnamed;
+            if !narrowed {
+                return Err(format!(
+                    "token {id} is scoped to team {team}; {name} would deliver pull request content outside it",
+                    id = token.id
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -332,8 +345,19 @@ pub(crate) fn stamp_scope(method: &mut Method, caller: &Caller) {
         Method::AgentBroadcast(params) => params.team.get_or_insert_with(|| team.clone()),
         Method::AgentTag(params) => params.team.get_or_insert_with(|| team.clone()),
         Method::OrchestrateRun(params) => params.team.get_or_insert_with(|| team.clone()),
+        Method::PrDiff(params) => params.team.get_or_insert_with(|| team.clone()),
         _ => return,
     };
+}
+
+/// The `pr.*` methods that submit pull request content to an agent: the team
+/// scope of a token applies to them as it does to `agent.send`.
+fn delivers_content(name: &str, params: &serde_json::Value) -> bool {
+    match name {
+        "pr.diff" | "pr.route" => true,
+        "pr.checks" => params["watch"] == serde_json::Value::Bool(true),
+        _ => false,
+    }
 }
 
 /// Methods that would create a workspace, tab, or worktree somewhere the
@@ -587,6 +611,47 @@ mod tests {
             None
         );
         assert_eq!(workspace_of_id("reviewer"), None);
+    }
+
+    #[test]
+    fn a_team_token_delivers_pull_request_content_only_to_its_own_team() {
+        let team = token(
+            &[Grant::Read, Grant::Orchestrate, Grant::Manage],
+            None,
+            Some("backend"),
+        );
+        let mut diff = sample_request("pr.diff");
+        assert!(
+            check(&team, &diff.method).is_ok(),
+            "no team named yet: it is stamped"
+        );
+        stamp_scope(&mut diff.method, &team);
+        if let Method::PrDiff(params) = &mut diff.method {
+            assert_eq!(params.team.as_deref(), Some("backend"));
+            params.team = Some("frontend".into());
+        }
+        assert!(check(&team, &diff.method)
+            .unwrap_err()
+            .contains("names team frontend"));
+        if let Method::PrDiff(params) = &mut diff.method {
+            params.team = None;
+            params.to = Some("reviewer".into());
+        }
+        assert!(check(&team, &diff.method)
+            .unwrap_err()
+            .contains("pr.diff would deliver pull request content outside it"));
+        let route = sample_request("pr.route");
+        assert!(check(&team, &route.method)
+            .unwrap_err()
+            .contains("pr.route would deliver pull request content outside it"));
+        let mut watch = sample_request("pr.checks");
+        assert!(check(&team, &watch.method).is_ok(), "a read without watch");
+        if let Method::PrChecks(params) = &mut watch.method {
+            params.watch = true;
+        }
+        assert!(check(&team, &watch.method).is_err());
+        assert!(check(&team, &sample_request("pr.merge").method).is_ok());
+        assert!(check(&team, &sample_request("pr.view").method).is_ok());
     }
 
     #[test]

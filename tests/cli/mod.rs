@@ -21,6 +21,7 @@ mod mcp;
 mod orchestrate;
 mod panes;
 mod plugins;
+mod pr;
 mod protocol;
 mod protocol_guard;
 mod record;

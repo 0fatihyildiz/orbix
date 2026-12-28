@@ -594,6 +594,9 @@ fn handle_connection_with_stop(
             let stop_caller = matches!(method_body, Method::ServerStop(_))
                 .then(|| crate::platform::local_stream_peer_description(&stream))
                 .flatten();
+            let actor = caller
+                .as_ref()
+                .map_or(Actor::User, |caller| caller.actor(security));
             let response = handle_request(
                 Request {
                     id: request_id.clone(),
@@ -606,6 +609,7 @@ fn handle_connection_with_stop(
                 stop_caller,
                 Some(response_write_rx),
                 drivers,
+                actor,
             );
             // Before the write: `server.stop` can end the process as soon as the
             // client has its answer.
@@ -688,6 +692,7 @@ fn finish_wait_response(
     result
 }
 
+/// `actor` is who asked, for the journal lines a method writes beyond its own.
 fn handle_request(
     request: Request,
     security: &Security,
@@ -697,6 +702,7 @@ fn handle_request(
     stop_caller: Option<String>,
     response_write_complete: Option<std::sync::mpsc::Receiver<()>>,
     drivers: &crate::driver::DriverHub,
+    actor: Actor,
 ) -> String {
     if matches!(&request.method, Method::Ping(_)) {
         return serde_json::to_string(&SuccessResponse {
@@ -803,6 +809,20 @@ fn handle_request(
     }
     if let Method::OrchestrateStop(target) = request.method {
         return super::orchestrate::stop(request.id, target, api_tx);
+    }
+    // Pull requests go through `gh` on this thread, so the app loop never
+    // waits on the network.
+    if let Method::PrList(_)
+    | Method::PrView(_)
+    | Method::PrOwner(_)
+    | Method::PrChecks(_)
+    | Method::PrCreate(_)
+    | Method::PrAssign(_)
+    | Method::PrDiff(_)
+    | Method::PrRoute(_)
+    | Method::PrMerge(_) = request.method
+    {
+        return super::pr::handle(&request.id, request.method, security, api_tx, &actor);
     }
     // The cost ledger belongs to the api layer like the token store does.
     if let Method::LedgerAdd(params) = request.method {
@@ -1783,6 +1803,7 @@ mod tests {
             None,
             None,
             &crate::driver::DriverHub::default(),
+            Actor::User,
         );
 
         let parsed: SuccessResponse = serde_json::from_str(&response).unwrap();
@@ -1806,6 +1827,7 @@ mod tests {
             Some("pid 42 (orbix)".into()),
             None,
             &crate::driver::DriverHub::default(),
+            Actor::User,
         );
 
         let response: serde_json::Value = serde_json::from_str(&response).unwrap();
@@ -1831,6 +1853,7 @@ mod tests {
             None,
             None,
             &crate::driver::DriverHub::default(),
+            Actor::User,
         );
         let rejected: serde_json::Value = serde_json::from_str(&rejected).unwrap();
         assert_eq!(rejected["error"]["code"], "server_unavailable");
@@ -1856,6 +1879,7 @@ mod tests {
                 None,
                 None,
                 &crate::driver::DriverHub::default(),
+                Actor::User,
             )
         });
 

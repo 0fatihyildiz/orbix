@@ -37,6 +37,7 @@ mod orchestrate;
 pub(crate) mod otel;
 pub(crate) mod pane;
 pub(crate) mod plugin;
+mod pr;
 pub(crate) mod projection;
 mod protocol_guard;
 mod record;
@@ -187,6 +188,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "plugin" => plugin::run_plugin_command(&args[2..])?,
         "orchestrate" => orchestrate::run_orchestrate_command(&args[2..])?,
         "fanout" => fanout::run_fanout_command(&args[2..])?,
+        "pr" => pr::run_pr_command(&args[2..])?,
         "mcp" => mcp::run_mcp_command(&args[2..])?,
         "integration" => integration::run_integration_command(&args[2..])?,
         "tmux" => tmux::run_tmux_command(&args[2..])?,
@@ -220,6 +222,7 @@ fn api_group(name: &str) -> Option<clap::Command> {
         "otel" => otel::command(),
         "task" => tasks::task_command(),
         "reserve" => tasks::reserve_command(),
+        "pr" => pr::command(),
         _ => return None,
     })
 }

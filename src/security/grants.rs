@@ -28,11 +28,13 @@ pub enum Grant {
     /// Create panes: `agent.start`, `agent.spawn`, `pane.split`, `tab.create`,
     /// `workspace.create`, `worktree.create`, `worktree.open`, `plugin.pane.open`.
     Spawn,
-    /// Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`.
+    /// Drive several agents at once: `orchestrate.*`, `agent.broadcast`, `agent.tag`,
+    /// and the pull request methods that deliver to an agent (`pr.create`,
+    /// `pr.assign`, `pr.diff`, `pr.route`, `pr.checks` with `watch`).
     Orchestrate,
     /// Change or end what others made: close, move, and resize panes, rename and
     /// release agents, remove worktrees, manage plugins and integrations,
-    /// `server.stop`, `record.start|stop`, and `token.*`.
+    /// `server.stop`, `record.start|stop`, `token.*`, and `pr.merge`.
     Manage,
 }
 

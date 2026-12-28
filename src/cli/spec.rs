@@ -55,6 +55,7 @@ pub(super) fn command() -> Command {
         .subcommand(super::fanout::command())
         .subcommand(super::tasks::task_command())
         .subcommand(super::tasks::reserve_command())
+        .subcommand(super::pr::command())
         .subcommand(mcp_command())
         .subcommand(super::tmux::spec_command())
         .subcommand(super::shim::spec_command());
