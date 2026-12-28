@@ -246,7 +246,16 @@ impl App {
                     .as_ref()
                     .map(|_| crate::api::schema::IsolationLevel::Container))
             })
-            .filter(|level| *level > crate::api::schema::IsolationLevel::None);
+            // A worktree launch's bare argv runs in the same checkout, so it is
+            // safe to type; only a wrapped launch is refused.
+            .filter(|level| {
+                matches!(
+                    level,
+                    crate::api::schema::IsolationLevel::AgentSandbox
+                        | crate::api::schema::IsolationLevel::Container
+                        | crate::api::schema::IsolationLevel::Microvm
+                )
+            });
         if let Some(level) = saved_level {
             let refusal = crate::api::schema::IsolationRefusal::new(
                 level,

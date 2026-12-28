@@ -1759,6 +1759,58 @@ mod tests {
         );
     }
 
+    /// A worktree launch's bare argv runs in the same checkout, so `pane resume`
+    /// is not refused for it: only a wrapped launch keeps the line from being typed.
+    #[tokio::test]
+    async fn pane_resume_is_not_refused_for_a_worktree_launch() {
+        use crate::api::schema::IsolationLevel;
+        let (mut app, pane_id, _bytes) = app_with_shell_pane();
+        let root = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = app.state.workspaces[0].tabs[0].panes[&root]
+            .attached_terminal_id
+            .clone();
+        let token = "unit-test-osc7577-token-worktree";
+        let runtime = app.terminal_runtimes.get(&terminal_id).unwrap();
+        runtime.test_set_resume_token(Some(token.into()));
+        runtime.test_process_pty_bytes(&osc_7577(&["codex", "--resume", "sess-1"], token, 4242));
+        app.state
+            .terminals
+            .get_mut(&terminal_id)
+            .unwrap()
+            .set_agent_isolation(Some(crate::api::schema::IsolationInfo {
+                level: IsolationLevel::Worktree,
+                source: crate::api::schema::IsolationSource::Explicit,
+                runtime: None,
+                image: None,
+                workdir: None,
+                network: None,
+                read_only: None,
+            }));
+        assert_eq!(
+            app.state.terminals[&terminal_id].isolated_launch_level,
+            Some(IsolationLevel::Worktree)
+        );
+        let target = app.public_pane_id(0, root).unwrap();
+        let response = app.handle_api_request(crate::api::schema::Request {
+            id: "resume".into(),
+            method: crate::api::schema::Method::PaneResume(crate::api::schema::PaneResumeParams {
+                pane_id: target,
+                dry_run: true,
+                trust_program: true,
+                json: true,
+            }),
+        });
+        let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+        assert_ne!(
+            response["error"]["code"], "isolation_required",
+            "{response}"
+        );
+        assert_ne!(
+            response["error"]["code"], "resume_hint_missing",
+            "{response}"
+        );
+    }
+
     /// A later launch on the same shell that fails (its bridge exits before its
     /// first report) puts the pane's isolation records back rather than clearing
     /// them: the earlier isolated program's hint is still on this shell, so
