@@ -1653,6 +1653,7 @@ impl PaneLaunch {
     }
 
     /// A pane imported from a previous server, whose command is unknown.
+    #[cfg(unix)]
     fn imported() -> Self {
         Self {
             command: String::new(),
@@ -2415,8 +2416,11 @@ struct FullscreenReset {
     compression_wake: TerminalCompressionWake,
     render_notify: Arc<Notify>,
     render_dirty: Arc<RenderSignal>,
+    // Read by the reset monitor, which exists on Unix only.
+    #[cfg_attr(not(unix), allow(dead_code))]
     shell_pid: Arc<AtomicU32>,
     fullscreen: Arc<AtomicBool>,
+    #[cfg_attr(not(unix), allow(dead_code))]
     wake: Arc<Notify>,
     /// The actor handle that reports the PTY's foreground process group;
     /// `None` for a reset that is applied unconditionally.
@@ -2957,6 +2961,7 @@ impl PaneRuntime {
             events,
         );
 
+        #[cfg(unix)]
         let reset_monitor = spawn_fullscreen_reset_monitor(FullscreenReset {
             pane_id,
             terminal: terminal.clone(),
@@ -2970,6 +2975,11 @@ impl PaneRuntime {
             wake: fullscreen_wake.clone(),
             probe: io.actor_handle(),
         });
+        // The monitor asks the PTY's foreground process group when the program
+        // that kept the screen full has exited; ConPTY reports no such group,
+        // and the console restores its own modes there.
+        #[cfg(not(unix))]
+        let reset_monitor: Option<tokio::task::AbortHandle> = None;
         Ok(Self {
             pane_id,
             terminal,
@@ -3078,6 +3088,7 @@ impl PaneRuntime {
                 shell_pid: child_pid.clone(),
                 fullscreen: fullscreen.clone(),
                 wake: fullscreen_wake.clone(),
+                #[cfg(unix)]
                 probe: None,
             };
             if let Some(pid) = child.process_id() {
@@ -3655,6 +3666,7 @@ impl PaneRuntime {
             (None, Arc::new(Notify::new()), Arc::new(Mutex::new(None)))
         };
 
+        #[cfg(unix)]
         let reset_monitor = spawn_fullscreen_reset_monitor(FullscreenReset {
             pane_id,
             terminal: terminal.clone(),
@@ -3668,6 +3680,11 @@ impl PaneRuntime {
             wake: fullscreen_wake.clone(),
             probe: io.actor_handle(),
         });
+        // The monitor asks the PTY's foreground process group when the program
+        // that kept the screen full has exited; ConPTY reports no such group,
+        // and the console restores its own modes there.
+        #[cfg(not(unix))]
+        let reset_monitor: Option<tokio::task::AbortHandle> = None;
         Ok(Self {
             pane_id,
             terminal,
