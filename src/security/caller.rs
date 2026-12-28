@@ -222,11 +222,26 @@ pub(crate) fn stamp(method: &mut Method, caller: Option<&Caller>, caller_pid: Op
             params.from_pane_id = caller.clone();
             params.caller_pid = caller_pid;
         }
-        Method::TaskClaim(params) => params.caller_pane_id = caller.clone(),
-        Method::TaskDone(params) => params.caller_pane_id = caller.clone(),
-        Method::TaskRelease(params) => params.caller_pane_id = caller.clone(),
-        Method::ReserveCreate(params) => params.caller_pane_id = caller.clone(),
-        Method::ReserveRelease(params) => params.caller_pane_id = caller.clone(),
+        Method::TaskClaim(params) => {
+            params.caller_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
+        Method::TaskDone(params) => {
+            params.caller_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
+        Method::TaskRelease(params) => {
+            params.caller_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
+        Method::ReserveCreate(params) => {
+            params.caller_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
+        Method::ReserveRelease(params) => {
+            params.caller_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
         _ => {}
     }
 }

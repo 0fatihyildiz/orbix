@@ -2904,6 +2904,11 @@
                 "null"
               ]
             },
+            "driver": {
+              "$ref": "#/schemas/request/$defs/DriverPreference",
+              "default": "auto",
+              "description": "Which driver to run every worker through, as `agent spawn --driver`;\n`auto` by default."
+            },
             "kind": {
               "description": "Agent kind of every worker; `pi` when omitted.",
               "type": [
@@ -2915,9 +2920,29 @@
               "$ref": "#/schemas/request/$defs/OrchestrateLayout",
               "default": "auto"
             },
+            "max_cost": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/Usd"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Most the workers may spend in total, from the cost ledger, before the\nrun is stopped as `budget_exceeded`; as `orchestrate run --max-cost`."
+            },
             "model": {
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "park_max_ms": {
+              "description": "Longest a worker waits for a usage limit to reset, as `orchestrate run --park-max`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },
@@ -5248,6 +5273,14 @@
                 "null"
               ]
             },
+            "caller_pid": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "cwd": {
               "type": "string"
             },
@@ -5303,6 +5336,14 @@
             "caller_pane_id": {
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "caller_pid": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },
@@ -5873,6 +5914,14 @@
                 "null"
               ]
             },
+            "caller_pid": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "cwd": {
               "type": "string"
             },
@@ -5892,6 +5941,14 @@
             "caller_pane_id": {
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "caller_pid": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },
@@ -5936,6 +5993,14 @@
             "caller_pane_id": {
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "caller_pid": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },

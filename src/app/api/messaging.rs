@@ -263,6 +263,11 @@ impl App {
             Method::AgentMailTake(params) => caller(&params.caller_pane_id, params.caller_pid),
             Method::OrchestrateRun(params) => caller(&params.caller_pane_id, params.caller_pid),
             Method::OrchestrateFanout(params) => caller(&params.caller_pane_id, params.caller_pid),
+            Method::TaskClaim(params) => caller(&params.caller_pane_id, params.caller_pid),
+            Method::TaskDone(params) => caller(&params.caller_pane_id, params.caller_pid),
+            Method::TaskRelease(params) => caller(&params.caller_pane_id, params.caller_pid),
+            Method::ReserveCreate(params) => caller(&params.caller_pane_id, params.caller_pid),
+            Method::ReserveRelease(params) => caller(&params.caller_pane_id, params.caller_pid),
             _ => return,
         };
         let Some(pid) = caller_pid else {
@@ -283,6 +288,11 @@ impl App {
             Method::AgentMailTake(params) => params.caller_pid = None,
             Method::OrchestrateRun(params) => params.caller_pid = None,
             Method::OrchestrateFanout(params) => params.caller_pid = None,
+            Method::TaskClaim(params) => params.caller_pid = None,
+            Method::TaskDone(params) => params.caller_pid = None,
+            Method::TaskRelease(params) => params.caller_pid = None,
+            Method::ReserveCreate(params) => params.caller_pid = None,
+            Method::ReserveRelease(params) => params.caller_pid = None,
             _ => {}
         }
     }

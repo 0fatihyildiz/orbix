@@ -30,14 +30,18 @@ impl App {
 
     /// Who a request speaks as: the pane it runs in and that pane's agent name,
     /// plus the pane's terminal so its reservations can follow it. A request
-    /// from outside any pane is the human, named by `agent` when it is valid.
+    /// from outside any pane is the human, named by `agent` when it is valid;
+    /// so is a command typed at a pane's prompt, the `caller_pid` the api layer
+    /// kept because it verified one.
     fn task_holder(
         &self,
         id: &str,
         caller_pane_id: Option<&str>,
+        caller_pid: Option<u32>,
         agent: Option<&str>,
     ) -> Result<(TaskHolder, Option<String>), String> {
         let pane = caller_pane_id
+            .filter(|_| caller_pid.is_none())
             .filter(|pane_id| !pane_id.is_empty())
             .and_then(|pane_id| self.parse_current_public_pane_id(pane_id))
             .and_then(|(ws_idx, pane_id)| {
@@ -124,6 +128,7 @@ impl App {
         let (holder, _) = match self.task_holder(
             &id,
             params.caller_pane_id.as_deref(),
+            params.caller_pid,
             params.agent.as_deref(),
         ) {
             Ok(holder) => holder,
@@ -140,7 +145,12 @@ impl App {
             Ok(scope) => scope,
             Err(response) => return response,
         };
-        let (holder, _) = match self.task_holder(&id, params.caller_pane_id.as_deref(), None) {
+        let (holder, _) = match self.task_holder(
+            &id,
+            params.caller_pane_id.as_deref(),
+            params.caller_pid,
+            None,
+        ) {
             Ok(holder) => holder,
             Err(response) => return response,
         };
@@ -159,7 +169,12 @@ impl App {
             Ok(scope) => scope,
             Err(response) => return response,
         };
-        let (holder, _) = match self.task_holder(&id, params.caller_pane_id.as_deref(), None) {
+        let (holder, _) = match self.task_holder(
+            &id,
+            params.caller_pane_id.as_deref(),
+            params.caller_pid,
+            None,
+        ) {
             Ok(holder) => holder,
             Err(response) => return response,
         };
@@ -185,6 +200,7 @@ impl App {
         let (holder, terminal_id) = match self.task_holder(
             &id,
             params.caller_pane_id.as_deref(),
+            params.caller_pid,
             params.agent.as_deref(),
         ) {
             Ok(holder) => holder,
@@ -251,7 +267,12 @@ impl App {
             Ok(scope) => scope,
             Err(response) => return response,
         };
-        let (holder, _) = match self.task_holder(&id, params.caller_pane_id.as_deref(), None) {
+        let (holder, _) = match self.task_holder(
+            &id,
+            params.caller_pane_id.as_deref(),
+            params.caller_pid,
+            None,
+        ) {
             Ok(holder) => holder,
             Err(response) => return response,
         };
@@ -364,6 +385,7 @@ mod tests {
             task_id: task_id.into(),
             agent: agent.map(str::to_owned),
             caller_pane_id: None,
+            caller_pid: None,
         }
     }
 
@@ -373,6 +395,7 @@ mod tests {
             task_id: task_id.into(),
             summary: summary.map(str::to_owned),
             caller_pane_id: None,
+            caller_pid: None,
         }
     }
 
@@ -384,6 +407,7 @@ mod tests {
             task: None,
             ttl_ms: None,
             caller_pane_id: None,
+            caller_pid: None,
             json: false,
         }
     }
@@ -441,6 +465,7 @@ mod tests {
                 cwd: cwd.clone(),
                 task_id: "t9".into(),
                 caller_pane_id: None,
+                caller_pid: None,
             },
         ));
         assert_eq!(missing["error"]["code"], "task_not_found");
@@ -507,6 +532,7 @@ mod tests {
                 paths: Vec::new(),
                 all: false,
                 caller_pane_id: None,
+                caller_pid: None,
                 json: false,
             },
         ));
@@ -519,6 +545,7 @@ mod tests {
                 paths: vec!["src/api.rs".into(), "README.md".into()],
                 all: false,
                 caller_pane_id: None,
+                caller_pid: None,
                 json: false,
             },
         ));
@@ -535,6 +562,7 @@ mod tests {
                 paths: Vec::new(),
                 all: true,
                 caller_pane_id: None,
+                caller_pid: None,
                 json: false,
             },
         ));

@@ -221,6 +221,8 @@ cli_params! {
         /// The pane the caller runs in; the holder is that pane and its agent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pid: Option<u32> => caller_pid(),
     }
 }
 
@@ -235,6 +237,8 @@ cli_params! {
             .configure(|argument| argument.help("What was done; redacted before it is stored"))),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pid: Option<u32> => caller_pid(),
     }
 }
 
@@ -246,6 +250,8 @@ cli_params! {
         pub task_id: String => task_id(),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pid: Option<u32> => caller_pid(),
     }
 }
 
@@ -307,6 +313,8 @@ cli_params! {
         pub ttl_ms: Option<u64> => ttl(),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pid: Option<u32> => caller_pid(),
         /// CLI-only: print the JSON envelope instead of lines.
         #[serde(skip)]
         #[schemars(skip)]
@@ -338,11 +346,20 @@ cli_params! {
         pub all: bool => all(),
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pid: Option<u32> => caller_pid(),
         /// CLI-only: print the JSON envelope instead of lines.
         #[serde(skip)]
         #[schemars(skip)]
         pub json: bool => json(),
     }
+}
+
+/// Set by the api layer from the request envelope, as for `orchestrate.run`:
+/// the pid of the sending process, kept only for a command typed at the pane's
+/// prompt, which makes the caller the human.
+fn caller_pid() -> Field<Option<u32>> {
+    Field::new(None::<u32>)
 }
 
 fn is_false(value: &bool) -> bool {
