@@ -28,7 +28,7 @@ Orbix 启动的每个代理都携带一个隔离级别。该级别是 Orbix 在�
 
 ## 仓库信任（Repository trust）
 
-信任按仓库记录，以仓库的公共 Git 目录为键，因此所有 worktree 共享它，并存储在 `<state_dir>/repo-trust.json` 中。Orbix 从未见过的仓库是**受信任的**：在你明确更改之前，现有检出不会有任何变化。
+信任按仓库记录，以仓库的公共 Git 目录为键，因此所有 worktree 共享它，并存储在 `<state_dir>/repo-trust.json` 中。当 `<state_dir>/repo-trust.json` 无法读取或改写时，`repo trust` 和 `repo untrust` 回答 `trust_store_unavailable`，而无法读取信任状态的仓库按不受信任处理。Orbix 从未见过的仓库是**受信任的**：在你明确更改之前，现有检出不会有任何变化。
 
 ```bash
 orbix repo untrust ~/src/that-fork   # 在此要求不受信任配置文件
@@ -63,7 +63,7 @@ docker run --rm -it --label dev.orbix.isolation=<pane id> --label dev.orbix.sess
 
 两侧的环境都是显式的。主机上的运行时进程保留 Orbix 常规的允许列表加上被要求转发的变量名；启动原本会在主机上设置的一切（`[agents.env]`、`--env NAME=VALUE`、身份槽位的配置目录）都以 `-e NAME=VALUE` 传入，槽位目录以其自身路径挂载。`env_passthrough` 只接受精确名称，不支持通配符。容器启动时不带任何自己的凭据：请有意识地传入代理需要的东西。
 
-Orbix 启动的每个容器都带有三个标签，当其窗格关闭时（关闭窗格、`orchestrate stop`、`--max-cost` 预算停止、`worktree remove`、关闭工作区），Orbix 在分离的线程上按这些标签以 `<runtime> rm -f` 删除它，并把每次删除记入审计日志，记为 `isolation.container_removed`。服务器启动时，垃圾清理会列出带有本会话标签的所有容器，并删除不属于任何窗格的那些——由于恢复的窗格不拥有任何容器，这就是全部；崩溃或被 kill 不会留下任何东西。`--rm` 会自行删除已退出的容器，因此删除时可能无事可做。
+Orbix 启动的每个容器都带有三个标签，当其窗格关闭时（关闭窗格、`orchestrate stop`、`--max-cost` 预算停止、`worktree remove`、关闭工作区），Orbix 在分离的线程上按这些标签以 `<runtime> rm -f` 删除它，并把每次删除记入审计日志，记为 `isolation.container_removed`。服务器启动时，垃圾清理会列出带有本会话标签的所有容器，并删除不属于任何窗格的那些——由于恢复的窗格不拥有任何容器，这就是全部；崩溃或被 kill 不会留下任何东西。`--rm` 会自行删除已退出的容器，因此删除时可能无事可做。 服务器停止本身不删除容器：每个窗格的 `docker run --rm` 客户端随其 PTY 收到挂断信号并删除自己的容器，客户端遗留的任何东西都会在下次服务器启动时被回收。
 
 Orbix 不会推送或构建镜像，也不会安装运行时。如果运行时缺失或其守护进程已停止，`container` 不可用，启动失败；它绝不会退回到普通窗格。
 

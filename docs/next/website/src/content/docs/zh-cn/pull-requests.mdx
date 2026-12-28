@@ -45,6 +45,9 @@ orbix pr assign <branch> <agent> [--json]
 | 代码 | 含义 |
 | --- | --- |
 | `pr_provider_unavailable` | `gh` 缺失、无法启动或未登录。 |
+| `not_git_worktree` | `cwd` 不在 Git 工作树内。 |
+| `pr_assign_failed` | `pr assign`：`<state_dir>/pr/` 下的分配文件无法写入。 |
+| `pr_diff_save_failed` | `pr diff`：截断的 diff 无法保存到 `<state_dir>/pr/<n>.diff`。 |
 | `pr_not_found` | GitHub 上没有该分支的拉取请求。 |
 | `pr_no_commits` | `pr create`：没有领先于基础的提交。 |
 | `pr_checks_not_green` | `pr merge`：有检查失败或等待中，且未给出 `--auto`。 |

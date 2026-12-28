@@ -23,19 +23,37 @@ That is the whole vocabulary. The relay runs a phone's request as the user throu
 
 ## Pairing
 
-`orbix relay pair` prints `http://<host>:<port>/#k=<key>` (and a QR code when `qrencode` is installed). The key sits in the URL fragment, which a browser never sends, so the relay itself never sees it in a URL; the page reads it, pairs, and drops it from the address bar. Pairing is a proof of knowledge: the page answers a server nonce with HMAC(key, nonce), the relay answers with a fresh session key derived by HKDF-SHA-256 from the pairing key and a random salt, and a first pairing hands the phone a brand-new key of its own inside that session — so a copied link cannot pair a second device. The link expires after `[relay] pairing_ttl` even if unused.
+`orbix relay pair` prints `http://<host>:<port>/#k=<key>` (and a QR code when `qrencode` is installed) Behind a TLS reverse proxy, `--url https://<name>` names the base phones reach and the link is built on it (`--host` cannot carry a scheme); a linked machine still speaks plain `http://`, so pair it with an `http://` base or through an SSH tunnel.. The key sits in the URL fragment, which a browser never sends, so the relay itself never sees it in a URL; the page reads it, pairs, and drops it from the address bar. Pairing is a proof of knowledge: the page answers a server nonce with HMAC(key, nonce), the relay answers with a fresh session key derived by HKDF-SHA-256 from the pairing key and a random salt, and a first pairing hands the phone a brand-new key of its own inside that session — so a copied link cannot pair a second device. The link expires after `[relay] pairing_ttl` even if unused.
 
 Every envelope after that is AES-256-GCM under the session key, with a monotonic sequence number per direction as the nonce and in the AAD; the relay refuses any envelope that does not advance, and the page does the same. Wrong proofs and pairing attempts are throttled per address; commands are rate-limited per session.
 
 ## Linking other machines
 
-On another machine with Orbix, run `orbix relay link` with a pairing link made for it. The link pairs like a phone, then pushes its own snapshot to the relay whenever an agent changes state, and reads commands off a stream the relay keeps open; a command for that machine runs there, as the `relay` actor, and the result travels back encrypted to the phone. The link speaks plain `http://`: on a LAN or VPN that is fine, and across the internet reach the relay through an SSH tunnel (`ssh -L 8787:127.0.0.1:8787 relayhost`). The saved link lives under `<state_dir>/relay/link.json` (`0600`); run `orbix relay link` again with no arguments to reconnect. A machine whose key was revoked exits with `relay_link_revoked`.
+On another machine with Orbix, run `orbix relay link` with a pairing link made for it.  Every request must arrive within 15 seconds, head and body together, or the relay answers `request_timeout` (408) and closes the connection.The link pairs like a phone, then pushes its own snapshot to the relay whenever an agent changes state, and reads commands off a stream the relay keeps open; a command for that machine runs there, as the `relay` actor, and the result travels back encrypted to the phone. The link speaks plain `http://`: on a LAN or VPN that is fine, and across the internet reach the relay through an SSH tunnel (`ssh -L 8787:127.0.0.1:8787 relayhost`). The saved link lives under `<state_dir>/relay/link.json` (`0600`); run `orbix relay link` again with no arguments to reconnect. A machine whose key was revoked exits with `relay_link_revoked`.
 
 ## Reaching a phone
 
 - **On the relay machine itself**: `http://127.0.0.1:8787` works in a local browser.
 - **On a LAN or VPN**: serve with `orbix relay serve --listen 0.0.0.0:8787` and open `http://<host>:8787`. Browsers expose WebCrypto only on secure contexts, so over plain HTTP the page switches to its own built-in cryptography — a dependency-free AES-256-GCM, SHA-256, HMAC, and HKDF implementation that produces the same bytes and is checked against WebCrypto and against the Rust vectors — and says so in a notice. It is a little slower and the page itself travels in clear text, so HTTPS is still recommended: put a TLS reverse proxy such as Caddy in front (`caddy reverse-proxy --from relay.lan --to :8787 --internal`) or use an https name such as Tailscale's, and the page uses WebCrypto. The relay itself stays plain HTTP.
 - **Over the internet**: the same reverse proxy with a public certificate, or a VPN. Never expose the plain port.
+
+## Error codes
+
+The relay answers `{"error": "<code>", "message": "…"}`; a command's refusal travels back as the result's `error` with the same code.
+
+| Code | Where | Meaning |
+| --- | --- | --- |
+| `unknown_pairing` | pairing | No invitation or device has this token. |
+| `pairing_denied` | pairing | The proof did not answer the nonce, or the challenge expired. |
+| `throttled` | pairing | Too many pairing attempts, or too many wrong proofs, from one address inside a minute. |
+| `rate_limited` | commands | More than 60 commands from one session inside a minute. |
+| `enroll_failed` | pairing | A used invitation could not be written as a device. |
+| `bad_envelope` | commands, link | The envelope did not authenticate under the session key. |
+| `malformed_envelope` | commands, link | The envelope is not well formed. |
+| `replayed_envelope` | commands, link | The envelope's sequence did not advance past the session's last. |
+| `not_a_link` | link | The session did not pair as a link. |
+| `machine_offline` | commands | The command named a machine that is not connected to the relay. |
+| `command_timeout` | commands | A linked machine did not answer within 30 seconds. |
 
 ## Configuration
 

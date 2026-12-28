@@ -45,6 +45,9 @@ Everything an agent receives from `orbix pr` is untrusted web content and is sub
 | Code | Meaning |
 | --- | --- |
 | `pr_provider_unavailable` | `gh` is missing, cannot start, or is not logged in. |
+| `not_git_worktree` | `cwd` is not inside a Git work tree. |
+| `pr_assign_failed` | `pr assign`: the assignment file under `<state_dir>/pr/` could not be written. |
+| `pr_diff_save_failed` | `pr diff`: the truncated diff could not be saved under `<state_dir>/pr/<n>.diff`. |
 | `pr_not_found` | GitHub has no pull request for the branch. |
 | `pr_no_commits` | `pr create`: nothing is ahead of the base. |
 | `pr_checks_not_green` | `pr merge`: a check failed or is pending and `--auto` was not given. |

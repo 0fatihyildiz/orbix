@@ -28,7 +28,7 @@ Three errors carry `level`, `reason`, and `remedies` beside their message and ex
 
 ## Repository trust
 
-Trust is per repository, keyed by the repository's common Git directory so every worktree shares it, and stored in `<state_dir>/repo-trust.json`. A repository Orbix has never seen is **trusted**: nothing changes for existing checkouts until you say otherwise.
+Trust is per repository, keyed by the repository's common Git directory so every worktree shares it, and stored in `<state_dir>/repo-trust.json`.  If `<state_dir>/repo-trust.json` cannot be read or rewritten, `repo trust` and `repo untrust` answer `trust_store_unavailable`, and a repository whose trust cannot be read counts as untrusted.A repository Orbix has never seen is **trusted**: nothing changes for existing checkouts until you say otherwise.
 
 ```bash
 orbix repo untrust ~/src/that-fork   # require the untrusted profile here
@@ -63,7 +63,7 @@ docker run --rm -it --label dev.orbix.isolation=<pane id> --label dev.orbix.sess
 
 The environment is explicit on both sides. The runtime process on the host keeps Orbix's usual allow-list plus the names it is asked to forward; everything the launch would otherwise set on the host (`[agents.env]`, `--env NAME=VALUE`, an identity slot's configuration directory) goes in with `-e NAME=VALUE`, and a slot directory is mounted at its own path. `env_passthrough` takes exact names, not globs. The container starts with no credentials of its own: pass what the agent needs deliberately.
 
-Every container Orbix starts carries three labels, and Orbix removes it with `<runtime> rm -f` by those labels when its pane closes — pane close, `orchestrate stop`, a `--max-cost` budget stop, `worktree remove`, workspace close — on a detached thread, and journals each removal as `isolation.container_removed` in the audit journal. At server start a garbage pass lists every container labelled with this session and removes the ones no pane owns, which is all of them, since a restored pane owns none; a crash or a kill leaves nothing behind. `--rm` removes an exited container on its own, so a removal may find nothing to do.
+Every container Orbix starts carries three labels, and Orbix removes it with `<runtime> rm -f` by those labels when its pane closes — pane close, `orchestrate stop`, a `--max-cost` budget stop, `worktree remove`, workspace close — on a detached thread, and journals each removal as `isolation.container_removed` in the audit journal. At server start a garbage pass lists every container labelled with this session and removes the ones no pane owns, which is all of them, since a restored pane owns none; a crash or a kill leaves nothing behind. `--rm` removes an exited container on its own, so a removal may find nothing to do. Server stop removes no containers by itself: each pane's `docker run --rm` client gets the hangup with its PTY and removes its container, and whatever a client leaves behind is collected at the next server start.
 
 Orbix does not push images, build them, or install a runtime. If the runtime is missing or its daemon is down, `container` is unavailable and the start fails; it never falls back to a plain pane.
 

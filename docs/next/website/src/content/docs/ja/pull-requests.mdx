@@ -45,6 +45,9 @@ orbix pr assign <branch> <agent> [--json]
 | コード | 意味 |
 | --- | --- |
 | `pr_provider_unavailable` | `gh` が存在しない、起動できない、またはログインしていない。 |
+| `not_git_worktree` | `cwd` が Git の作業ツリー内にありません。 |
+| `pr_assign_failed` | `pr assign`: `<state_dir>/pr/` の割り当てファイルを書き込めませんでした。 |
+| `pr_diff_save_failed` | `pr diff`: 切り詰めた diff を `<state_dir>/pr/<n>.diff` に保存できませんでした。 |
 | `pr_not_found` | そのブランチのプルリクエストが GitHub にない。 |
 | `pr_no_commits` | `pr create`: ベースより先のコミットがない。 |
 | `pr_checks_not_green` | `pr merge`: チェックが失敗中か保留中で、`--auto` がない。 |
