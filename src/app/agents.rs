@@ -80,6 +80,50 @@ impl App {
         }
     }
 
+    /// Forgets every managed launch whose readiness deadline has passed before a
+    /// name is claimed: a start that timed out frees its name here, not when
+    /// the event loop next reconciles that pane, which under load can trail the
+    /// timeout answer the caller already has.
+    pub(super) fn reconcile_expired_agent_launches(&mut self) {
+        let now = Instant::now();
+        let expired: Vec<(usize, crate::layout::PaneId, crate::terminal::TerminalId)> = self
+            .state
+            .workspaces
+            .iter()
+            .enumerate()
+            .flat_map(|(ws_idx, workspace)| {
+                let panes: Vec<_> = workspace
+                    .tabs
+                    .iter()
+                    .flat_map(|tab| tab.layout.pane_ids())
+                    .filter_map(|pane_id| {
+                        let terminal_id = workspace.terminal_id(pane_id)?.clone();
+                        let due = self
+                            .state
+                            .terminals
+                            .get(&terminal_id)?
+                            .next_managed_agent_deadline()
+                            .is_some_and(|deadline| deadline <= now);
+                        due.then_some((ws_idx, pane_id, terminal_id))
+                    })
+                    .collect();
+                panes
+            })
+            .collect();
+        for (ws_idx, pane_id, terminal_id) in expired {
+            let changed = self
+                .state
+                .terminals
+                .get_mut(&terminal_id)
+                .is_some_and(|terminal| terminal.reconcile_managed_agent_at(now, false));
+            if changed {
+                self.state.mark_session_dirty();
+                self.schedule_session_save();
+                self.emit_pane_updated(ws_idx, pane_id);
+            }
+        }
+    }
+
     pub(super) fn agent_info_for_target(
         &self,
         target: &str,
@@ -121,6 +165,7 @@ impl App {
         };
 
         if let Some(name) = normalized_name.as_deref() {
+            self.reconcile_expired_agent_launches();
             let conflicts = self.agent_name_conflicts(name, &resolved.terminal_id);
             if !conflicts.is_empty() {
                 return Err(AgentRenameError::DuplicateName {
@@ -228,6 +273,7 @@ impl App {
         }
         let persisted_agent_session =
             crate::agent_resume::persisted_session_from_launch_args(kind, &params.args);
+        self.reconcile_expired_agent_launches();
         let conflicts = self.agent_name_conflicts(&name, "");
         if !conflicts.is_empty() {
             return Err(AgentStartError::DuplicateName {
