@@ -469,7 +469,10 @@ impl App {
     /// `agent-sandbox`, `container`, or `microvm` is resumed through the same wrapper,
     /// rebuilt from the saved inputs and checked against this host first; a level this
     /// host can no longer provide is refused, and the refusal comes back as the notice
-    /// the plain shell prints instead of the agent.
+    /// the plain shell prints instead of the agent. The repository's requirement
+    /// applies to every restored agent: one saved at `none` or `worktree` in a
+    /// repository marked untrusted since resumes at the level it requires now, or is
+    /// refused as a fresh launch would be, never unwrapped.
     fn resume_launch(
         &self,
         plan: &crate::agent_resume::AgentResumePlan,
@@ -478,32 +481,29 @@ impl App {
         driver: Option<&crate::terminal::DriverState>,
         driver_socket: Option<&std::path::Path>,
     ) -> Option<ResumeLaunch> {
-        let Some(saved) = terminal
+        let saved = terminal
             .agent_isolation
             .clone()
-            .filter(|saved| saved.level > crate::api::schema::IsolationLevel::Worktree)
-        else {
-            return Some(ResumeLaunch::Plain(self.agent_resume_command(
-                plan,
-                terminal,
-                driver,
-                driver_socket,
-            )?));
-        };
-        // A structured driver's bridge is the pane's program and speaks to this
-        // server over its socket: it cannot run inside a container profile, so a
-        // pane saved that way is refused like an unavailable level rather than
-        // started unwrapped. Launches refuse the combination before it exists.
-        if driver.is_some() {
-            let kind = crate::detect::parse_agent_label(&plan.agent)?;
-            let shell_name = crate::pane::pane_shell(&self.state.default_shell);
-            let refusal = crate::api::schema::IsolationRefusal::new(
-                saved.level,
-                "the agent ran through a structured driver, whose bridge cannot be wrapped in a container profile",
-                &["start it again with --driver pty at this isolation level"],
-            );
+            .unwrap_or(crate::api::schema::IsolationInfo {
+                level: crate::api::schema::IsolationLevel::None,
+                source: crate::api::schema::IsolationSource::Inherit,
+                runtime: None,
+                image: None,
+                workdir: None,
+                network: None,
+                read_only: None,
+            });
+        let shell_name = crate::pane::pane_shell(&self.state.default_shell);
+        let kind = crate::detect::parse_agent_label(&plan.agent)?;
+        let cwd = terminal.cwd.clone();
+        let args = plan.argv.iter().skip(1).cloned().collect::<Vec<_>>();
+        let public_pane_id = self
+            .find_pane(pane_id)
+            .and_then(|(ws_idx, _)| self.public_pane_id(ws_idx, pane_id))?;
+        let (argv, env) = self.resume_parts(plan, terminal)?;
+        let refused = |refusal: crate::api::schema::IsolationRefusal| {
             let notice = format!(
-                "orbix: isolation_restore_failed: {} {}. Start it again with: orbix agent start <name> --kind {} --isolation {} --driver pty",
+                "orbix: isolation_restore_failed: {} {}. Start it again with: orbix agent start <name> --kind {} --isolation {}",
                 refusal.reason,
                 refusal.remedies.join("; "),
                 crate::detect::agent_label(kind),
@@ -519,77 +519,77 @@ impl App {
                 &shell_name,
                 None,
             )?;
-            return Some(ResumeLaunch::Refused {
+            Some(ResumeLaunch::Refused {
                 notice: command,
                 refusal,
-            });
+            })
+        };
+        let isolation = match self.resolve_restored_isolation(&saved, kind, Some(&cwd), &args) {
+            Ok(isolation) => isolation,
+            Err(failure) => return refused(failure.refusal()),
+        };
+        let level = isolation.info.level;
+        // A structured driver's bridge is the pane's program and speaks to this
+        // server over its socket: it cannot run inside a container profile, so a
+        // pane that must resume wrapped is refused like an unavailable level rather
+        // than started unwrapped. Launches refuse the combination before it exists.
+        if super::isolation::is_wrapped(level) && driver.is_some() {
+            return refused(crate::api::schema::IsolationRefusal::new(
+                level,
+                "the agent ran through a structured driver, whose bridge cannot be wrapped in a container profile",
+                &["start it again with --driver pty at this isolation level"],
+            ));
         }
-        let (argv, env) = self.resume_parts(plan, terminal)?;
-        let shell_name = crate::pane::pane_shell(&self.state.default_shell);
-        let kind = crate::detect::parse_agent_label(&plan.agent)?;
-        let cwd = terminal.cwd.clone();
-        let args = plan.argv.iter().skip(1).cloned().collect::<Vec<_>>();
-        let public_pane_id = self
-            .find_pane(pane_id)
-            .and_then(|(ws_idx, _)| self.public_pane_id(ws_idx, pane_id))?;
-        match self.resolve_restored_isolation(&saved, kind, Some(&cwd), &args) {
-            Ok(isolation) => {
-                let slot_dir = terminal.agent_slot.as_deref().and_then(|slot| {
-                    crate::agent_env::prepare_slot(
-                        crate::detect::agent_label(kind),
-                        slot,
-                        &self.state.slots_directory,
-                    )
-                    .ok()
-                    .map(|prepared| prepared.dir)
-                });
-                let launch = self.isolate_launch(
-                    &isolation,
-                    kind,
-                    argv,
-                    env,
-                    &[],
-                    &public_pane_id,
-                    slot_dir.as_deref(),
-                    &cwd,
-                    false,
-                );
-                let command = crate::platform::interactive_shell_command(
-                    &launch.argv,
-                    &shell_name,
-                    Some(&launch.env),
-                )?;
-                Some(ResumeLaunch::Isolated {
-                    command,
-                    isolation: isolation.info,
-                    container: launch.container,
-                })
-            }
-            Err(failure) => {
-                let refusal = failure.refusal();
-                let notice = format!(
-                    "orbix: isolation_restore_failed: {} {}. Start it again with: orbix agent start <name> --kind {} --isolation {}",
-                    refusal.reason,
-                    refusal.remedies.join("; "),
-                    crate::detect::agent_label(kind),
-                    refusal.level.as_str()
-                );
-                let notice: String = notice
-                    .chars()
-                    .map(|ch| if ch.is_control() { ' ' } else { ch })
-                    .take(600)
-                    .collect();
-                let command = crate::platform::interactive_shell_command(
-                    &["echo".to_string(), notice],
-                    &shell_name,
-                    None,
-                )?;
-                Some(ResumeLaunch::Refused {
-                    notice: command,
-                    refusal,
-                })
+        // A worktree level the repository requires of a pane saved without one is
+        // only honest in a linked checkout, as it is for a fresh launch.
+        if level == crate::api::schema::IsolationLevel::Worktree
+            && saved.level < crate::api::schema::IsolationLevel::Worktree
+        {
+            if let Err(refusal) =
+                crate::isolation::check_pane_checkout(isolation.repository.as_ref())
+            {
+                return refused(refusal);
             }
         }
+        if level <= crate::api::schema::IsolationLevel::Worktree && level == saved.level {
+            // Nothing changed for the agent: the saved line, as it was.
+            return Some(ResumeLaunch::Plain(self.agent_resume_command(
+                plan,
+                terminal,
+                driver,
+                driver_socket,
+            )?));
+        }
+        let slot_dir = terminal.agent_slot.as_deref().and_then(|slot| {
+            crate::agent_env::prepare_slot(
+                crate::detect::agent_label(kind),
+                slot,
+                &self.state.slots_directory,
+            )
+            .ok()
+            .map(|prepared| prepared.dir)
+        });
+        let launch = self.isolate_launch(
+            &isolation,
+            kind,
+            argv,
+            env,
+            &[],
+            &public_pane_id,
+            slot_dir.as_deref(),
+            &cwd,
+            false,
+        );
+        let command = crate::platform::interactive_shell_command(
+            &launch.argv,
+            &shell_name,
+            Some(&launch.env),
+        )?;
+        Some(ResumeLaunch::Isolated {
+            command,
+            isolation: isolation.info,
+            container: launch.container,
+        })
     }
 
     /// A saved isolation this host cannot provide: the agent is not started, its name
@@ -1455,6 +1455,78 @@ mod tests {
             ),
             "{command}"
         );
+    }
+
+    /// The repository's requirement applies to a restore as it does to a launch: an
+    /// agent saved at `none` in a repository marked untrusted since resumes at the
+    /// level it requires now, is refused when this host cannot provide it, and is
+    /// resumed as saved once the repository is trusted again.
+    #[cfg(unix)]
+    #[test]
+    fn resume_applies_the_repository_requirement_to_an_agent_saved_without_isolation() {
+        use crate::api::schema::IsolationLevel;
+        use crate::config::UntrustedProfile;
+        let state = private_state_dir("requirement");
+        let repo = state.0.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(init.success(), "git init in {}", repo.display());
+        let saved = saved_isolation(IsolationLevel::None, None);
+        let (mut app, pane_id, terminal_id) = app_with_isolated_restore(saved, &state.0);
+        app.state.terminals.get_mut(&terminal_id).unwrap().cwd = repo.clone();
+        let repository = crate::isolation::trust::repository_at(&repo).expect("a repository");
+        app.security.trust().mark(&repository, true).unwrap();
+
+        // The requirement is the vendor's sandbox, which codex needs nothing to run.
+        app.state.isolation.untrusted_profile = UntrustedProfile::AgentSandbox;
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        let ResumeLaunch::Isolated {
+            command,
+            isolation,
+            container,
+        } = app
+            .resume_launch(&codex_resume_plan(), terminal, pane_id, None, None)
+            .expect("a resume line")
+        else {
+            panic!("an agent saved at none resumes at the requirement");
+        };
+        assert_eq!(isolation.level, IsolationLevel::AgentSandbox);
+        assert!(container.is_none());
+        assert!(
+            command.ends_with(
+                "\"codex\" \"--sandbox\" \"workspace-write\" \"--ask-for-approval\" \"never\" \"resume\" \"sess-1\"'"
+            ),
+            "{command}"
+        );
+
+        // A requirement this host cannot provide is a refusal, never a plain line.
+        app.state.isolation.untrusted_profile = UntrustedProfile::Container;
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        let ResumeLaunch::Refused { notice, refusal } = app
+            .resume_launch(&codex_resume_plan(), terminal, pane_id, None, None)
+            .expect("a resume line")
+        else {
+            panic!("an unavailable requirement refuses the restore");
+        };
+        assert_eq!(refusal.level, IsolationLevel::Container);
+        assert!(
+            refusal.reason.contains("no [isolation.container] image"),
+            "{}",
+            refusal.reason
+        );
+        assert!(notice.contains("isolation_restore_failed"), "{notice}");
+
+        // Trusted again, the agent resumes exactly as it was saved.
+        app.security.trust().mark(&repository, false).unwrap();
+        let terminal = app.state.terminals.get(&terminal_id).unwrap();
+        assert!(matches!(
+            app.resume_launch(&codex_resume_plan(), terminal, pane_id, None, None),
+            Some(ResumeLaunch::Plain(command)) if command.ends_with("\"codex\" \"resume\" \"sess-1\"'")
+        ));
     }
 
     #[cfg(unix)]
