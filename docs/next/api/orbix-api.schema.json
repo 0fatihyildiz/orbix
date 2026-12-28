@@ -2872,6 +2872,92 @@
           ],
           "type": "object"
         },
+        "FanoutParams": {
+          "description": "`orchestrate.fanout`: one run of `count` workers that all receive the same\nprompt, named `fan-<run>-1..N`, driven by the same machinery as `orchestrate.run`.",
+          "properties": {
+            "caller_pane_id": {
+              "description": "The pane the caller runs in; workers spawn beside it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "caller_pid": {
+              "description": "Set by the api layer from the request envelope, as for `orchestrate.run`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "count": {
+              "description": "Workers to start; at least one.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cwd": {
+              "description": "Working directory for every worker; the caller pane's when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "description": "Agent kind of every worker; `pi` when omitted.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layout": {
+              "$ref": "#/schemas/request/$defs/OrchestrateLayout",
+              "default": "auto"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prompt": {
+              "description": "The prompt every worker receives, after a short preamble that tells each\nworker its index and how `orbix task claim` and `orbix reserve` divide the work.",
+              "type": "string"
+            },
+            "team": {
+              "description": "Tagged on every worker.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeout": {
+              "description": "Milliseconds allowed for readiness plus settling.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wait": {
+              "default": true,
+              "description": "Wait for every worker to settle and answer with the report.",
+              "type": "boolean"
+            },
+            "worktree": {
+              "default": false,
+              "description": "Give every worker its own worktree instead of a split.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "count",
+            "prompt"
+          ],
+          "type": "object"
+        },
         "Grant": {
           "oneOf": [
             {
@@ -8533,6 +8619,22 @@
             },
             "params": {
               "$ref": "#/schemas/request/$defs/ReserveReleaseParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "orchestrate.fanout",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/FanoutParams"
             }
           },
           "required": [

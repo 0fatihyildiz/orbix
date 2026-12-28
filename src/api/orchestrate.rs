@@ -10,11 +10,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::api::agent_spawn::{dispatch, encode_error, encode_success, start_agent_in_pane};
 use crate::api::schema::{
     AgentDelivery, AgentInboxParams, AgentMessageMode, AgentReadParams, AgentSendParams,
-    AgentSpawnParams, AgentStartParams, AgentStatus, ErrorBody, Method, OrchestrateLayout,
-    OrchestrateReportWorkers, OrchestrateRun, OrchestrateRunParams, OrchestrateStatus,
-    OrchestrateTarget, OrchestrateWorker, OrchestrateWorkerReport, OrchestrateWorkerSpec,
-    OrchestrateWorktree, PaneTarget, ReadFormat, ReadSource, ResponseResult, SplitDirection,
-    WorktreeCreateParams,
+    AgentSpawnParams, AgentStartParams, AgentStatus, ErrorBody, FanoutParams, Method,
+    OrchestrateLayout, OrchestrateReportWorkers, OrchestrateRun, OrchestrateRunParams,
+    OrchestrateStatus, OrchestrateTarget, OrchestrateWorker, OrchestrateWorkerReport,
+    OrchestrateWorkerSpec, OrchestrateWorktree, PaneTarget, ReadFormat, ReadSource, ResponseResult,
+    SplitDirection, WorktreeCreateParams, DEFAULT_FANOUT_KIND,
 };
 use crate::api::ApiRequestSender;
 use crate::app::agents::valid_agent_team;
@@ -147,8 +147,12 @@ fn validate_plan(params: &OrchestrateRunParams) -> Result<(), ErrorBody> {
     Ok(())
 }
 
-fn register(params: &OrchestrateRunParams) -> String {
-    let run_id = format!("r{}", NEXT_RUN_ID.fetch_add(1, Ordering::Relaxed));
+/// The next run id. Fan-out takes one before it names its workers.
+fn next_run_id() -> String {
+    format!("r{}", NEXT_RUN_ID.fetch_add(1, Ordering::Relaxed))
+}
+
+fn register(run_id: String, params: &OrchestrateRunParams) {
     crate::otel::task_started(
         &run_id,
         "orbix.orchestrate.run",
@@ -212,8 +216,7 @@ fn register(params: &OrchestrateRunParams) -> String {
     };
     RUNS.lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(run_id.clone(), run);
-    run_id
+        .insert(run_id, run);
 }
 
 /// How a run's end reads on its span: a finished run is `ok`, one that ran
@@ -268,14 +271,95 @@ pub(crate) fn run_orchestration(
         .config
         .budgets
         .default_max_cost_micros();
-    let speaker = settle_speaker(&mut params, &request_id, api_tx);
-    let run_id = register(&params);
+    start_run(&request_id, params, api_tx)
+}
+
+/// `orchestrate.fanout`: one run of `count` workers on one prompt. The run id is
+/// taken first so the workers can be named `fan-<run>-1..N`; the plan is then
+/// driven exactly like `orchestrate.run`, so worktree caps, status, stop, and
+/// the report apply unchanged.
+pub(crate) fn fanout(
+    request_id: String,
+    params: FanoutParams,
+    api_tx: &ApiRequestSender,
+) -> String {
+    if params.count == 0 || params.prompt.trim().is_empty() {
+        return encode_error_body(
+            &request_id,
+            invalid_plan("fan-out needs a count of at least one and a non-empty prompt"),
+        );
+    }
+    let run_id = next_run_id();
+    let kind = params
+        .kind
+        .unwrap_or_else(|| DEFAULT_FANOUT_KIND.to_owned());
+    let worktree = params.worktree.then_some(OrchestrateWorktree::Spec {
+        branch: None,
+        path: None,
+        base: None,
+        label: None,
+    });
+    let workers: Vec<OrchestrateWorkerSpec> = (1..=params.count)
+        .map(|index| OrchestrateWorkerSpec {
+            name: format!("fan-{run_id}-{index}"),
+            kind: kind.clone(),
+            model: params.model.clone(),
+            cwd: params.cwd.clone(),
+            args: Vec::new(),
+            worktree: worktree.clone(),
+            task: fanout_task(&run_id, index, params.count, &params.prompt),
+        })
+        .collect();
+    start_run(
+        &request_id,
+        OrchestrateRunParams {
+            plan_path: String::new(),
+            no_wait: false,
+            timeout_override_ms: None,
+            team: params.team,
+            layout: params.layout,
+            wait: params.wait && !params.no_wait,
+            timeout: params.timeout_override_ms.or(params.timeout),
+            workers,
+            caller_pane_id: params.caller_pane_id,
+            caller_pid: params.caller_pid,
+            max_cost: None,
+            park_max_ms: None,
+            default_max_cost_micros: 0,
+        },
+        api_tx,
+    )
+}
+
+/// The message every fan-out worker receives: its place in the run, how claims
+/// and reservations divide the work, then the prompt.
+fn fanout_task(run_id: &str, index: u32, count: u32, prompt: &str) -> String {
+    format!(
+        "You are worker {index} of {count} in fan-out run {run_id}, all working on the same prompt \
+         in the same repository. Before you change a file, pick a task with `orbix task list` and \
+         claim it with `orbix task claim <id>` (a task_already_claimed answer means pick another), \
+         then reserve the files you will change with `orbix reserve <paths>`: a reservation_conflict \
+         means another worker holds that path, so choose another task or path, never edit it, and \
+         never wait. When your part is done, run `orbix task done <id> --summary <what you did>`.\n\n{prompt}"
+    )
+}
+
+/// Drives a validated plan: settles the speaker, registers the run, and waits
+/// for it or hands it to its own thread.
+fn start_run(
+    request_id: &str,
+    mut params: OrchestrateRunParams,
+    api_tx: &ApiRequestSender,
+) -> String {
+    let speaker = settle_speaker(&mut params, request_id, api_tx);
+    let run_id = next_run_id();
+    register(run_id.clone(), &params);
     if params.wait {
-        return execute(&request_id, &run_id, &params, &speaker, api_tx);
+        return execute(request_id, &run_id, &params, &speaker, api_tx);
     }
     // The run continues on its own thread; the caller gets the live record right away.
     let thread = (
-        request_id.clone(),
+        request_id.to_owned(),
         run_id.clone(),
         params.clone(),
         speaker,
@@ -287,14 +371,17 @@ pub(crate) fn run_orchestration(
     }) {
         with_run(&run_id, |run| run.status = OrchestrateStatus::Failed);
         return encode_error(
-            &request_id,
+            request_id,
             "orchestrate_spawn_failed",
             format!("could not start the run thread: {err}"),
         );
     }
     match snapshot(&run_id, api_tx) {
-        Some(run) => encode_success(request_id, ResponseResult::OrchestrateRun { run }),
-        None => run_not_found(&request_id, &run_id),
+        Some(run) => encode_success(
+            request_id.to_owned(),
+            ResponseResult::OrchestrateRun { run },
+        ),
+        None => run_not_found(request_id, &run_id),
     }
 }
 

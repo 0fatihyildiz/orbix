@@ -186,6 +186,7 @@ impl Method {
             Method::ReserveCreate(_) => audited(SPAWN),
             Method::ReserveList(_) => READ,
             Method::ReserveRelease(_) => audited(SPAWN),
+            Method::OrchestrateFanout(_) => audited(ORCHESTRATE),
         }
     }
 
@@ -340,6 +341,7 @@ mod tests {
         ("reserve.create", Grant::Spawn, true),
         ("reserve.list", Grant::Read, false),
         ("reserve.release", Grant::Spawn, true),
+        ("orchestrate.fanout", Grant::Orchestrate, true),
     ];
 
     #[test]

@@ -10,6 +10,7 @@ mod contracts;
 mod describe;
 mod drivers;
 mod fake_pi;
+mod fanout;
 mod grants;
 mod harness;
 mod hooks;

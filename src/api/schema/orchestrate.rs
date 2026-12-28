@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use super::agents::AgentDelivery;
 use super::common::AgentStatus;
 use super::ErrorBody;
-use crate::cli::projection::{boolean, cli_params, Field, Input};
+use crate::cli::agent::bindings::{model, optional_kind};
+use crate::cli::projection::{boolean, cli_params, optional_text, Field, Input, ParseError};
 
 /// How worker panes are arranged around the caller pane.
 #[derive(
@@ -229,3 +230,96 @@ pub struct OrchestrateWorkerReport {
 }
 
 pub type OrchestrateReportWorkers = BTreeMap<String, OrchestrateWorkerReport>;
+
+/// The agent kind fan-out workers get when `--kind` is not given.
+pub const DEFAULT_FANOUT_KIND: &str = "pi";
+
+cli_params! {
+    /// `orchestrate.fanout`: one run of `count` workers that all receive the same
+    /// prompt, named `fan-<run>-1..N`, driven by the same machinery as `orchestrate.run`.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct FanoutParams => FanoutProjection {
+        /// Workers to start; at least one.
+        pub count: u32 => Field::new(0).input(count()),
+        /// The prompt every worker receives, after a short preamble that tells each
+        /// worker its index and how `orbix task claim` and `orbix reserve` divide the work.
+        pub prompt: String => Field::new(String::new()).input(prompt()),
+        /// Agent kind of every worker; `pi` when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kind: Option<String> => Field::new(None).input(optional_kind()),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model: Option<String> => model(),
+        /// Tagged on every worker.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub team: Option<String> => Field::new(None).input(optional_text("team", "TEAM")
+            .configure(|arg| arg.help("Tag every worker with a team"))),
+        /// Give every worker its own worktree instead of a split.
+        #[serde(default)]
+        pub worktree: bool => Field::new(false).input(boolean("worktree", true)),
+        /// Working directory for every worker; the caller pane's when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cwd: Option<String> => Field::new(None).input(optional_text("cwd", "PATH").path()),
+        #[serde(default)]
+        pub layout: OrchestrateLayout => Field::new(OrchestrateLayout::Auto),
+        /// Wait for every worker to settle and answer with the report.
+        #[serde(default = "super::common::default_true")]
+        pub wait: bool => Field::new(true),
+        /// Milliseconds allowed for readiness plus settling.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub timeout: Option<u64> => Field::new(None::<u64>),
+        /// CLI-only: answer with the run record immediately.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub no_wait: bool => Field::new(false).input(boolean("no-wait", true)),
+        /// CLI-only: overrides `timeout`.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub timeout_override_ms: Option<u64> => Field::new(None::<u64>).input(
+            crate::cli::agent::bindings::timeout().configure(|arg| arg.help("Bound readiness and settling")),
+        ),
+        /// CLI-only: a JSON file of tasks to add before the workers start.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub task_file: Option<String> => Field::new(None).input(optional_text("task-file", "PLAN.json").path()
+            .configure(|arg| arg.help("JSON file of tasks to add with task add before the workers start: [{title, notes?, priority?}]"))),
+        /// CLI-only: accepted and redundant; JSON is the only output format.
+        #[serde(skip)]
+        #[schemars(skip)]
+        pub json: bool => Field::new(false).input(boolean("json", true)),
+        /// The pane the caller runs in; workers spawn beside it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pane_id: Option<String> => Field::new(None::<String>),
+        /// Set by the api layer from the request envelope, as for `orchestrate.run`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub caller_pid: Option<u32> => Field::new(None::<u32>),
+    }
+}
+
+/// `--prompt TEXT`: the one prompt every worker receives.
+fn prompt() -> Input<String> {
+    Input::value("prompt", "TEXT", |slot: &mut String, value| {
+        *slot = value.to_owned();
+        Ok(())
+    })
+    .verbatim()
+    .required()
+    .configure(|argument| {
+        argument.help("The prompt every worker receives, after its coordination preamble")
+    })
+}
+
+/// `--count N`: a whole number of workers, at least one.
+fn count() -> Input<u32> {
+    Input::value("count", "N", |slot: &mut u32, value| {
+        let parsed: u32 = value.parse().map_err(|_| {
+            ParseError::Usage(format!("--count must be a whole number, got {value}"))
+        })?;
+        if parsed == 0 {
+            return Err(ParseError::Usage("--count must be at least 1".into()));
+        }
+        *slot = parsed;
+        Ok(())
+    })
+    .required()
+    .configure(|argument| argument.help("Workers to start, each in its own pane"))
+}

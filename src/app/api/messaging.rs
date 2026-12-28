@@ -262,6 +262,7 @@ impl App {
             Method::AgentInbox(params) => caller(&params.caller_pane_id, params.caller_pid),
             Method::AgentMailTake(params) => caller(&params.caller_pane_id, params.caller_pid),
             Method::OrchestrateRun(params) => caller(&params.caller_pane_id, params.caller_pid),
+            Method::OrchestrateFanout(params) => caller(&params.caller_pane_id, params.caller_pid),
             _ => return,
         };
         let Some(pid) = caller_pid else {
@@ -281,6 +282,7 @@ impl App {
             Method::AgentInbox(params) => params.caller_pid = None,
             Method::AgentMailTake(params) => params.caller_pid = None,
             Method::OrchestrateRun(params) => params.caller_pid = None,
+            Method::OrchestrateFanout(params) => params.caller_pid = None,
             _ => {}
         }
     }

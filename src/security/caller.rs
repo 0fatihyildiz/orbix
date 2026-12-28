@@ -134,6 +134,7 @@ pub(crate) fn param_caller_pane_id(method: &Method) -> Option<&str> {
         Method::AgentInbox(params) => params.caller_pane_id.as_deref(),
         Method::AgentMailTake(params) => params.caller_pane_id.as_deref(),
         Method::OrchestrateRun(params) => params.caller_pane_id.as_deref(),
+        Method::OrchestrateFanout(params) => params.caller_pane_id.as_deref(),
         Method::PaneCurrent(params) => params.caller_pane_id.as_deref(),
         Method::AgentSend(params) => params.from_pane_id.as_deref(),
         Method::AgentBroadcast(params) => params.from_pane_id.as_deref(),
@@ -205,6 +206,10 @@ pub(crate) fn stamp(method: &mut Method, caller: Option<&Caller>, caller_pid: Op
             params.caller_pid = caller_pid;
         }
         Method::OrchestrateRun(params) => {
+            params.caller_pane_id = caller.clone();
+            params.caller_pid = caller_pid;
+        }
+        Method::OrchestrateFanout(params) => {
             params.caller_pane_id = caller.clone();
             params.caller_pid = caller_pid;
         }

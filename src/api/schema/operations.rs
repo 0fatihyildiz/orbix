@@ -256,6 +256,7 @@ mod tests {
             "approvals.answer",
             "pane.mouse.set",
             "orchestrate.run",
+            "orchestrate.fanout",
             "orchestrate.stop",
             "popup.close",
             "plugin.unlink",

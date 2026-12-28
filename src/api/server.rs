@@ -791,6 +791,9 @@ fn handle_request(
     if let Method::OrchestrateRun(params) = request.method {
         return super::orchestrate::run_orchestration(request.id, params, api_tx);
     }
+    if let Method::OrchestrateFanout(params) = request.method {
+        return super::orchestrate::fanout(request.id, params, api_tx);
+    }
     if let Method::OrchestrateStatus(target) = request.method {
         return super::orchestrate::status(request.id, target, api_tx);
     }

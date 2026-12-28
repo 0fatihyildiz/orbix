@@ -25,13 +25,14 @@ pub(crate) mod approvals;
 mod audit;
 mod completion;
 mod driver;
+pub(crate) mod fanout;
 mod integration;
 pub(crate) mod ledger;
 mod machine;
 mod mcp;
 pub(crate) mod night;
 pub(crate) mod notification;
-pub(crate) mod orchestrate;
+mod orchestrate;
 pub(crate) mod otel;
 pub(crate) mod pane;
 pub(crate) mod plugin;
@@ -181,6 +182,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "pane" => pane::run_pane_command(&args[2..])?,
         "plugin" => plugin::run_plugin_command(&args[2..])?,
         "orchestrate" => orchestrate::run_orchestrate_command(&args[2..])?,
+        "fanout" => fanout::run_fanout_command(&args[2..])?,
         "mcp" => mcp::run_mcp_command(&args[2..])?,
         "integration" => integration::run_integration_command(&args[2..])?,
         "tmux" => tmux::run_tmux_command(&args[2..])?,
@@ -205,6 +207,7 @@ fn api_group(name: &str) -> Option<clap::Command> {
         "pane" => pane::command(),
         "plugin" => plugin::command(),
         "orchestrate" => orchestrate::command(),
+        "fanout" => fanout::command(),
         "token" => token::command(),
         "record" => record::command(),
         "ledger" => ledger::command(),

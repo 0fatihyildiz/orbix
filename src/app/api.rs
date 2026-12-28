@@ -1374,6 +1374,7 @@ impl App {
                 return self.handle_reserve_release(request.id, params)
             }
             Method::OrchestrateRun(_)
+            | Method::OrchestrateFanout(_)
             | Method::OrchestrateStatus(_)
             | Method::OrchestrateStop(_) => {
                 return responses::encode_error(

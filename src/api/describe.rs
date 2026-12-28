@@ -143,6 +143,7 @@ impl Method {
             Self::OrchestrateRun(_) => ("Start every worker of a JSON plan, each in its own worktree, and collect a report.", "orchestrate_run", &["orchestrate_invalid_plan", "orchestrate_plan_invalid", "orchestrate_spawn_failed"]),
             Self::OrchestrateStatus(_) => ("Report an orchestration run and its workers.", "orchestrate_run", &["orchestrate_run_not_found"]),
             Self::OrchestrateStop(_) => ("Stop a run and close the panes it created.", "orchestrate_stopped", &["orchestrate_run_not_found"]),
+            Self::OrchestrateFanout(_) => ("Start `count` workers on one prompt as one run, named fan-<run>-N, each told its index and how task claims and reservations divide the work.", "orchestrate_report", &["orchestrate_invalid_plan", "orchestrate_spawn_failed"]),
             Self::PopupClose(_) => ("Close the attached client's popup.", "ok", &["popup_not_open"]),
             Self::EventsSubscribe(_) => ("Stream matching events over this connection.", "subscription_started", &["pane_not_found", "invalid_regex"]),
             Self::EventsWait(_) => ("Wait for one event that matches.", "wait_matched", &["pane_not_found", "invalid_regex", "unsupported_event_wait_match", "timeout"]),

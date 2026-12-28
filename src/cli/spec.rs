@@ -50,6 +50,7 @@ pub(super) fn command() -> Command {
         .subcommand(integration_command())
         .subcommand(plugin_command())
         .subcommand(orchestrate_command())
+        .subcommand(super::fanout::command())
         .subcommand(super::tasks::task_command())
         .subcommand(super::tasks::reserve_command())
         .subcommand(mcp_command())

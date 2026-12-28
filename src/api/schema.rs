@@ -199,6 +199,7 @@ operations::define_operations! {
     ReserveCreate(ReserveCreateParams) => "reserve.create", false, false;
     ReserveList(ReserveListParams) => "reserve.list", false, false;
     ReserveRelease(ReserveReleaseParams) => "reserve.release", false, false;
+    OrchestrateFanout(FanoutParams) => "orchestrate.fanout", true, false;
 }
 
 #[cfg(test)]
