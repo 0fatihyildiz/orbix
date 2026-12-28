@@ -83,38 +83,61 @@ pub(crate) fn run_with_timeout(
     })
 }
 
-type Collected = std::sync::mpsc::Receiver<Vec<u8>>;
+/// What a pipe gave so far, and when it gave all it will: the reader thread
+/// fills `bytes` as it reads and signals `done` when the pipe closes.
+struct Collected {
+    bytes: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    done: std::sync::mpsc::Receiver<()>,
+}
 
-/// Reads `pipe` to its end on its own thread and hands the bytes back; the thread
+/// Reads `pipe` to its end on its own thread, keeping what arrived; the thread
 /// ends when the pipe closes, whoever holds it open.
 fn drain(pipe: impl std::io::Read + Send + 'static) -> Collected {
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (done, receiver) = std::sync::mpsc::channel();
+    let sink = std::sync::Arc::clone(&bytes);
     let _ = std::thread::Builder::new()
         .name("orbix-probe-drain".to_string())
         .spawn(move || {
-            let _ = sender.send(read_all(pipe));
+            read_into(pipe, &sink);
+            let _ = done.send(());
         });
-    receiver
+    Collected {
+        bytes,
+        done: receiver,
+    }
 }
 
-fn read_all(mut reader: impl std::io::Read) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let _ = reader.read_to_end(&mut bytes);
-    bytes
+/// Everything `reader` gives, kept in `sink` as it comes, so a caller that stops
+/// waiting still has what arrived.
+fn read_into(mut reader: impl std::io::Read, sink: &std::sync::Mutex<Vec<u8>>) {
+    let mut buffer = [0_u8; 8192];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) | Err(_) => return,
+            Ok(read) => sink
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend_from_slice(&buffer[..read]),
+        }
+    }
 }
 
 type Readers = (Option<Collected>, Option<Collected>);
 
-/// What the pipes gave within [`DRAIN_TIMEOUT`]: a reader still waiting on a pipe a
-/// grandchild keeps open is left behind with its thread, which nobody joins.
+/// What the pipes gave within [`DRAIN_TIMEOUT`] of the program ending: a reader
+/// still waiting on a pipe a grandchild keeps open is left behind with its
+/// thread, which nobody joins, and what it read so far is still returned.
 fn finish(readers: Readers) -> (Vec<u8>, Vec<u8>) {
     let deadline = Instant::now() + DRAIN_TIMEOUT;
     let collected = |reader: Option<Collected>| {
         reader
-            .and_then(|receiver| {
-                receiver
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .ok()
+            .map(|Collected { bytes, done }| {
+                let _ = done.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+                bytes
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone()
             })
             .unwrap_or_default()
     };
@@ -407,15 +430,12 @@ pub(crate) fn sandbox_conflicting_arg(kind: Agent, arg: &str) -> bool {
 /// The flag an argument names: the part before `=`, or the short flag when the value
 /// is written right after it.
 fn flag_name(arg: &str) -> &str {
-    if let Some((flag, _)) = arg.split_once('=') {
-        return flag;
-    }
     for short in ["-s", "-a", "-c"] {
         if arg.starts_with(short) && arg.len() > short.len() {
             return &arg[..short.len()];
         }
     }
-    arg
+    arg.split_once('=').map_or(arg, |(flag, _)| flag)
 }
 
 /// Whether `level` can be provided for `kind` on this host, and if not, why.
