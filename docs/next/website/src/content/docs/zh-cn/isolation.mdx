@@ -7,7 +7,7 @@ Orbix 启动的每个代理都携带一个隔离级别。该级别是 Orbix 在�
 
 ## 级别（Levels）
 
-`agent start`、`agent spawn` 以及 `orchestrate run` 的每个 worker 都接受 `--isolation`（计划文件中为 `isolation` 键），取值如下之一：
+`agent start`、`agent spawn`、`orchestrate run` 的每个 worker 以及 `orbix fanout` 都接受 `--isolation`（计划文件中为 `isolation` 键），取值如下之一：
 
 | 级别 | Orbix 做什么 | 它不是什么 |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ docker run --rm -it --label dev.orbix.isolation=<pane id> --label dev.orbix.sess
 
 两侧的环境都是显式的。主机上的运行时进程保留 Orbix 常规的允许列表加上被要求转发的变量名；启动原本会在主机上设置的一切（`[agents.env]`、`--env NAME=VALUE`、身份槽位的配置目录）都以 `-e NAME=VALUE` 传入，槽位目录以其自身路径挂载。`env_passthrough` 只接受精确名称，不支持通配符。容器启动时不带任何自己的凭据：请有意识地传入代理需要的东西。
 
-Orbix 启动的每个容器都带有三个标签，当其窗格关闭时（关闭窗格、`orchestrate stop`、`worktree remove`、关闭工作区），Orbix 在分离的线程上按这些标签以 `<runtime> rm -f` 删除它，并把每次删除记入审计日志，记为 `isolation.container_removed`。服务器启动时，垃圾清理会列出带有本会话标签的所有容器，并删除不属于任何窗格的那些——由于恢复的窗格不拥有任何容器，这就是全部；崩溃或被 kill 不会留下任何东西。`--rm` 会自行删除已退出的容器，因此删除时可能无事可做。
+Orbix 启动的每个容器都带有三个标签，当其窗格关闭时（关闭窗格、`orchestrate stop`、`--max-cost` 预算停止、`worktree remove`、关闭工作区），Orbix 在分离的线程上按这些标签以 `<runtime> rm -f` 删除它，并把每次删除记入审计日志，记为 `isolation.container_removed`。服务器启动时，垃圾清理会列出带有本会话标签的所有容器，并删除不属于任何窗格的那些——由于恢复的窗格不拥有任何容器，这就是全部；崩溃或被 kill 不会留下任何东西。`--rm` 会自行删除已退出的容器，因此删除时可能无事可做。
 
 Orbix 不会推送或构建镜像，也不会安装运行时。如果运行时缺失或其守护进程已停止，`container` 不可用，启动失败；它绝不会退回到普通窗格。
 
@@ -72,3 +72,5 @@ Orbix 不会推送或构建镜像，也不会安装运行时。如果运行时�
 - `worktree` 只是检出。代理以你的用户身份、带着你的凭据运行。
 - 级别作为启动策略在操作系统用户边界内部被记录和强制执行。任何以你的用户身份运行的东西都能丢掉该策略，如[安全](/docs/zh-cn/security/)所述。
 - 隔离级别随会话保存。服务器重启后 Orbix 恢复的代理会通过同样的包裹器恢复：从保存的启动器、镜像、网络和只读标志重建，并先在此主机上确认可提供。当该级别无法再提供时（运行时或启动器消失、平台变更、该种类失去沙箱），代理不会被启动：它的名字不响应任何请求，窗格以普通 shell 启动并带有一行 `isolation_restore_failed` 通知，`pane get` 以 `restore_error` 报告同一段文字，拒绝以 `isolation_restore_failed` 记入审计日志。恢复的窗格不拥有任何容器，因此垃圾清理会删除前一个服务器留下的东西。
+
+有两样东西留在包裹器之外。结构化驱动器（`--driver acp|native`）把桥接进程作为窗格的程序运行，并且必须连接到本服务器的套接字，因此在 `container` 和 `microvm` 下改用智能体自己的终端界面，显式指定该层级会以 `driver_unavailable` 拒绝。此外，`orbix pane resume` 绝不会把程序的裸恢复命令输入到曾以隔离方式运行的窗格中：提示里携带的是智能体自己的 argv 而不是包裹器，因此答案是 `isolation_required`；请以该隔离级别重新启动智能体。

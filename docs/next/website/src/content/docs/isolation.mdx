@@ -7,7 +7,7 @@ Every agent Orbix starts carries an isolation level. The level is launch policy 
 
 ## Levels
 
-`agent start`, `agent spawn`, and every `orchestrate run` worker take `--isolation` (plan key `isolation`), one of:
+`agent start`, `agent spawn`, every `orchestrate run` worker, and `orbix fanout` take `--isolation` (plan key `isolation`), one of:
 
 | Level | What Orbix does | What it is not |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ docker run --rm -it --label dev.orbix.isolation=<pane id> --label dev.orbix.sess
 
 The environment is explicit on both sides. The runtime process on the host keeps Orbix's usual allow-list plus the names it is asked to forward; everything the launch would otherwise set on the host (`[agents.env]`, `--env NAME=VALUE`, an identity slot's configuration directory) goes in with `-e NAME=VALUE`, and a slot directory is mounted at its own path. `env_passthrough` takes exact names, not globs. The container starts with no credentials of its own: pass what the agent needs deliberately.
 
-Every container Orbix starts carries three labels, and Orbix removes it with `<runtime> rm -f` by those labels when its pane closes — pane close, `orchestrate stop`, `worktree remove`, workspace close — on a detached thread, and journals each removal as `isolation.container_removed` in the audit journal. At server start a garbage pass lists every container labelled with this session and removes the ones no pane owns, which is all of them, since a restored pane owns none; a crash or a kill leaves nothing behind. `--rm` removes an exited container on its own, so a removal may find nothing to do.
+Every container Orbix starts carries three labels, and Orbix removes it with `<runtime> rm -f` by those labels when its pane closes — pane close, `orchestrate stop`, a `--max-cost` budget stop, `worktree remove`, workspace close — on a detached thread, and journals each removal as `isolation.container_removed` in the audit journal. At server start a garbage pass lists every container labelled with this session and removes the ones no pane owns, which is all of them, since a restored pane owns none; a crash or a kill leaves nothing behind. `--rm` removes an exited container on its own, so a removal may find nothing to do.
 
 Orbix does not push images, build them, or install a runtime. If the runtime is missing or its daemon is down, `container` is unavailable and the start fails; it never falls back to a plain pane.
 
@@ -72,3 +72,5 @@ Orbix does not push images, build them, or install a runtime. If the runtime is 
 - `worktree` is a checkout. The agent runs as your user with your credentials.
 - Levels are recorded and enforced as launch policy inside the OS-user boundary. Anything running as your user can drop the policy, as [Security](/docs/security/) explains.
 - The isolation level is saved with the session. An agent Orbix resumes after a server restart is resumed through the same wrapper, rebuilt from the saved launcher, image, network, and read-only flags and checked against this host first. When the level can no longer be provided (the runtime or launcher is gone, the platform changed, the kind lost its sandbox), the agent is not started: its name answers to nothing, the pane comes up as a plain shell with a one-line `isolation_restore_failed` notice, `pane get` reports the same text as `restore_error`, and the refusal is journaled as `isolation_restore_failed`. A restored pane owns no container, so the garbage pass removes whatever the previous server left behind.
+
+Two things stay outside the wrapper. A structured driver (`--driver acp|native`) runs its bridge as the pane's program and must reach this server's socket, so `container` and `microvm` run the agent's terminal UI instead and refuse an explicit tier with `driver_unavailable`. And `orbix pane resume` never types a program's bare resume line into a pane whose program ran isolated: the hint carries the agent's own argv, not the wrapper, so the answer is `isolation_required`; start the agent again at its level.
