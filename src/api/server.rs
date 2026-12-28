@@ -674,6 +674,12 @@ fn user_actor(context: &RequestContext) -> Actor {
 /// writes `caller_relay` is who it otherwise is, so the journal never credits
 /// a phone with what a script on the host did.
 fn relay_labelled(stream: &LocalStream, context: RequestContext) -> RequestContext {
+    // A request that states no relay label has nothing to verify: the peer
+    // lookup (credentials, the image behind the pid, its command line) is made
+    // only when a label could be kept or dropped.
+    if context.caller_relay.is_none() {
+        return context;
+    }
     let from_relay = crate::platform::local_stream_peer_credentials(stream)
         .is_some_and(|peer| crate::platform::is_relay_process(peer.pid));
     if from_relay {
