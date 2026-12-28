@@ -855,7 +855,7 @@ orbix otel status [--json]
 
 コストの供給元は 3 つです。ペインのフックは状態報告と共に送ります: `pane report-agent <pane> --source S --agent A --cost-usd USD`（そのターンの支出）または `--session-cost-usd USD --agent-session-id ID`（セッションの累計。前回の報告との差分として記録）。`--tokens-in`、`--tokens-out`、`--model` も使えます。コストを含む報告に `--state` は不要です。構造化ドライバーは同じ形（`cost { usd, tokens_in, tokens_out, model }`）をサーバー内部に渡します。それ以外は `ledger add` です。同梱の Claude Code 統合は `Stop` フックからセッション累計を報告します。[integrations](/docs/integrations#claude-code) を参照してください。
 
-予算は作業を止めます: `orchestrate run --max-cost USD`、`agent spawn --max-cost USD`、`night run --max-cost USD` は、台帳から見たタスクのペインの支出上限です。超えると `orchestrate stop` と同じ方法でペインを閉じます。フラグがない場合は `[budgets] default_max_cost` が適用され、`--max-cost 0` は決して止めません。ちょうど上限では止まらず、超えると `orchestrate status` が `budget_exceeded` を示し、タスク・上限・支出を含む `budget.exceeded` 行が監査ジャーナルに毎回書かれます（ペインが既に無くても）。予算は対象が終わると共に終わります。実行が完了または停止した後、起動したエージェントのペインが閉じられるか解放された後は、それらのペインの記録は課金されません。上限は `--isolation worktree` のスポーンでもスプリットと同じように適用されます。
+予算は作業を止めます: `orchestrate run --max-cost USD`、`agent spawn --max-cost USD`、`night run --max-cost USD` は、台帳から見たタスクのペインの支出上限です。超えると `orchestrate stop` と同じ方法でペインを閉じます。フラグがない場合は `[budgets] default_max_cost` が適用され、`--max-cost 0` は決して止めません。ちょうど上限では止まらず、超えると `orchestrate status` が `budget_exceeded` を示し、タスク・上限・支出を含む `budget.exceeded` 行が監査ジャーナルに毎回書かれます（ペインが既に無くても）。予算は対象が終わると共に終わります。実行が完了または停止した後は、そのペインの記録は課金されません。起動したエージェント自身の予算はエージェントが解放されると終わりますが、そのペインは閉じられるまで、保持する実行または night の予算に留まるため、終了後にフックが送るコスト報告も引き続き課金されます。上限は `--isolation worktree` のスポーンでもスプリットと同じように適用されます。
 
 `otel status` は `[otel]` のエクスポート設定（ヘッダー値はすべて秘匿化）、トランスポート（バージョン付きの `curl`、またはエクスポートを無効にする `curl_missing`）、そしてエクスポートのカウンター（バッチ `sent`、`failed`、`posts`（再試行を含む試行数）、イベント `dropped`、`queued`）を表示します。
 

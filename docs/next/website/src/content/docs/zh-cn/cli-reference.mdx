@@ -855,7 +855,7 @@ orbix otel status [--json]
 
 成本有三个来源。窗格的钩子随状态报告一起提交：`pane report-agent <pane> --source S --agent A --cost-usd USD`（本轮花费）或 `--session-cost-usd USD --agent-session-id ID`（会话累计值，按与上次报告的差值记录），还可带 `--tokens-in`、`--tokens-out` 和 `--model`；带成本的报告不需要 `--state`。结构化驱动以相同的形状（`cost { usd, tokens_in, tokens_out, model }`）在服务器内部提交。其余情况使用 `ledger add`。内置的 Claude Code 集成通过其 `Stop` 钩子报告会话累计值；参见 [integrations](/docs/integrations#claude-code)。
 
-预算会停止工作：`orchestrate run --max-cost USD`、`agent spawn --max-cost USD` 和 `night run --max-cost USD` 为任务的窗格设定账本口径的支出上限，超出后 Orbix 以与 `orchestrate stop` 完全相同的方式关闭它们；未指定标志时应用 `[budgets] default_max_cost`，`--max-cost 0` 永不停止。恰好等于上限不会停止；超过后 `orchestrate status` 显示 `budget_exceeded`，并且每次都会向审计日志写入一条包含任务、上限和花费的 `budget.exceeded` 记录，即使窗格已经不存在。预算随其所限制的对象结束：运行完成或停止后、被 spawn 的智能体窗格关闭或其智能体被释放后，这些窗格中的后续记录不再计费。该上限对 `--isolation worktree` 的 spawn 与分屏完全一样适用。
+预算会停止工作：`orchestrate run --max-cost USD`、`agent spawn --max-cost USD` 和 `night run --max-cost USD` 为任务的窗格设定账本口径的支出上限，超出后 Orbix 以与 `orchestrate stop` 完全相同的方式关闭它们；未指定标志时应用 `[budgets] default_max_cost`，`--max-cost 0` 永不停止。恰好等于上限不会停止；超过后 `orchestrate status` 显示 `budget_exceeded`，并且每次都会向审计日志写入一条包含任务、上限和花费的 `budget.exceeded` 记录，即使窗格已经不存在。预算随其所限制的对象结束：运行完成或停止后，其窗格中的后续记录不再计费。被 spawn 的智能体自身的预算在智能体被释放时结束，而其窗格在关闭前仍留在持有它的运行或 night 预算中，因此退出后其钩子发送的成本报告仍会计费。该上限对 `--isolation worktree` 的 spawn 与分屏完全一样适用。
 
 `otel status` 显示 `[otel]` 导出配置（所有头部值已脱敏）、传输方式（`curl` 及其版本，或表示导出已关闭的 `curl_missing`）以及导出器的计数器：批次的 `sent`、`failed`、`posts`（含重试的尝试次数），事件的 `dropped` 和 `queued`。
 
