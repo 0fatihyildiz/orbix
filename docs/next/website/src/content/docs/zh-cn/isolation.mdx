@@ -18,7 +18,7 @@ Orbix 启动的每个代理都携带一个隔离级别。该级别是 Orbix 在�
 | `container` | 启动被 `[isolation.container]` 的 `docker run` 或 `podman run` 包裹：`--rm -it`、标签、仓库挂载到 `/work`、除非另行配置否则 `--network none`、配置的镜像，然后是代理的启动行。 | 只有所配置容器运行时默认设置那么强；除非设置 `mount_read_only`，仓库挂载是可写的。 |
 | `microvm` | 同样的包裹参数交给 `[isolation.microvm] command`，一个你提供的启动器，它接受 `docker run` 风格的参数，并像运行时一样应答 `ps` 和 `rm`。 | 只有所配置的启动器那么强；Orbix 无法验证它隔离了什么。 |
 
-`orbix isolation status [--json]` 报告此主机能提供哪些级别、哪些代理种类有文档化的沙箱、`docker`、`podman`、`bwrap`、`socat` 是否在 PATH 上，以及你所在仓库的信任状态。`agent get` 和 `pane list` 报告每个窗格的 `isolation`：`level`、`source`（`explicit` 或 `inherit`），对 `container` 和 `microvm` 还有 `runtime`、`image` 和主机上的 `workdir`。
+`orbix isolation status [--json]` 报告此主机能提供哪些级别、哪些代理种类有文档化的沙箱、`docker`、`podman`、`bwrap`、`socat` 是否在 PATH 上，以及你所在仓库的信任状态。`agent get` 和 `pane list` 报告每个窗格的 `isolation`：`level`、`source`（`explicit` 或 `inherit`），对 `container` 和 `microvm` 还有 `runtime`、`image` 和主机上的 `workdir`。在包装启动之前会向配置的运行时询问一次；不应答的守护进程在 5 秒内不会再次被询问，而其探测（最多等待应答 5 秒）会结束它启动的每个进程（Unix 上是进程组，Windows 上是作业对象）。
 
 两个错误在消息之外携带 `level`、`reason` 和 `remedies`，并以退出码 1 结束：
 

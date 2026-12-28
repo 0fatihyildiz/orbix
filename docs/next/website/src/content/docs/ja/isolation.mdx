@@ -18,7 +18,7 @@ Orbix が起動するエージェントはすべて分離レベルを持ちま�
 | `container` | 起動を `[isolation.container]` の `docker run` または `podman run` で包みます。`--rm -it`、ラベル、リポジトリを `/work` にマウント、設定で変えない限り `--network none`、設定したイメージ、そしてエージェントの起動行です。 | コンテナ ランタイムの既定値と同じ強さしかありません。`mount_read_only` を設定しない限りリポジトリのマウントは書き込み可能です。 |
 | `microvm` | 同じラッパー引数を `[isolation.microvm] command` に渡します。`docker run` 形式の引を受け付け、ランタイムと同じように `ps` と `rm` に応答する、あなたが用意するランチャーです。 | ランチャーと同じ強さしかありません。Orbix は何を分離しているかを検証できません。 |
 
-`orbix isolation status [--json]` は、このホストが提供できるレベル、サンドボックスを文書化しているエージェントの種類、`docker`、`podman`、`bwrap`、`socat` が PATH にあるか、そしてあなたの周りのリポジトリの信頼状態を報告します。`agent get` と `pane list` は各ペインの `isolation`（`level`、`source`（`explicit` または `inherit`）、`container` と `microvm` では `runtime`、`image`、ホストの `workdir`）を報告します。
+`orbix isolation status [--json]` は、このホストが提供できるレベル、サンドボックスを文書化しているエージェントの種類、`docker`、`podman`、`bwrap`、`socat` が PATH にあるか、そしてあなたの周りのリポジトリの信頼状態を報告します。`agent get` と `pane list` は各ペインの `isolation`（`level`、`source`（`explicit` または `inherit`）、`container` と `microvm` では `runtime`、`image`、ホストの `workdir`）を報告します。ラップされた起動の前に構成されたランタイムへ 1 回問い合わせます。応答しないデーモンには 5 秒間再び問い合わせず、そのプローブ（応答を最大 5 秒待ちます）は起動したすべてのプロセスを終了させます（Unix ではプロセスグループ、Windows ではジョブ）。
 
 2 つのエラーはメッセージに加えて `level`、`reason`、`remedies` を持ち、終了コード 1 です。
 
