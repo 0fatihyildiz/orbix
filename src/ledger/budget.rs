@@ -151,6 +151,28 @@ pub(crate) fn forget(id: &str) {
     });
 }
 
+/// Ends what still points at a pane whose terminal is gone or whose agent was
+/// released: an agent's own budget goes with the agent, and the pane leaves
+/// every other budget, so nothing that runs in the pane from here on charges
+/// a task that is over.
+pub(crate) fn forget_terminal(terminal_id: &str) {
+    with_budgets(|budgets| {
+        for budget in budgets.values_mut() {
+            let panes: Vec<String> = budget
+                .terminals
+                .iter()
+                .filter(|(_, shown)| shown.as_str() == terminal_id)
+                .map(|(pane, _)| pane.clone())
+                .collect();
+            for pane in panes {
+                budget.panes.remove(&pane);
+                budget.terminals.remove(&pane);
+            }
+        }
+        budgets.retain(|_, budget| !(budget.kind == BudgetKind::Agent && budget.panes.is_empty()));
+    });
+}
+
 /// The task a pane's entries are attributed to: the run or night that budgets it.
 pub(crate) fn task_for_pane(pane_id: &str) -> Option<String> {
     with_budgets(|budgets| {
@@ -388,6 +410,61 @@ mod tests {
             effective_limit(None, Usd::parse("2").unwrap()),
             Some(Usd::parse("2").unwrap())
         );
+    }
+
+    #[test]
+    fn an_ended_pane_leaves_its_budgets() {
+        register(
+            "budget-forget-agent",
+            BudgetKind::Agent,
+            None,
+            [("w1:p1".to_owned(), "t1".to_owned())],
+            Usd::parse("1").unwrap(),
+        );
+        register(
+            "budget-forget-run",
+            BudgetKind::Run,
+            Some("budget-forget-run".into()),
+            [
+                ("w1:p1".to_owned(), "t1".to_owned()),
+                ("w1:p2".to_owned(), "t2".to_owned()),
+            ],
+            Usd::parse("5").unwrap(),
+        );
+        // Another pane's agent budget is not this terminal's.
+        register(
+            "budget-forget-other",
+            BudgetKind::Agent,
+            None,
+            [("w1:p9".to_owned(), "t9".to_owned())],
+            Usd::parse("1").unwrap(),
+        );
+        forget_terminal("t1");
+        assert!(
+            spent("budget-forget-agent").is_none(),
+            "the agent's budget went with it"
+        );
+        assert!(spent("budget-forget-other").is_some());
+        let run = spent("budget-forget-run").expect("the run still goes");
+        assert_eq!(run, Usd::ZERO);
+        let dir = dir("forget");
+        let ledger = Ledger::open(dir.join("ledger.jsonl"));
+        let audit = AuditJournal::open(dir.join("audit.jsonl"));
+        // An entry in the released pane is no longer the run's: it charges nothing.
+        let entry = record_into(&ledger, &audit, draft("w1:p1", None, "9")).unwrap();
+        assert!(
+            entry.entry.body.task.is_none(),
+            "{:?}",
+            entry.entry.body.task
+        );
+        assert!(entry.breaches.is_empty());
+        assert_eq!(task_for_pane("w1:p2").as_deref(), Some("budget-forget-run"));
+        // The run ends: its budget goes, and its other pane is free too.
+        forget("budget-forget-run");
+        assert!(spent("budget-forget-run").is_none());
+        assert!(task_for_pane("w1:p2").is_none());
+        forget("budget-forget-other");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

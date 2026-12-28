@@ -649,8 +649,9 @@ impl AppState {
             if let Some(mail) = self.pending_mail.remove(terminal_id.as_str()) {
                 crate::app::mail_spool::discard(&self.mail_spool_dir, &mail.pane);
             }
-            // Its file reservations end with it.
+            // Its file reservations end with it, and so do its budgets.
             self.tasks.release_terminal(terminal_id.as_str());
+            crate::ledger::budget::forget_terminal(terminal_id.as_str());
             // A container the pane's launch was wrapped in goes with the pane too;
             // the app layer removes it and journals that.
             if let Some(container) = terminal.isolation_container {

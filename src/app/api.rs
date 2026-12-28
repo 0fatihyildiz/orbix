@@ -835,8 +835,10 @@ impl App {
                 self.state.approvals.remove(&terminal_id);
                 self.discard_mail_spool(update.ws_idx, update.pane_id);
                 // A released agent no longer speaks for its pane, so its file
-                // reservations end as its inbox does.
+                // reservations end as its inbox does, and so does its budget:
+                // whatever runs in the pane from here on is not its spend.
                 self.state.tasks.release_terminal(&terminal_id);
+                crate::ledger::budget::forget_terminal(&terminal_id);
             } else {
                 if update.state == crate::detect::AgentState::Idle {
                     self.deliver_pending_agent_messages(update.ws_idx, update.pane_id);

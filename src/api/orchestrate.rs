@@ -27,6 +27,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const ACTIVITY_WINDOW: Duration = Duration::from_secs(5);
 const DEFAULT_STARTUP_TIMEOUT_MS: u64 = 30_000;
 const READ_TAIL_LINES: u32 = 40;
+/// The most workers one fan-out may start: each is a pane with a paid agent
+/// behind it, so a mistyped `--count` stops here.
+pub(crate) const MAX_FANOUT_WORKERS: u32 = 32;
 static RUNS: Mutex<BTreeMap<String, OrchestrateRun>> = Mutex::new(BTreeMap::new());
 static NEXT_RUN_ID: AtomicU64 = AtomicU64::new(1);
 /// Finished runs kept for `orchestrate.status` and `orchestrate.list`, on top
@@ -34,13 +37,22 @@ static NEXT_RUN_ID: AtomicU64 = AtomicU64::new(1);
 const MAX_FINISHED_RUNS: usize = 200;
 
 fn with_run<T>(run_id: &str, update: impl FnOnce(&mut OrchestrateRun) -> T) -> Option<T> {
-    let mut runs = RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let was_running = runs
-        .get(run_id)
-        .is_some_and(|run| !run.status.is_terminal());
-    let result = runs.get_mut(run_id).map(update);
-    if was_running && runs.get(run_id).is_some_and(|run| run.status.is_terminal()) {
-        prune_finished_runs(&mut runs);
+    let (result, ended) = {
+        let mut runs = RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let was_running = runs
+            .get(run_id)
+            .is_some_and(|run| !run.status.is_terminal());
+        let result = runs.get_mut(run_id).map(update);
+        let ended = was_running && runs.get(run_id).is_some_and(|run| run.status.is_terminal());
+        if ended {
+            prune_finished_runs(&mut runs);
+        }
+        (result, ended)
+    };
+    // The run is over, so its panes are the user's now: a later entry in one
+    // of them must neither charge the finished run nor close the pane.
+    if ended {
+        budget::forget(run_id);
     }
     result
 }
@@ -315,10 +327,12 @@ pub(crate) fn fanout(
     drivers: &crate::driver::DriverHub,
     security: &Security,
 ) -> String {
-    if params.count == 0 || params.prompt.trim().is_empty() {
+    if params.count == 0 || params.count > MAX_FANOUT_WORKERS || params.prompt.trim().is_empty() {
         return encode_error_body(
             &request_id,
-            invalid_plan("fan-out needs a count of at least one and a non-empty prompt"),
+            invalid_plan(format!(
+                "fan-out needs a count from 1 to {MAX_FANOUT_WORKERS} and a non-empty prompt"
+            )),
         );
     }
     let run_id = next_run_id();
@@ -1450,6 +1464,108 @@ mod tests {
             Some("0.5".into())
         );
         assert_eq!(budgeted.park_max_ms, Some(60_000));
+    }
+
+    fn fanout_with_count(count: u32) -> FanoutParams {
+        FanoutParams {
+            count,
+            prompt: "go".into(),
+            kind: None,
+            driver: crate::driver::DriverPreference::Auto,
+            isolation: IsolationRequest::Inherit,
+            max_cost: None,
+            park_max_ms: None,
+            model: None,
+            team: None,
+            worktree: false,
+            cwd: None,
+            layout: OrchestrateLayout::Auto,
+            wait: true,
+            timeout: None,
+            no_wait: false,
+            timeout_override_ms: None,
+            task_file: None,
+            json: false,
+            caller_pane_id: None,
+            caller_pid: None,
+        }
+    }
+
+    #[test]
+    fn fanout_refuses_a_count_out_of_range_before_starting_anything() {
+        let (api_tx, _api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let security = Security::detached();
+        let drivers = crate::driver::DriverHub::default();
+        let next_id = NEXT_RUN_ID.load(Ordering::Relaxed);
+        for count in [0, MAX_FANOUT_WORKERS + 1, u32::MAX] {
+            let response = fanout(
+                "cli:fanout".into(),
+                fanout_with_count(count),
+                &api_tx,
+                &drivers,
+                &security,
+            );
+            let error: crate::api::schema::ErrorResponse = serde_json::from_str(&response).unwrap();
+            assert_eq!(error.error.code, "orchestrate_invalid_plan", "{count}");
+            assert!(
+                error
+                    .error
+                    .message
+                    .contains(&format!("1 to {MAX_FANOUT_WORKERS}")),
+                "{}",
+                error.error.message
+            );
+        }
+        // Nothing was started: a refused fan-out takes not even a run id.
+        assert_eq!(NEXT_RUN_ID.load(Ordering::Relaxed), next_id);
+    }
+
+    #[test]
+    fn a_run_that_ends_takes_its_budget_with_it() {
+        let run = |id: &str| OrchestrateRun {
+            run_id: id.into(),
+            team: None,
+            layout: OrchestrateLayout::Auto,
+            status: OrchestrateStatus::Running,
+            created_at: 0,
+            workers: vec![],
+            report: None,
+        };
+        let finished = "budget-forget-finished".to_owned();
+        let stopped = "budget-forget-stopped".to_owned();
+        {
+            let mut runs = RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            runs.insert(finished.clone(), run(&finished));
+            runs.insert(stopped.clone(), run(&stopped));
+        }
+        for (id, pane, terminal) in [(&finished, "w1:p1", "t1"), (&stopped, "w1:p2", "t2")] {
+            budget::register(
+                id,
+                BudgetKind::Run,
+                Some(id.clone()),
+                [(pane.to_owned(), terminal.to_owned())],
+                Usd::parse("1").unwrap(),
+            );
+            assert_eq!(budget::task_for_pane(pane).as_deref(), Some(id.as_str()));
+        }
+        // A finished run's panes are the user's now: nothing in them charges it.
+        with_run(&finished, |run| run.status = OrchestrateStatus::Done);
+        assert!(budget::spent(&finished).is_none());
+        assert!(budget::task_for_pane("w1:p1").is_none());
+        // A budget breach ends the run the same way, whatever it set its status to.
+        mark_budget_exceeded(&stopped);
+        assert_eq!(
+            run_status(&stopped),
+            Some(OrchestrateStatus::BudgetExceeded)
+        );
+        assert!(budget::spent(&stopped).is_none());
+        assert!(budget::task_for_pane("w1:p2").is_none());
+        RUNS.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&finished);
+        RUNS.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&stopped);
     }
 
     #[test]

@@ -284,7 +284,7 @@ cli_params! {
     /// prompt, named `fan-<run>-1..N`, driven by the same machinery as `orchestrate.run`.
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct FanoutParams => FanoutProjection {
-        /// Workers to start; at least one.
+        /// Workers to start; from 1 to 32 (`orchestrate_invalid_plan` outside that).
         pub count: u32 => Field::new(0).input(count()),
         /// The prompt every worker receives, after a short preamble that tells each
         /// worker its index and how `orbix task claim` and `orbix reserve` divide the work.
