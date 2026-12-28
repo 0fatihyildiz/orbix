@@ -3071,7 +3071,7 @@
               ]
             },
             "count": {
-              "description": "Workers to start; at least one.",
+              "description": "Workers to start; from 1 to 32 (`orchestrate_invalid_plan` outside that).",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
