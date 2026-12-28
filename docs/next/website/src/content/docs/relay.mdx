@@ -19,7 +19,7 @@ orbix relay revoke <ID>                # forget a phone so its key opens nothing
 - **Interrupt** an agent.
 - **See the fleet**: every machine, its workspaces, each agent's kind, name, and state, with the blocked ones first and their dialog excerpt, and every active orchestrate run plus the most recent finished ones (`orchestrate.list`). The page updates over a stream as agents change state.
 
-That is the whole vocabulary. The relay runs a phone's request as the user through the local socket API, journaled as the `relay` actor with the device that asked, so `orbix audit list` shows who approved what from where. Nothing else can be asked of a relay: no keys, no prompts, no panes.
+That is the whole vocabulary. The relay runs a phone's request as the user through the local socket API, journaled as the `relay` actor with the device that asked, so `orbix audit list` shows who approved what from where. The server believes that label only on a connection from the relay process itself (the kernel names the socket's peer as this program running `relay serve` or `relay link`); a request from anything else that carries the relay's envelope fields is journaled as who it is. On Windows, where the peer cannot be named, the relay's commands are journaled as the user. Nothing else can be asked of a relay: no keys, no prompts, no panes.
 
 ## Pairing
 

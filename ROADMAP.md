@@ -48,26 +48,32 @@ These are on `master` and ship with the next release; preview builds already car
 - **isolation profiles and repo trust** — every launch carries a level (`--isolation inherit|none|worktree|agent-sandbox|container|microvm`, also on `orchestrate run` workers and `orbix fanout`), a host that cannot provide a level refuses with `isolation_unavailable`, an untrusted repository forces its required level (`orbix repo trust|untrust`), a restored agent resumes at its saved level or not at all, and `orbix pane resume` refuses an isolated pane. Limits: Orbix sandboxes nothing itself — `worktree` is a checkout, `agent-sandbox` is the vendor's sandbox: [isolation](docs/next/website/src/content/docs/isolation.mdx)
 - **container and microVM profiles** — `[isolation.container]` wraps a launch in `docker`/`podman` with labels, a mounted repository, and no network by default; `[isolation.microvm]` hands the same arguments to a launcher; a pane close, `orchestrate stop`, a budget stop, or a restart's garbage pass removes the container and journals it. Limits: `docker` or `podman` must be installed and answering, a microVM needs a launcher you supply, and a structured driver cannot run inside a profile: [isolation](docs/next/website/src/content/docs/isolation.mdx)
 - **pull request flow** — `orbix pr create|checks|diff|route|merge|owner|assign` reaches GitHub only through the user's own `gh` login, sends a branch's diff and its red checks to the agent that owns the branch as fenced web content (never into a blocked agent), and merges once green with the owner settled. Limits: GitHub only, through `gh`; without it every command answers `pr_provider_unavailable`; it hosts nothing and stores no token: [pull requests](docs/next/website/src/content/docs/pull-requests.mdx)
+- **relay and mobile approvals** — `orbix relay serve|pair|link|status|revoke` is a self-hosted relay: a phone opens a one-use pairing link, holds one key and no Orbix credential, sees every machine's agents with the blocked ones first and the active and recent runs (`orchestrate.list`), and answers, declines, or interrupts over end-to-end encrypted envelopes; every answer is journaled as the `relay` actor with the device. Limits: the relay is the user on its host, so the encryption protects the path and the phone, not the host; plain HTTP uses the page's own cryptography and still wants a TLS reverse proxy on a LAN or a VPN across the internet; the `relay` journal label is believed only from the relay process on platforms that can name a socket's peer (Windows journals it as the user); a run history is the active runs plus the newest 200 finished ones, in memory for the server's lifetime: [relay and mobile approvals](docs/next/website/src/content/docs/relay.mdx)
 
 ## in progress
 
 None of this is released. Names and shapes may change before they ship.
 
-Nothing at the moment; the next items are listed under *next (wave 2)* below.
+Nothing at the moment.
 
-## next (wave 2)
+## next: hardening
 
-Sizes: **S** small, **M** medium, **L** large. Order is the intended order; items with no dependency on another item can land in parallel.
+Everything the second wave planned has shipped, so no feature work is queued: what follows is hardening of what exists, and every item below is a limit the *shipped* list states. Sizes: **S** small, **M** medium, **L** large. Order is the intended order; items with no dependency on another item can land in parallel.
 
 | item | what it gives you | done when | size |
 | --- | --- | --- | --- |
-| web dashboard and mobile approvals | a self-hosted end-to-end encrypted relay for a fleet view and approve/decline from a phone | a phone approves a blocked agent with no agent credentials on the device | L |
+| Windows driver bridge | the structured driver tier on Windows, where there is no bridge today and every agent runs over the terminal | an ACP agent starts with `--driver acp` on Windows and answers prompts and approvals over the bridge | L |
+| relay with TLS of its own | WebCrypto and a page that cannot be replaced on the wire without a reverse proxy in front | `orbix relay serve` terminates TLS from a certificate the user gives it | M |
+| export without `curl` | OTLP/JSON export on a host that has no `curl` on the server's `PATH` | `orbix otel status` reports `enabled: true` without `curl` installed | S |
+| more ACP adapters and the `SubagentStop` hook | the structured driver tier and full cost capture for more agents | one more agent kind drives over ACP, and Claude Code sub-agent costs land in the ledger | M |
+| run history across restarts | `orchestrate.list` shows runs from before a server restart, not only the active ones and the newest 200 finished ones in memory | a restart keeps the newest finished runs and their reports | S |
+| a real dashboard | a fleet view on a desktop screen, built on the relay's encrypted state rather than a phone page | a browser on a laptop shows the same fleet the phone does, over the same pairing | M |
 
 ## non-goals
 
 - **no sandboxing of agents.** Orbix owns terminals, not processes. A worktree is not a sandbox, and Orbix does not pretend it is. Isolation comes from the agent's own sandbox or from the container profiles above.
 - **no telemetry by default.** A fresh install makes no outbound calls other than checking for updates. Exporting usage data will always be something you turn on.
-- **no hosted service required.** Everything works against a local or SSH-reachable machine. A relay, when it exists, is self-hosted.
+- **no hosted service required.** Everything works against a local or SSH-reachable machine. The relay is self-hosted.
 - **no vendor lock-in.** Orbix does not wrap or replace agents, stores nothing in a proprietary format, and integrates through open protocols rather than a private one.
 - **not a wrapper around someone else's automation.** Night mode builds only from ideas you pinned, and it never commits to your primary checkout.
 - **no dates.** This roadmap has no deadlines on purpose. Items move when they are ready.
