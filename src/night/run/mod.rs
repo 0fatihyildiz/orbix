@@ -556,6 +556,16 @@ pub(crate) fn run(
             max_cost,
         );
     }
+    crate::otel::task_started(
+        &night_id,
+        "orbix.night.run",
+        [(
+            "night.id".to_owned(),
+            crate::otel::otlp::Attr::Str(night_id.clone()),
+        )]
+        .into_iter()
+        .collect(),
+    );
     let night = Night {
         dir: &dir,
         log: &log,
@@ -593,7 +603,8 @@ pub(crate) fn run(
             &format!("budget {max_cost} for the night, from the cost ledger"),
         );
     }
-    let night_done = |_status: &'static str| {
+    let night_done = |status: &'static str| {
+        crate::otel::task_ended(&night_id, status, Default::default());
         crate::ledger::budget::forget(&night_id);
         crate::night::budget_hit_clear(&night_id);
     };

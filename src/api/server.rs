@@ -807,6 +807,25 @@ fn handle_request(
     if let Method::LedgerSummary(params) = request.method {
         return super::ledger::summary(request.id, params, security);
     }
+    if matches!(&request.method, Method::OtelStatus(_)) {
+        let exporter = crate::otel::global();
+        return serde_json::to_string(&SuccessResponse {
+            id: request.id,
+            result: ResponseResult::OtelStatus {
+                status: crate::api::schema::status_with(
+                    exporter.config(),
+                    exporter.counters(),
+                    exporter.enabled(),
+                    exporter.curl_version().map(str::to_owned),
+                ),
+            },
+        })
+        .unwrap_or_else(|_| {
+            r#"{"id":"","error":{"code":"internal_error","message":"failed to encode response"}}"#
+                .to_string()
+        });
+    }
+
     if matches!(&request.method, Method::ClientShellSurfaceSet(_)) {
         return error_response_json(
             request.id,

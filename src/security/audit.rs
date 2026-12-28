@@ -99,6 +99,18 @@ pub struct RecordBody {
     pub prev_hash: String,
 }
 
+impl Actor {
+    /// `user`, `pane`, `token`, or `system`, as a label an exporter can carry.
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Pane { .. } => "pane",
+            Self::Token { .. } => "token",
+            Self::System => "system",
+        }
+    }
+}
+
 impl RecordBody {
     pub fn canonical_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
@@ -199,13 +211,35 @@ impl AuditJournal {
         let Some(path) = self.path.as_deref() else {
             return;
         };
+        // The export is opt-in; nothing is cloned for it while it is off.
+        let export = crate::otel::global().exports("audit");
+        let exported = export.then(|| (actor.clone(), params.clone()));
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Err(err) = append_locked(&mut state, path, actor, method, params, outcome, error) {
-            tracing::error!(path = %path.display(), %err, "audit journal append failed; the request was still answered");
-            state.file = None;
+        match append_locked(&mut state, path, actor, method, params, outcome, error) {
+            Ok(seq) => {
+                if let Some((actor, params)) = exported {
+                    crate::otel::audit_record(&Record {
+                        body: RecordBody {
+                            seq,
+                            ts: system_unix_ms(),
+                            actor,
+                            method: method.to_owned(),
+                            params,
+                            outcome,
+                            error: error.map(str::to_owned),
+                            prev_hash: String::new(),
+                        },
+                        hash: String::new(),
+                    });
+                }
+            }
+            Err(err) => {
+                tracing::error!(path = %path.display(), %err, "audit journal append failed; the request was still answered");
+                state.file = None;
+            }
         }
     }
 

@@ -32,6 +32,8 @@ pub fn run_server() -> io::Result<()> {
     }
 
     let loaded_config = config::Config::load();
+    // Opt-in export: off, and connecting nowhere, without `[otel] endpoint`.
+    crate::otel::init(loaded_config.config.otel.clone());
     #[cfg(windows)]
     if loaded_config.config.server.allow_unelevated_clients {
         crate::platform::allow_unelevated_clients();
@@ -140,6 +142,8 @@ fn take_startup_cwd() -> Option<PathBuf> {
 #[cfg(unix)]
 fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> {
     let loaded_config = config::Config::load();
+    // Opt-in export: off, and connecting nowhere, without `[otel] endpoint`.
+    crate::otel::init(loaded_config.config.otel.clone());
     let mut received = crate::server::handoff::receive(socket_path, token)?;
     crate::server::handoff::log_import_result(received.manifest.panes.len());
 

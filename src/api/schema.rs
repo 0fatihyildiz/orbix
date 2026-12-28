@@ -9,6 +9,7 @@ pub mod integrations;
 pub mod ledger;
 pub(crate) mod operations;
 pub mod orchestrate;
+pub mod otel;
 pub mod panes;
 pub mod plugins;
 pub mod recording;
@@ -28,6 +29,7 @@ pub use events::*;
 pub use integrations::*;
 pub use ledger::*;
 pub use orchestrate::*;
+pub use otel::*;
 pub use panes::*;
 pub use plugins::*;
 pub use recording::*;
@@ -186,6 +188,7 @@ operations::define_operations! {
     LedgerAdd(LedgerAddParams) => "ledger.add", true, false;
     LedgerList(LedgerListParams) => "ledger.list", false, false;
     LedgerSummary(LedgerSummaryParams) => "ledger.summary", false, false;
+    OtelStatus(OtelStatusParams) => "otel.status", false, false;
 }
 
 #[cfg(test)]

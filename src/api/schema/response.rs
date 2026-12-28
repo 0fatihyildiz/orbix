@@ -12,6 +12,7 @@ use super::integrations::{
 };
 use super::ledger::LedgerSummary;
 use super::orchestrate::{OrchestrateReportWorkers, OrchestrateRun, OrchestrateStatus};
+use super::otel::OtelStatus;
 use super::panes::{
     LayoutDescription, PaneEdgesResult, PaneFocusDirectionResult, PaneInfo, PaneLayoutSnapshot,
     PaneMoveResult, PaneNeighborResult, PaneProcessInfo, PaneReadResult, PaneResizeResult,
@@ -225,6 +226,9 @@ pub enum ResponseResult {
     },
     LedgerSummary {
         summary: LedgerSummary,
+    },
+    OtelStatus {
+        status: OtelStatus,
     },
     AgentSlots {
         slots: Vec<AgentSlotInfo>,

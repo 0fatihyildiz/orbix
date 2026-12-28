@@ -177,6 +177,7 @@ impl Method {
             Method::LedgerAdd(_) => audited(WRITE),
             Method::LedgerList(_) => READ,
             Method::LedgerSummary(_) => READ,
+            Method::OtelStatus(_) => READ,
         }
     }
 
@@ -322,6 +323,7 @@ mod tests {
         ("ledger.add", Grant::Write, true),
         ("ledger.list", Grant::Read, false),
         ("ledger.summary", Grant::Read, false),
+        ("otel.status", Grant::Read, false),
     ];
 
     #[test]

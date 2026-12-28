@@ -1368,11 +1368,14 @@ impl App {
                     "orchestrate methods are driven by the api server",
                 )
             }
-            Method::LedgerAdd(_) | Method::LedgerList(_) | Method::LedgerSummary(_) => {
+            Method::LedgerAdd(_)
+            | Method::LedgerList(_)
+            | Method::LedgerSummary(_)
+            | Method::OtelStatus(_) => {
                 return responses::encode_error(
                     request.id,
                     "invalid_request",
-                    "ledger methods are answered by the api server",
+                    "ledger and otel methods are answered by the api server",
                 )
             }
             Method::PopupClose(_) => {

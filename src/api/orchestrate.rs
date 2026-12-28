@@ -149,6 +149,31 @@ fn validate_plan(params: &OrchestrateRunParams) -> Result<(), ErrorBody> {
 
 fn register(params: &OrchestrateRunParams) -> String {
     let run_id = format!("r{}", NEXT_RUN_ID.fetch_add(1, Ordering::Relaxed));
+    crate::otel::task_started(
+        &run_id,
+        "orbix.orchestrate.run",
+        [
+            (
+                "run.id".to_owned(),
+                crate::otel::otlp::Attr::Str(run_id.clone()),
+            ),
+            (
+                "run.workers".to_owned(),
+                crate::otel::otlp::Attr::Int(params.workers.len() as i64),
+            ),
+            (
+                "run.max_cost_usd".to_owned(),
+                crate::otel::otlp::Attr::Str(
+                    params
+                        .max_cost
+                        .map(|cost| cost.to_decimal())
+                        .unwrap_or_else(|| "none".into()),
+                ),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
     // The budget covers the worker panes as they appear; entries in them are
     // attributed to the run from here on.
     if let Some(max_cost) = budget::effective_limit(
@@ -189,6 +214,34 @@ fn register(params: &OrchestrateRunParams) -> String {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(run_id.clone(), run);
     run_id
+}
+
+/// How a run's end reads on its span: a finished run is `ok`, one that ran
+/// out of time, failed, or spent its budget is `error`.
+fn span_status(status: OrchestrateStatus) -> &'static str {
+    match status {
+        OrchestrateStatus::Done => "ok",
+        OrchestrateStatus::TimedOut
+        | OrchestrateStatus::BudgetExceeded
+        | OrchestrateStatus::Failed => "error",
+        OrchestrateStatus::Running | OrchestrateStatus::Stopped => "unset",
+    }
+}
+
+fn run_attributes(
+    status: OrchestrateStatus,
+) -> std::collections::BTreeMap<String, crate::otel::otlp::Attr> {
+    [(
+        "run.status".to_owned(),
+        crate::otel::otlp::Attr::Str(
+            serde_json::to_value(status)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default(),
+        ),
+    )]
+    .into_iter()
+    .collect()
 }
 
 /// Marks a run as stopped by its budget: only a running run changes, so a run
@@ -463,6 +516,7 @@ fn execute(
     let Some((status, workers)) = report else {
         return run_not_found(request_id, run_id);
     };
+    crate::otel::task_ended(run_id, span_status(status), run_attributes(status));
     encode_success(
         request_id.to_owned(),
         ResponseResult::OrchestrateReport {
@@ -959,6 +1013,7 @@ pub(crate) fn stop(
         run.status
     })
     .unwrap_or(run.status);
+    crate::otel::task_ended(&target.run_id, "unset", run_attributes(status));
     encode_success(
         request_id,
         ResponseResult::OrchestrateStopped {

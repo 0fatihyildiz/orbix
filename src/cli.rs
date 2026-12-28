@@ -32,6 +32,7 @@ mod mcp;
 pub(crate) mod night;
 pub(crate) mod notification;
 pub(crate) mod orchestrate;
+pub(crate) mod otel;
 pub(crate) mod pane;
 pub(crate) mod plugin;
 pub(crate) mod projection;
@@ -157,6 +158,7 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "api" => api::run_api_command(&args[2..])?,
         "audit" => audit::run_audit_command(&args[2..])?,
         "ledger" => ledger::run_ledger_command(&args[2..])?,
+        "otel" => otel::run_otel_command(&args[2..])?,
         "token" => token::run_token_command(&args[2..])?,
         "record" => record::run_record_command(&args[2..])?,
         "status" => status::run_status_command(&args[2..])?,
@@ -203,6 +205,7 @@ fn api_group(name: &str) -> Option<clap::Command> {
         "token" => token::command(),
         "record" => record::command(),
         "ledger" => ledger::command(),
+        "otel" => otel::command(),
         _ => return None,
     })
 }

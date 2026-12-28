@@ -38,6 +38,7 @@ mod logging;
 mod metadata_tokens;
 mod night;
 mod noninteractive_process;
+mod otel;
 mod pane;
 use ghostty_vt::pane_graphics_files;
 mod persist;

@@ -34,12 +34,10 @@ fn append_codex_paste_boundary(runtime: &crate::terminal::TerminalRuntime, text:
 
 impl App {
     pub(super) fn handle_agent_list(&mut self, id: String) -> String {
-        encode_success(
-            id,
-            ResponseResult::AgentList {
-                agents: self.collect_agent_infos(),
-            },
-        )
+        let agents = self.collect_agent_infos();
+        // The list is the natural sampling point for the active-agents metric.
+        crate::otel::agents_active(agents.len());
+        encode_success(id, ResponseResult::AgentList { agents })
     }
 
     pub(super) fn handle_agent_get(&mut self, id: String, target: AgentTarget) -> String {

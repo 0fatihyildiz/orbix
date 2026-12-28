@@ -40,6 +40,36 @@ impl Default for OtelConfig {
 }
 
 impl OtelConfig {
+    /// Whether an endpoint is configured; export is off without one.
+    pub fn enabled(&self) -> bool {
+        self.endpoint
+            .as_deref()
+            .is_some_and(|endpoint| !endpoint.trim().is_empty())
+    }
+
+    /// Whether `signal` (`ledger`, `audit`, `tasks`) is exported.
+    pub fn exports(&self, signal: &str) -> bool {
+        self.enabled() && self.export.iter().any(|s| s == signal)
+    }
+
+    /// The base URL of the receiver, without a trailing slash.
+    pub(crate) fn endpoint(&self) -> &str {
+        self.endpoint
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .trim_end_matches('/')
+    }
+
+    /// `service.name`, defaulting to `orbix`.
+    pub fn service_name_or_default(&self) -> &str {
+        self.service_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("orbix")
+    }
+
     /// What is wrong with the `[otel]` table, if anything.
     pub fn diagnostics(&self) -> Vec<String> {
         let mut problems = Vec::new();
@@ -80,5 +110,56 @@ impl OtelConfig {
             }
         }
         problems
+    }
+
+    /// Whether the table is well enough formed to export: an endpoint, the one
+    /// protocol, and a name with no control characters.
+    pub(crate) fn valid(&self) -> bool {
+        self.enabled()
+            && self.protocol.trim() == DEFAULT_PROTOCOL
+            && (self.endpoint().starts_with("https://") || self.endpoint().starts_with("http://"))
+            && !self.service_name_or_default().chars().any(char::is_control)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_is_off_until_an_endpoint_is_set() {
+        let config = OtelConfig::default();
+        assert!(!config.enabled());
+        assert!(!config.exports("ledger"));
+        assert!(!config.valid());
+        assert_eq!(config.diagnostics(), Vec::<String>::new());
+        assert_eq!(config.service_name_or_default(), "orbix");
+        let config: OtelConfig = toml::from_str(
+            "endpoint = \"https://otel.example:4318/\"\nservice_name = \"box\"\nexport = [\"tasks\"]\nheaders = { authorization = \"Bearer x\" }\n",
+        )
+        .unwrap();
+        assert!(config.enabled());
+        assert!(config.valid());
+        assert_eq!(config.endpoint(), "https://otel.example:4318");
+        assert_eq!(config.service_name_or_default(), "box");
+        assert!(config.exports("tasks"));
+        assert!(!config.exports("ledger"));
+        assert_eq!(config.diagnostics(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn diagnostics_name_the_bad_values() {
+        let config: OtelConfig = toml::from_str(
+            "endpoint = \"otel.example\"\nprotocol = \"grpc\"\nexport = [\"ledger\", \"prom\"]\n",
+        )
+        .unwrap();
+        let problems = config.diagnostics();
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert!(!config.valid());
+        let plain: OtelConfig =
+            toml::from_str("endpoint = \"http://collector.lan:4318\"\n").unwrap();
+        assert!(plain.diagnostics().iter().any(|p| p.contains("clear text")));
+        let local: OtelConfig = toml::from_str("endpoint = \"http://127.0.0.1:4318\"\n").unwrap();
+        assert!(local.diagnostics().is_empty());
     }
 }

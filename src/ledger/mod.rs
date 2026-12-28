@@ -44,6 +44,16 @@ pub enum Source {
     Manual,
 }
 
+impl Source {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hook => "hook",
+            Self::Driver => "driver",
+            Self::Manual => "manual",
+        }
+    }
+}
+
 /// US dollars, exact to a micro-dollar. Serialized as a decimal string with at
 /// most six fraction digits (`"0.42"`, `"12"`, `"1.5"`); deserialized from such a
 /// string or a JSON number.

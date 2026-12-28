@@ -139,6 +139,7 @@ impl Method {
             Self::LedgerAdd(_) => ("Record a cost for an agent that reports nothing; charges any budget the pane or task belongs to.", "ledger_added", &["invalid_cost", "ledger_unavailable"]),
             Self::LedgerList(_) => ("List cost ledger entries, filtered by task, pane, kind, model, and date.", "ledger_list", &["invalid_since", "ledger_unreadable"]),
             Self::LedgerSummary(_) => ("Total cost, tokens, and entry counts by task, kind, model, day, or pane.", "ledger_summary", &["invalid_since", "ledger_unreadable"]),
+            Self::OtelStatus(_) => ("Report the OpenTelemetry export configuration, headers redacted, and the exporter's counters.", "otel_status", &[]),
             Self::OrchestrateRun(_) => ("Start every worker of a JSON plan, each in its own worktree, and collect a report.", "orchestrate_run", &["orchestrate_invalid_plan", "orchestrate_plan_invalid", "orchestrate_spawn_failed"]),
             Self::OrchestrateStatus(_) => ("Report an orchestration run and its workers.", "orchestrate_run", &["orchestrate_run_not_found"]),
             Self::OrchestrateStop(_) => ("Stop a run and close the panes it created.", "orchestrate_stopped", &["orchestrate_run_not_found"]),

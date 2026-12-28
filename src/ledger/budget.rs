@@ -215,6 +215,11 @@ pub(crate) fn record(ledger: &Ledger, audit: &AuditJournal, mut draft: Draft) ->
             None,
         );
     }
+    // Export is opt-in and non-blocking; a disabled exporter drops these at once.
+    crate::otel::ledger_entry(&entry);
+    for breach in &breaches {
+        crate::otel::budget_breach(breach.task.as_deref().or(Some(breach.id.as_str())));
+    }
     Some(Recorded { entry, breaches })
 }
 
