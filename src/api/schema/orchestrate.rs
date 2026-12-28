@@ -283,6 +283,11 @@ cli_params! {
         #[serde(default)]
         pub driver: crate::driver::DriverPreference => Field::new(crate::driver::DriverPreference::Auto)
             .input(crate::cli::agent::bindings::driver()),
+        /// Isolation every worker runs with, as `agent spawn --isolation`; `inherit`
+        /// takes the repository's required level, `none` for a trusted one.
+        #[serde(default)]
+        pub isolation: super::IsolationRequest => Field::new(super::IsolationRequest::Inherit)
+            .input(super::isolation_input()),
         /// Most the workers may spend in total, from the cost ledger, before the
         /// run is stopped as `budget_exceeded`; as `orchestrate run --max-cost`.
         #[serde(default, skip_serializing_if = "Option::is_none")]

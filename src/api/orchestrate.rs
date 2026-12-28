@@ -309,7 +309,7 @@ pub(crate) fn fanout(
             model: params.model.clone(),
             cwd: params.cwd.clone(),
             args: Vec::new(),
-            isolation: IsolationRequest::Inherit,
+            isolation: params.isolation,
             worktree: worktree.clone(),
             task: fanout_task(&run_id, index, params.count, &params.prompt),
         })

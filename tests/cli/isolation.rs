@@ -1023,3 +1023,78 @@ fn a_worktree_isolated_spawn_whose_start_fails_removes_the_worktree() {
     assert!(listed["result"]["agents"].as_array().unwrap().is_empty());
     fixture.cleanup(Some(orbix));
 }
+
+#[test]
+fn fanout_runs_every_worker_at_the_requested_isolation() {
+    let (fixture, repo) = Fixture::new("fanout-isolation");
+    let orbix = start_server(&fixture, &worktree_config(&fixture.base));
+    // Fan-out takes the caller's working directory for the list of workers.
+    let run = run_cli_json_in_dir(
+        &fixture.socket_path,
+        &[
+            "fanout",
+            "--count",
+            "2",
+            "--prompt",
+            "sum it up",
+            "--kind",
+            "pi",
+            "--isolation",
+            "worktree",
+            "--no-wait",
+        ],
+        &repo,
+    );
+    assert_eq!(run["result"]["type"], "orchestrate_run", "{run}");
+    assert!(
+        wait_until(Duration::from_secs(60), Duration::from_millis(100), || {
+            let status = run_cli_json(&fixture.socket_path, &["orchestrate", "status", "r1"]);
+            let workers = status["result"]["run"]["workers"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            workers.len() == 2
+                && workers.iter().all(|worker| {
+                    worker["isolation"]["level"] == "worktree"
+                        && worker["worktree_path"]
+                            .as_str()
+                            .is_some_and(|p| !p.is_empty())
+                })
+        }),
+        "both workers run in their own checkout at isolation worktree"
+    );
+    run_cli_json(&fixture.socket_path, &["orchestrate", "stop", "r1"]);
+
+    // An untrusted repository still forces its level on every fan-out worker.
+    let untrusted =
+        run_cli_json_in_dir(&fixture.socket_path, &["repo", "untrust", "--json"], &repo);
+    assert_eq!(untrusted["result"]["type"], "repo_untrust", "{untrusted}");
+    let report = run_cli_json_in_dir(
+        &fixture.socket_path,
+        &[
+            "fanout",
+            "--count",
+            "1",
+            "--prompt",
+            "sum it up",
+            "--kind",
+            "pi",
+            "--isolation",
+            "none",
+            "--timeout",
+            "30000",
+        ],
+        &repo,
+    );
+    assert_ne!(
+        report["result"]["status"], "done",
+        "nothing runs below the required level: {report}"
+    );
+    let workers = report["result"]["workers"].as_object().unwrap();
+    assert_eq!(
+        workers["fan-r2-1"]["error"]["code"], "isolation_required",
+        "{report}"
+    );
+    assert_eq!(pane_count(&fixture.socket_path), 1, "no worker pane stayed");
+    fixture.cleanup(Some(orbix));
+}
