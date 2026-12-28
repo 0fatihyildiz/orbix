@@ -606,6 +606,26 @@ These are coordination hints inside the OS-user boundary, not locks: an agent th
 
 `orbix fanout` starts N workers on one prompt as one run: workers are named `fan-<run>-1..N` (`fan-r1-2`), every one gets the same prompt after a short preamble that names its index and tells it to divide the work with `orbix task claim` and `orbix reserve`, and the run is an ordinary orchestrate run — `orchestrate status <run>` reports it, `orchestrate stop <run>` closes exactly its workers, `--worktree` gives each worker its own checkout under the `[worktrees] max_per_repo` cap, and `--no-wait`/`--timeout` work as for `orchestrate run`. `--kind` defaults to `pi`. `--task-file PLAN.json` (a JSON array, or `{"tasks": [...]}` of `{title, notes?, priority?}`) adds each task with `task add` before the workers start; a file that cannot be read answers `fanout_task_file_invalid` (exit 1) and starts nothing. `--count` must be at least 1 (usage error, exit 2). JSON is the only output format; `--json` is accepted and redundant.
 
+## Pull requests
+
+`orbix pr` works with GitHub through your own `gh` login and sends what an agent needs to the agent that owns the branch. Every command acts on the repository of the working directory and, without `--branch`, on the checkout's current branch. `gh auth status` runs first; when it fails the command answers `pr_provider_unavailable` with the remedy and nothing else happens. See [Pull requests](/docs/pull-requests/) for the ownership rules and the fence.
+
+```bash
+orbix pr create [--title TEXT] [--body-file FILE] [--draft] [--base BRANCH] [--branch NAME] [--json]
+orbix pr list [--branch NAME] [--author LOGIN] [--limit N] [--json]
+orbix pr view [--branch NAME] [--json]
+orbix pr diff [--branch NAME] [--to AGENT | --team TEAM] [--max-bytes N] [--json]
+orbix pr checks [--branch NAME] [--watch] [--timeout DURATION] [--json]
+orbix pr route [--branch NAME] [--json]
+orbix pr merge [--branch NAME] [--squash | --merge | --rebase] [--auto] [--delete-branch] [--json]
+orbix pr owner [--branch NAME] [--json]
+orbix pr assign <branch> <agent> [--json]
+```
+
+`pr create` runs `gh pr create --head <branch>` and refuses with `pr_no_commits` when the branch has no commit ahead of `--base` (`[pr] base`, else the repository default); prompts are disabled, so push first or pass `--branch`. `pr list` lists the open pull requests (`--head`, `--author`, `--limit`, default 30) and `pr view` describes one; both answer `pr_list` and `pr_view` with a `PrInfo` (`number`, `title`, `author`, `url`, `head`, `base`, `state`, `is_draft`, `head_sha?`, `additions?`, `deletions?`, `changed_files?`) whose text is bounded and stripped of control characters. `pr diff` submits the diff to the owner, to `--to`, or to every live member of `--team` through `agent send --mode queue` and answers `pr_diff_sent` (`owner`, `delivered[]` of `{agent, pane_id, message_id, delivery, bytes}`, `bytes`, `total_bytes`, `truncated`, `diff_path`); cut at `--max-bytes` or `[pr] diff_max_bytes`, the message points at the full diff saved at `<state_dir>/pr/<number>.diff` (mode `0600`). `pr checks` answers `pr_checks` (`checks[]` of `{name, state, bucket, workflow?, link}`, the worst `bucket`, `failing[]`), and with `--watch` polls every `[pr] checks_poll` until no check is pending (`pr_checks_timeout` after `--timeout` or `[pr] checks_timeout`) and routes the failures like `pr route`, which answers `pr_routed` (`failing[]`, `delivered[]`; both empty when nothing failed). `pr merge` answers `pr_merged` and refuses with `pr_checks_not_green` while a check fails or is pending unless `--auto` is given, and with `pr_owner_busy` while the owner of the branch is working or blocked. `pr owner` answers `pr_owner` (`branch`, `source` `assigned|worktree|team`, `agent`, `pane_id`, `team`, `members[]`, `worktree?`) and `pr assign` records the owner per repository in `<state_dir>/pr/owners.json` and answers `pr_assigned`; neither needs `gh`.
+
+The owner of a branch is the agent `pr assign` named while it is live, else the one agent whose pane works in a checkout of the branch, else the one team whose agents work in the repository, else nobody (`pr_owner_unknown`, nothing delivered, exit 1). Two agents in one checkout or two teams in one repository answer `ambiguous_target` (exit 3) with the `candidates[]` to pick from. Every `gh` call that fails answers `pr_not_found`, `pr_timeout`, or `pr_failed` with `gh`'s stderr quoted. `create`, `diff`, `route`, `merge`, and `assign` print the JSON envelope (`--json` is accepted and redundant); `list`, `view`, `checks`, and `owner` print columns or `key: value` lines and the envelope with `--json`.
+
 ## Recording
 
 Record a pane as an [asciinema v2 cast](https://docs.asciinema.org/manual/asciicast/v2/) that `asciinema play` and any asciicast player can replay:

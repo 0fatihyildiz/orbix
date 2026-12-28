@@ -162,6 +162,21 @@ reservation_ttl = "24h"
 
 `reservation_ttl` 是不带 `--ttl` 时 `orbix reserve` 保留路径的时长，取值为 `"30m"`、`"24h"`、`"7d"` 之类的时长字符串；`"0"` 表示永不过期。预留也会在被释放、持有者的窗格关闭或其智能体被释放时结束。无法解析的值会作为配置诊断报告，并使用默认值。该键也列在[配置参考](/docs/zh-cn/config-reference)中。
 
+## 拉取请求
+
+`orbix pr` 通过你自己的 GitHub CLI 登录访问 GitHub，Orbix 本身不保存任何令牌。`[pr]` 表决定它的各项上限。
+
+```toml
+[pr]
+provider = "gh"
+base = "main"
+diff_max_bytes = 262144
+checks_poll = "15s"
+checks_timeout = "20m"
+```
+
+`provider` 为 `gh`，这是唯一的提供方；其他值会作为配置诊断报告，并继续使用 `gh`。`base` 是省略 `--base` 时 `pr create` 所针对的分支；未设置时使用仓库的默认分支。`diff_max_bytes` 是 `pr diff` 提交给所属智能体的差异上限，超出的部分通过保存于 `<state_dir>/pr/<number>.diff`（权限 `0600`）的完整差异来指引。`checks_poll` 是 `pr checks --watch` 两次 `gh pr checks` 调用之间的等待时间，`checks_timeout` 是最长等待时间（`0` 表示不限）；两者都是带单一单位（如 `15s`、`1m`、`20m`）的时长，无法解析的值会作为诊断报告并使用默认值。每次 `gh` 调用都在干净的环境中运行，只传递 `HOME`、`PATH`、区域与用户变量以及 `GH_*`（因此 `GH_TOKEN` 有效，`GITHUB_TOKEN` 无效：请改名为 `GH_TOKEN`），绝不传递 Orbix 自己的套接字或窗格变量。这些键也列在[配置参考](/docs/zh-cn/config-reference)中。参见[拉取请求](/docs/zh-cn/pull-requests/)。
+
 ## 远程连接
 
 远程连接默认使用临时保活设置，并在支持时复用连接，以管理 SSH 连接。

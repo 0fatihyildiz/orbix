@@ -564,6 +564,26 @@ orbix reserve release <FILE>... [--json] | --all
 
 `orbix fanout` 在一个提示词上启动 N 个工作者，作为一次运行：工作者命名为 `fan-<run>-1..N`（如 `fan-r1-2`），每个都收到相同的提示词，前面带一段简短前言，说明它的序号，并告诉它用 `orbix task claim` 和 `orbix reserve` 分工；这次运行就是普通的 orchestrate 运行——`orchestrate status <run>` 报告它，`orchestrate stop <run>` 只关闭它的工作者，`--worktree` 在 `[worktrees] max_per_repo` 上限内给每个工作者自己的检出，`--no-wait`/`--timeout` 的用法与 `orchestrate run` 相同。`--kind` 默认为 `pi`。`--task-file PLAN.json`（JSON 数组，或 `{"tasks": [...]}`，元素为 `{title, notes?, priority?}`）会在工作者启动前用 `task add` 添加每个任务；文件无法读取时返回 `fanout_task_file_invalid`（退出 1）且不启动任何东西。`--count` 至少为 1（用法错误，退出 2）。JSON 是唯一的输出格式；`--json` 被接受但多余。
 
+## 拉取请求
+
+`orbix pr` 通过你自己的 `gh` 登录与 GitHub 交互，并把智能体需要的内容发送给拥有该分支的智能体。每条命令都作用于工作目录所在的仓库，未指定 `--branch` 时作用于检出的当前分支。首先会运行 `gh auth status`；失败时命令返回 `pr_provider_unavailable` 及其对治办法，其他什么都不做。所有权规则与围栏请参见[拉取请求](/docs/zh-cn/pull-requests/)。
+
+```bash
+orbix pr create [--title TEXT] [--body-file FILE] [--draft] [--base BRANCH] [--branch NAME] [--json]
+orbix pr list [--branch NAME] [--author LOGIN] [--limit N] [--json]
+orbix pr view [--branch NAME] [--json]
+orbix pr diff [--branch NAME] [--to AGENT | --team TEAM] [--max-bytes N] [--json]
+orbix pr checks [--branch NAME] [--watch] [--timeout DURATION] [--json]
+orbix pr route [--branch NAME] [--json]
+orbix pr merge [--branch NAME] [--squash | --merge | --rebase] [--auto] [--delete-branch] [--json]
+orbix pr owner [--branch NAME] [--json]
+orbix pr assign <branch> <agent> [--json]
+```
+
+`pr create` 运行 `gh pr create --head <branch>`，当分支没有领先于 `--base`（`[pr] base`，否则为仓库默认分支）的提交时以 `pr_no_commits` 拒绝；提示已禁用，请先推送或传入 `--branch`。`pr list` 列出打开的拉取请求（`--head`、`--author`、`--limit`，默认 30），`pr view` 描述一个；两者分别返回带有 `PrInfo`（`number`、`title`、`author`、`url`、`head`、`base`、`state`、`is_draft`、`head_sha?`、`additions?`、`deletions?`、`changed_files?`）的 `pr_list` 与 `pr_view`，其中的文本都有大小上限并去除了控制字符。`pr diff` 通过 `agent send --mode queue` 把差异提交给所有者、`--to` 或 `--team` 的每个在线成员，返回 `pr_diff_sent`（`owner`、由 `{agent, pane_id, message_id, delivery, bytes}` 组成的 `delivered[]`、`bytes`、`total_bytes`、`truncated`、`diff_path`）；按 `--max-bytes` 或 `[pr] diff_max_bytes` 截断时，消息会指向保存于 `<state_dir>/pr/<number>.diff`（权限 `0600`）的完整差异。`pr checks` 返回 `pr_checks`（由 `{name, state, bucket, workflow?, link}` 组成的 `checks[]`、最差的 `bucket`、`failing[]`），带 `--watch` 时每隔 `[pr] checks_poll` 轮询直到没有检查处于等待中（超过 `--timeout` 或 `[pr] checks_timeout` 后为 `pr_checks_timeout`），并像 `pr route` 那样路由失败项；`pr route` 返回 `pr_routed`（`failing[]`、`delivered[]`，没有失败时两者均为空）。`pr merge` 返回 `pr_merged`，在有检查失败或等待中且未给出 `--auto` 时以 `pr_checks_not_green` 拒绝，在分支的所有者正在工作或被阻塞时以 `pr_owner_busy` 拒绝。`pr owner` 返回 `pr_owner`（`branch`、`assigned|worktree|team` 之一的 `source`、`agent`、`pane_id`、`team`、`members[]`、`worktree?`），`pr assign` 按仓库把所有者记录到 `<state_dir>/pr/owners.json` 并返回 `pr_assigned`；两者都不需要 `gh`。
+
+分支的所有者是：`pr assign` 指定且在线的智能体；否则是在该分支的某个检出中工作的唯一智能体；否则是在该仓库中工作的唯一团队；否则没有人（`pr_owner_unknown`，不投递任何内容，退出码 1）。一个检出中有两个智能体，或一个仓库中有两个团队时，返回 `ambiguous_target`（退出码 3）及供选择的 `candidates[]`。失败的 `gh` 调用会以 `pr_not_found`、`pr_timeout` 或 `pr_failed` 返回，并引用 `gh` 的 stderr。`create`、`diff`、`route`、`merge` 和 `assign` 输出 JSON 信封（`--json` 可接受但多余）；`list`、`view`、`checks` 和 `owner` 输出列或 `key: value` 行，带 `--json` 时输出信封。
+
 ## 录制
 
 把窗格录制为 [asciinema v2 cast](https://docs.asciinema.org/manual/asciicast/v2/)，可用 `asciinema play` 或任何 asciicast 播放器回放:

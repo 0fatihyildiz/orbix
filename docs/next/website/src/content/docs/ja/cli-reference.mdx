@@ -564,6 +564,26 @@ orbix reserve release <FILE>... [--json] | --all
 
 `orbix fanout` は 1 つのプロンプトで N 人のワーカーを 1 回の実行として起動します。ワーカーは `fan-<run>-1..N`（例: `fan-r1-2`）と名付けられ、全員が同じプロンプトを、自分の番号と `orbix task claim` と `orbix reserve` で作業を分ける方法を伝える短い前置きの後に受け取ります。この実行は通常の orchestrate 実行です。`orchestrate status <run>` が報告し、`orchestrate stop <run>` はそのワーカーだけを閉じ、`--worktree` は `[worktrees] max_per_repo` の上限内で各ワーカーに独自のチェックアウトを与え、`--no-wait`/`--timeout` は `orchestrate run` と同じです。`--kind` の既定は `pi` です。`--task-file PLAN.json`（JSON 配列、または `{title, notes?, priority?}` の `{"tasks": [...]}`）はワーカーが起動する前に各タスクを `task add` で追加します。ファイルを読めない場合は `fanout_task_file_invalid`（終了コード 1）を返し、何も起動しません。`--count` は 1 以上である必要があります（使用法エラー、終了コード 2）。JSON が唯一の出力形式で、`--json` は受け付けられますが冗長です。
 
+## プルリクエスト
+
+`orbix pr` は自分の `gh` ログインを通じて GitHub とやり取りし、エージェントに必要なものをブランチを所有するエージェントに送ります。各コマンドは作業ディレクトリのリポジトリを対象とし、`--branch` がなければチェックアウトの現在ブランチを対象にします。最初に `gh auth status` が実行され、失敗するとコマンドは `pr_provider_unavailable` とその対処を返し、他には何も起こりません。所有ルールとフェンスについては[プルリクエスト](/docs/ja/pull-requests/)を参照してください。
+
+```bash
+orbix pr create [--title TEXT] [--body-file FILE] [--draft] [--base BRANCH] [--branch NAME] [--json]
+orbix pr list [--branch NAME] [--author LOGIN] [--limit N] [--json]
+orbix pr view [--branch NAME] [--json]
+orbix pr diff [--branch NAME] [--to AGENT | --team TEAM] [--max-bytes N] [--json]
+orbix pr checks [--branch NAME] [--watch] [--timeout DURATION] [--json]
+orbix pr route [--branch NAME] [--json]
+orbix pr merge [--branch NAME] [--squash | --merge | --rebase] [--auto] [--delete-branch] [--json]
+orbix pr owner [--branch NAME] [--json]
+orbix pr assign <branch> <agent> [--json]
+```
+
+`pr create` は `gh pr create --head <branch>` を実行し、ブランチに `--base`（`[pr] base`、なければリポジトリの既定）より先のコミットがない場合 `pr_no_commits` で拒否します。プロンプトは無効なので、先にプッシュするか `--branch` を指定してください。`pr list` はオープンなプルリクエストを列挙し（`--head`、`--author`、`--limit`、既定 30）、`pr view` は 1 件を示します。どちらも `PrInfo`（`number`、`title`、`author`、`url`、`head`、`base`、`state`、`is_draft`、`head_sha?`、`additions?`、`deletions?`、`changed_files?`）を含む `pr_list` と `pr_view` を返し、テキストはサイズ上限と制御文字の除去が適用されます。`pr diff` は差分を `agent send --mode queue` で所有者、`--to`、または `--team` の全メンバーに送り、`pr_diff_sent`（`owner`、`{agent, pane_id, message_id, delivery, bytes}` の `delivered[]`、`bytes`、`total_bytes`、`truncated`、`diff_path`）を返します。`--max-bytes` または `[pr] diff_max_bytes` で切り詰められた場合、メッセージは `<state_dir>/pr/<number>.diff`（モード `0600`）に保存された完全な差分を指します。`pr checks` は `pr_checks`（`{name, state, bucket, workflow?, link}` の `checks[]`、最も悪い `bucket`、`failing[]`）を返し、`--watch` では保留中のチェックがなくなるまで `[pr] checks_poll` ごとにポーリングし（`--timeout` または `[pr] checks_timeout` を過ぎると `pr_checks_timeout`）、失敗を `pr route` と同じ方法でルーティングします。`pr route` は `pr_routed`（`failing[]`、`delivered[]`。失敗がなければ両方空）を返します。`pr merge` は `pr_merged` を返し、チェックが失敗中か保留中で `--auto` がなければ `pr_checks_not_green` で、ブランチの所有者が作業中またはブロック中なら `pr_owner_busy` で拒否します。`pr owner` は `pr_owner`（`branch`、`assigned|worktree|team` のいずれかの `source`、`agent`、`pane_id`、`team`、`members[]`、`worktree?`）を返し、`pr assign` はリポジトリごとの所有者を `<state_dir>/pr/owners.json` に記録して `pr_assigned` を返します。どちらも `gh` を必要としません。
+
+ブランチの所有者は、起動中の `pr assign` 指定のエージェント、なければそのブランチのチェックアウトで作業している唯一のエージェント、なければそのリポジトリで作業している唯一のチーム、なければ誰も（`pr_owner_unknown`。何も配信されず、終了コード 1）です。1 つのチェックアウトに 2 つのエージェント、または 1 つのリポジトリに 2 つのチームがある場合は `ambiguous_target`（終了コード 3）と選択用の `candidates[]` が返されます。失敗した `gh` 呼び出しは `pr_not_found`、`pr_timeout`、または `pr_failed` として `gh` の stderr を引用して返されます。`create`、`diff`、`route`、`merge`、`assign` は JSON エンベロープを出力し（`--json` は受け付けられますが冗長です）、`list`、`view`、`checks`、`owner` は列または `key: value` 行を出力し、`--json` でエンベロープを出力します。
+
 ## 録画
 
 ペインを [asciinema v2 cast](https://docs.asciinema.org/manual/asciicast/v2/) として録画し、`asciinema play` や任意の asciicast プレーヤーで再生できます:

@@ -1585,6 +1585,42 @@
       ]
     },
     {
+      "id": "pr",
+      "title": "Pull requests",
+      "keys": [
+        {
+          "key": "pr.provider",
+          "type": "string",
+          "default": "\"gh\"",
+          "description": "The only provider `orbix pr` talks to GitHub through: your own GitHub CLI, which authenticates from its own login or `GH_TOKEN`. Orbix stores no token. Another value is reported as a config diagnostic and `gh` is used."
+        },
+        {
+          "key": "pr.base",
+          "type": "string",
+          "default": "unset",
+          "description": "Base branch `orbix pr create` opens against when `--base` is not given. Unset, the repository's default branch is used."
+        },
+        {
+          "key": "pr.diff_max_bytes",
+          "type": "integer",
+          "default": "262144",
+          "description": "Most bytes of a pull request diff `orbix pr diff` submits to the agent that owns the branch (256 KiB). The rest is pointed at through the full diff saved at `<state_dir>/pr/<number>.diff` with mode `0600`."
+        },
+        {
+          "key": "pr.checks_poll",
+          "type": "string",
+          "default": "\"15s\"",
+          "description": "How long `orbix pr checks --watch` waits between two `gh pr checks` calls, as a duration with one unit such as \"15s\", \"1m\", or \"90s\". An unparsable value is reported as a config diagnostic and the default applies."
+        },
+        {
+          "key": "pr.checks_timeout",
+          "type": "string",
+          "default": "\"20m\"",
+          "description": "How long `orbix pr checks --watch` waits for the checks to finish at most, as a duration with one unit such as \"20m\" or \"1h\"; \"0\" waits forever. An unparsable value is reported as a config diagnostic and the default applies."
+        }
+      ]
+    },
+    {
       "id": "scrollback",
       "title": "Scrollback",
       "keys": [

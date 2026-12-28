@@ -162,6 +162,21 @@ reservation_ttl = "24h"
 
 `reservation_ttl` is how long `orbix reserve` keeps a path when `--ttl` is not given, as a duration such as `"30m"`, `"24h"`, or `"7d"`; `"0"` never expires. A reservation also ends when it is released, when the holder's pane closes, or when its agent is released. An unparsable value is reported as a config diagnostic and the default applies. The key is also listed in the [configuration reference](/docs/config-reference).
 
+## Pull requests
+
+`orbix pr` reaches GitHub through your own GitHub CLI login and stores no token of its own. The `[pr]` table bounds what it does.
+
+```toml
+[pr]
+provider = "gh"
+base = "main"
+diff_max_bytes = 262144
+checks_poll = "15s"
+checks_timeout = "20m"
+```
+
+`provider` is `gh`, the only provider; another value is reported as a config diagnostic and `gh` is used. `base` is the branch `pr create` opens against when `--base` is not given; unset, the repository's default branch is used. `diff_max_bytes` is how much of a diff `pr diff` submits to the owning agent; the rest is pointed at through the full diff saved under `<state_dir>/pr/<number>.diff` (mode `0600`). `checks_poll` is how long `pr checks --watch` waits between two `gh pr checks` calls and `checks_timeout` how long it waits at most (`0` waits forever); both are durations with one unit such as `15s`, `1m`, or `20m`, and an unparsable value is reported as a diagnostic with the default applied. Every `gh` call runs with a clean environment that passes only `HOME`, `PATH`, the locale and user variables, and `GH_*` (so `GH_TOKEN` works, `GITHUB_TOKEN` does not: name it `GH_TOKEN`), never Orbix's own socket or pane variables. The keys are also listed in the [configuration reference](/docs/config-reference). See [Pull requests](/docs/pull-requests/).
+
 ## Remote attach
 
 Remote attach manages its SSH connection with temporary keepalives and, where supported, connection reuse by default.
