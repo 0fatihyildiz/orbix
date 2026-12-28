@@ -326,7 +326,7 @@ orbix orchestrate status r2
 orbix orchestrate stop r2
 ```
 
-ワーカーは `fan-<run>-1..N` と名付けられ、全員が同じプロンプトを、自分の番号と、`orbix task list` と `orbix task claim` でタスクを選び、`orbix reserve` で変更するファイルを予約し、`orbix task done` で終えることを伝える短い前置きの後に受け取ります。この実行は前の節の通常の実行です。`--kind`（既定 `pi`）、`--model`、`--team`、`--cwd`、`--no-wait`、`--timeout` は同じ意味で、`--worktree` は `[worktrees] max_per_repo` の上限内で各ワーカーに独自のチェックアウトを与え、`orchestrate status` が報告し、`orchestrate stop` はそのワーカーだけを閉じます。`--task-file plan.json`（`[{title, notes?, priority?}]`）はワーカーが起動する前にタスクを追加し、取得するものがあるようにします。`--count 0` は使用法エラーです。
+ワーカーは `fan-<run>-1..N` と名付けられ、全員が同じプロンプトを、自分の番号と、`orbix task list` と `orbix task claim` でタスクを選び、`orbix reserve` で変更するファイルを予約し、`orbix task done` で終えることを伝える短い前置きの後に受け取ります。この実行は前の節の通常の実行です。`--kind`（既定 `pi`）、`--model`、`--team`、`--cwd`、`--no-wait`、`--timeout` は同じ意味で、`--worktree` は `[worktrees] max_per_repo` の上限内で各ワーカーに独自のチェックアウトを与え、`orchestrate status` が報告し、`orchestrate stop` はそのワーカーだけを閉じます。`--task-file plan.json`（`[{title, notes?, priority?}]`）はワーカーが起動する前にタスクを追加し、取得するものがあるようにします。`--count` は 1 から 32 までです。`0` は使用法エラー、33 以上は `orchestrate_invalid_plan` となり、打ち間違えた個数では何も起動しません。
 
 | コード | 意味 |
 | --- | --- |
@@ -375,4 +375,4 @@ orbix orchestrate stop r2
 
 ## レート制限での待機
 
-使用制限に達したワーカーはすぐにブロックとして報告されません。`orbix orchestrate run <plan> --park-max DURATION`（またはプランの `park_max_ms`、既定 4h）は、制限の `reset_at` まで実行を待機させ、ワーカーあたり最大 3 回までです。Claude Code v2.1.234 以降は reset 後に自分でタスクを再開するため、実行はそのターンに続きます。制限が解除された後にターンを終えたエージェントは、通常どおり確定として報告されます。実行が一度渡したタスクを再送することはありません。上限なし（`--park-max 0`）では、以前と同じくワーカーは `blocked` として報告されます。
+使用制限に達したワーカーはすぐにブロックとして報告されません。`orbix orchestrate run <plan> --park-max DURATION`（またはプランの `park_max_ms`、既定 4h）は、レート制限中のワーカーを制限の `reset_at` まで待機させ、ワーカーあたり最大 3 回までです。上限は各回の待機に適用され、実行全体ではないため、ワーカーは最大で `--park-max` の 3 倍待つことがあります。Claude Code v2.1.234 以降は reset 後に自分でタスクを再開するため、実行はそのターンに続きます。制限が解除された後にターンを終えたエージェントは、通常どおり確定として報告されます。実行が一度渡したタスクを再送することはありません。上限なし（`--park-max 0`）では、以前と同じくワーカーは `blocked` として報告されます。

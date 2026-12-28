@@ -326,7 +326,7 @@ orbix orchestrate status r2
 orbix orchestrate stop r2
 ```
 
-工作者命名为 `fan-<run>-1..N`，每个都收到相同的提示词，前面带一段简短前言，说明它的序号，并告诉它用 `orbix task list` 和 `orbix task claim` 挑选任务、用 `orbix reserve` 预留要修改的文件、用 `orbix task done` 收尾。这次运行就是上一节中的普通运行：`--kind`（默认 `pi`）、`--model`、`--team`、`--cwd`、`--no-wait` 和 `--timeout` 含义相同，`--worktree` 在 `[worktrees] max_per_repo` 上限内给每个工作者自己的检出，`orchestrate status` 报告它，`orchestrate stop` 只关闭它的工作者。`--task-file plan.json`（`[{title, notes?, priority?}]`）会在工作者启动前添加任务，让大家有东西可认领；`--count 0` 是用法错误。
+工作者命名为 `fan-<run>-1..N`，每个都收到相同的提示词，前面带一段简短前言，说明它的序号，并告诉它用 `orbix task list` 和 `orbix task claim` 挑选任务、用 `orbix reserve` 预留要修改的文件、用 `orbix task done` 收尾。这次运行就是上一节中的普通运行：`--kind`（默认 `pi`）、`--model`、`--team`、`--cwd`、`--no-wait` 和 `--timeout` 含义相同，`--worktree` 在 `[worktrees] max_per_repo` 上限内给每个工作者自己的检出，`orchestrate status` 报告它，`orchestrate stop` 只关闭它的工作者。`--task-file plan.json`（`[{title, notes?, priority?}]`）会在工作者启动前添加任务，让大家有东西可认领；`--count` 的范围是 1 到 32：`0` 是用法错误，大于 32 时返回 `orchestrate_invalid_plan`，因此打错的数量不会启动任何东西。
 
 | 错误码 | 含义 |
 | --- | --- |
@@ -375,4 +375,4 @@ orbix orchestrate stop r2
 
 ## 速率限制停驻
 
-达到使用限制的 worker 不会立即被报告为 blocked：`orbix orchestrate run <plan> --park-max DURATION`（或计划中的 `park_max_ms`，默认 4h）会让运行停驻到限制的 `reset_at`，每个 worker 最多三次。Claude Code v2.1.234 及更高版本会在重置后自行继续任务，运行随之跟踪该轮次；限制解除后完成本轮的代理按常规报告为已结束。运行不会重新发送已交付的任务。不设上限（`--park-max 0`）时，worker 像以前一样被报告为 `blocked`。
+达到使用限制的 worker 不会立即被报告为 blocked：`orbix orchestrate run <plan> --park-max DURATION`（或计划中的 `park_max_ms`，默认 4h）会让受速率限制的 worker 停驻到限制的 `reset_at`，每个 worker 最多三次；上限适用于每次停驻而非整个运行，因此一个 worker 最多可能等待三倍 `--park-max`。Claude Code v2.1.234 及更高版本会在重置后自行继续任务，运行随之跟踪该轮次；限制解除后完成本轮的代理按常规报告为已结束。运行不会重新发送已交付的任务。不设上限（`--park-max 0`）时，worker 像以前一样被报告为 `blocked`。
