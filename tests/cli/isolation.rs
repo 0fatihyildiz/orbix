@@ -967,3 +967,59 @@ fn a_server_restart_collects_stale_containers_and_journals_the_removal() {
     assert_eq!(status["result"]["status"]["levels"][3]["available"], true);
     fixture.cleanup(Some(orbix));
 }
+
+#[test]
+fn a_worktree_isolated_spawn_whose_start_fails_removes_the_worktree() {
+    let (fixture, repo) = Fixture::new("worktree-cleanup");
+    let orbix = start_server(&fixture, &worktree_config(&fixture.base));
+    let before = run_cli_json(&fixture.socket_path, &["workspace", "list"])["result"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .len();
+    // `mastracode` has no model flag, so `agent.start` refuses after the worktree exists.
+    let (output, json) = spawn(
+        &fixture.socket_path,
+        &[
+            "agent",
+            "spawn",
+            "reviewer",
+            "--kind",
+            "mastracode",
+            "--model",
+            "x",
+            "--isolation",
+            "worktree",
+            "--cwd",
+            repo.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{json}");
+    assert_eq!(json["error"]["code"], "agent_model_unsupported");
+    let after = run_cli_json(&fixture.socket_path, &["workspace", "list"])["result"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(after, before, "the worktree workspace did not stay behind");
+    let worktrees = run_cli_json_in_dir(&fixture.socket_path, &["worktree", "list"], &repo);
+    assert!(
+        worktrees["result"]["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["is_linked_worktree"] == false),
+        "the checkout did not stay behind: {worktrees}"
+    );
+    assert!(
+        wait_until(Duration::from_secs(10), Duration::from_millis(50), || {
+            fixture
+                .journal()
+                .iter()
+                .any(|line| line.contains("\"method\":\"agent.spawn.worktree_removed\""))
+        }),
+        "the removal is journaled: {:?}",
+        fixture.journal()
+    );
+    let listed = run_cli_json(&fixture.socket_path, &["agent", "list"]);
+    assert!(listed["result"]["agents"].as_array().unwrap().is_empty());
+    fixture.cleanup(Some(orbix));
+}
