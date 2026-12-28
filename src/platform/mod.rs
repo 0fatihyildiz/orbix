@@ -486,6 +486,19 @@ pub(crate) fn normalize_cwd_for_launch(path: &std::path::Path) -> std::path::Pat
     normalize_cwd_for_launch_platform(path)
 }
 
+/// `std::fs::canonicalize` in the form other programs take a path: on Windows without
+/// the verbatim prefix, which a container runtime's `-v` mount and a config file do
+/// not resolve.
+pub(crate) fn canonicalize(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let canonical = std::fs::canonicalize(path)?;
+    Ok(canonicalize_platform(canonical))
+}
+
+#[cfg(not(windows))]
+fn canonicalize_platform(path: std::path::PathBuf) -> std::path::PathBuf {
+    path
+}
+
 #[cfg(not(windows))]
 fn normalize_cwd_for_launch_platform(path: &std::path::Path) -> std::path::PathBuf {
     path.to_path_buf()

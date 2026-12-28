@@ -43,7 +43,10 @@ impl Repository {
 /// `commondir` that directory names. `None` outside a repository or for a path that does
 /// not exist.
 pub(crate) fn repository_at(path: &Path) -> Option<Repository> {
-    let start = std::fs::canonicalize(path).ok()?;
+    // Canonical, as `platform::canonicalize` gives it: on Windows without the
+    // verbatim prefix, which the mount of `workdir` and the trust file would not
+    // resolve. The trust key is this form too, so a mark and a lookup agree.
+    let start = crate::platform::canonicalize(path).ok()?;
     for dir in start.ancestors() {
         let dot_git = dir.join(".git");
         if dot_git.is_dir() {
@@ -86,7 +89,7 @@ fn resolve_against(base: &Path, path: &Path) -> PathBuf {
 }
 
 fn canonicalize_or_self(path: PathBuf) -> PathBuf {
-    std::fs::canonicalize(&path).unwrap_or(path)
+    crate::platform::canonicalize(&path).unwrap_or(path)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

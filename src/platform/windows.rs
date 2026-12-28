@@ -769,6 +769,12 @@ pub(crate) fn normalize_cwd_for_launch_platform(path: &std::path::Path) -> PathB
     normalized
 }
 
+/// The canonical path in the form other programs take it: the verbatim prefix
+/// goes, since a container runtime's mount and a config file do not resolve it.
+pub(crate) fn canonicalize_platform(path: PathBuf) -> PathBuf {
+    standard_windows_path(&path).unwrap_or(path)
+}
+
 pub(crate) fn plugin_runtime_path_platform(path: &std::path::Path) -> PathBuf {
     use std::os::windows::ffi::OsStrExt;
 
@@ -786,7 +792,10 @@ pub(crate) fn plugin_runtime_path_platform(path: &std::path::Path) -> PathBuf {
     }
 }
 
-fn standard_windows_path(path: &std::path::Path) -> Option<PathBuf> {
+/// The path without its verbatim prefix: `\\?\C:\repo` as `C:\repo`, and
+/// `\\?\UNC\server\share` as `\\server\share`. `None` for a path that carries
+/// no such prefix, or a device namespace (`\\.\…`) that must stay what it is.
+pub(crate) fn standard_windows_path(path: &std::path::Path) -> Option<PathBuf> {
     use std::path::{Component, Prefix};
 
     let mut components = path.components();
@@ -3513,6 +3522,35 @@ mod tests {
     use windows_sys::Win32::System::Console::{
         AllocConsole, FreeConsole, GetConsoleProcessList, GetConsoleWindow,
     };
+
+    #[test]
+    fn canonicalize_drops_the_verbatim_prefix_other_programs_refuse() {
+        use std::path::{Path, PathBuf};
+        assert_eq!(
+            super::standard_windows_path(Path::new(r"\\?\C:\repo with space\.git")),
+            Some(PathBuf::from(r"C:\repo with space\.git"))
+        );
+        assert_eq!(
+            super::standard_windows_path(Path::new(r"\\?\UNC\server\share\repo")),
+            Some(PathBuf::from(r"\\server\share\repo"))
+        );
+        assert_eq!(super::standard_windows_path(Path::new(r"C:\repo")), None);
+        assert_eq!(
+            super::standard_windows_path(Path::new(r"\\.\pipe\x")),
+            None,
+            "a device path keeps its namespace"
+        );
+        // What a container mounts and what a trust entry records is the same form.
+        let dir = std::env::temp_dir();
+        let canonical = super::super::canonicalize(&dir).unwrap();
+        assert!(canonical.is_dir(), "{}", canonical.display());
+        assert_eq!(canonical, dir.canonicalize().unwrap());
+        assert!(
+            !canonical.to_string_lossy().starts_with(r"\\?\"),
+            "{}",
+            canonical.display()
+        );
+    }
 
     #[test]
     fn busy_endpoint_connect_obeys_cancellation_and_deadline() {
