@@ -611,12 +611,13 @@ fn restore_tab(
         // The container the pane's launch runs in came with the pane; the
         // replacement server owns its removal from here on.
         #[cfg(unix)]
-        let imported_runtime_isolated_level = imported_runtime
-            .as_ref()
-            .and_then(|imported| imported.state.isolated_launch_level);
         let handoff_isolation_container = imported_runtime
             .as_mut()
             .and_then(|imported| imported.state.isolation_container.take());
+        #[cfg(unix)]
+        let imported_runtime_isolated_level = imported_runtime
+            .as_ref()
+            .and_then(|imported| imported.state.isolated_launch_level);
         #[cfg(unix)]
         let handoff_program_status = imported_runtime
             .as_ref()
