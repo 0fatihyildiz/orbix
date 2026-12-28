@@ -149,3 +149,9 @@ sessions = ["~/.my-agent/sessions"]
 A custom `command` replaces the whole built-in template, deny flags included; put `{deny}` where the agent takes its deny list and say which flag syntax it is with `deny_style`. Night mode keeps its queue (`queue.md`, written by `orbix night pin`) and its history of finished ideas under Orbix's state folder.
 
 Night mode is modelled on the open-source [sleepytoken](https://github.com/erkamyaman/sleepytoken) (MIT); its grilling step follows Matt Pocock's grill-me method.
+
+## Budgets
+
+`orbix night run --max-cost USD` caps what the night may spend. Spend is the sum of the cost ledger entries that name the night's task id (`night:<folder>`), from any source; `[budgets] default_max_cost` applies when the flag names none. The moment an entry pushes the night over the limit, a `budget.exceeded` line is journaled and every agent of the night is stopped at its next poll, the task goes back to the queue with a `NOTES.md` note, and the morning report says the night spent its budget. Reaching the limit exactly does not stop it.
+
+A headless agent reports what it spends through its hooks: each appends `{"usd":"0.42","tokens_in":120,"tokens_out":30,"model":"…"}` to the file named in `ORBIX_NIGHT_COST_FILE`, and the runner records every line in the cost ledger under the night's task (`night:<folder>`). A limit message's reset time is read the same way the interactive detector reads it.

@@ -124,3 +124,13 @@ The `orbix` runtime has no telemetry and no analytics endpoint.
 - `ORBIX_FEEDBACK_URL` enables the feedback form. Without it, the form opens but cannot send.
 
 Mods in `orbix-app` are trusted JavaScript with your user's access, not sandboxed extensions. See `orbix-app/docs/security.md`.
+
+## Cost ledger and OpenTelemetry export
+
+The cost ledger (`<state_dir>/ledger.jsonl`) stores what agents spent: a decimal dollar amount, token counts, the pane, agent kind, model, and task, a timestamp, and the report's source. It chains every entry the way the audit journal does (`hash = sha256(prev_hash || entry)`), so `orbix ledger verify` finds an edited, inserted, or deleted line. A note is redacted with the journal's patterns and capped at 200 characters; prompts, messages, and transcripts are never written to it. The file is created `0600` inside the `0700` state directory, and the server and a night run take an exclusive file lock around each append so two writers cannot fork the chain.
+
+A budget breach writes one `budget.exceeded` line to the audit journal, with the task, limit, and spend, before anything is stopped, so the line is there even when the pane is already gone. Cost entries are estimates the agents report, not billing statements.
+
+OpenTelemetry export is off by default: without `[otel] endpoint` the server opens no connection. With one, a background thread POSTs OTLP/JSON to `<endpoint>/v1/metrics`, `/v1/traces`, and `/v1/logs`: cost and token metrics by agent kind, model, and task; budget breaches and active agents; one span per orchestrate or night run; and, when `export` names them, ledger entries and audit journal lines as logs, redacted exactly as they are on disk. Batching is bounded: a full queue drops events and counts them, a failed batch is retried with backoff and then dropped, and no exporter failure reaches a request. Use `https://` for anything but a local collector; header values never appear in `orbix otel status`.
+
+Export rides on the `curl` binary rather than a Rust TLS stack, so it inherits the system's certificate store and `curl`'s own TLS; that is acceptable for now. Export needs `curl` on the server's `PATH` and is off without one. An `http://` endpoint is plaintext: allowed for a local collector, and a bad idea for anything else.

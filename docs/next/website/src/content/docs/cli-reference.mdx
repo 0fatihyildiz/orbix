@@ -860,3 +860,27 @@ These meanings apply to reads. For `pane wait-output` only, both `recent` and `r
 | `ORBIX_WORKSPACE_ID` | Public workspace id for the running pane process. |
 | `ORBIX_LOG` | Set log filter, for example `ORBIX_LOG=orbix=debug`. |
 | `ORBIX_DISABLE_SOUND` | Disable sound playback even when sound notifications are enabled. |
+
+## Cost ledger and OpenTelemetry export
+
+```text
+orbix ledger list [--task T] [--pane P] [--kind K] [--model M] [--since DATE] [--json]
+orbix ledger summary [--by task|kind|model|day|pane] [--since DATE] [--json]
+orbix ledger add --cost USD [--tokens-in N] [--tokens-out N] [--kind K] [--model M] [--task T] [--pane P] [--note TEXT] [--json]
+orbix ledger verify [--json]
+orbix otel status [--json]
+```
+
+Every cost report an agent produces lands in one hash-chained file, `<state_dir>/ledger.jsonl`: `{id, seq, ts, source, pane_id?, agent?, kind?, model?, task?, cost_usd, tokens_in?, tokens_out?, session?, session_cost_usd?, note?, prev_hash, hash}`. `cost_usd` is a decimal string (`"0.42"`) so no float rounding rides the wire; `source` is `hook`, `driver`, or `manual`; `task` is the team, orchestrate run id, or night id the spend belongs to; a note is redacted and capped at 200 characters, and a prompt is never stored. `--since` takes `YYYY-MM-DD` (local midnight) or an RFC 3339 timestamp and combines with the other filters. `summary` answers each group's `entries`, `cost_usd`, `tokens_in`, and `tokens_out` plus a `total`. `verify` walks the chain like `orbix audit verify`, reads the file on the machine it runs on, and exits 1 with `ledger_chain_broken` at the first edited or missing entry.
+
+Costs come from three places. A pane's hook posts them with its state report: `pane report-agent <pane> --source S --agent A --cost-usd USD` (what the turn spent) or `--session-cost-usd USD --agent-session-id ID` (the session's running total, recorded as the delta over the previous report), with `--tokens-in`, `--tokens-out`, and `--model`; a report that carries a cost needs no `--state`. A structured driver hands the same shape (`cost { usd, tokens_in, tokens_out, model }`) to the server internally. Anything else is `ledger add`. The bundled Claude Code integration reports the session total from its `Stop` hook; see [integrations](/docs/integrations#claude-code).
+
+Budgets stop work: `orchestrate run --max-cost USD`, `agent spawn --max-cost USD`, and `night run --max-cost USD` cap what the task's panes may spend, from the ledger, before Orbix closes them exactly as `orchestrate stop` does; `[budgets] default_max_cost` applies when the flag names none, and `--max-cost 0` never stops. Exactly at the limit does not stop; over it, the run reads `budget_exceeded` in `orchestrate status`, and a `budget.exceeded` line with the task, limit, and spend is written to the audit journal every time, even when the pane is already gone.
+
+`otel status` shows the `[otel]` export configuration with every header value redacted, the transport (`curl` with its version, or `curl_missing`, which turns export off), the transport (`curl` with its version, or `curl_missing`, which turns export off), and the exporter's counters: batches `sent`, `failed`, `posts` (attempts including retries), events `dropped`, and `queued`.
+
+## Rate-limit parking
+
+An agent that hits a usage limit is `blocked` with `blocked_reason: rate_limited` and a `reset_at` (RFC 3339) while the limit holds. The bundled detection reads the vendors' own text: Claude Code's `Usage limit reached · limit resets 3:45pm`, `Continuing automatically at 3:45pm · esc to cancel`, and `You've hit your session limit · resets 3:45pm` (also `weekly`, `Opus`, and `Sonnet` limits), and Codex's `■ You’ve hit your usage limit. … or try again at 10:21 PM.` and `… or try again in 2 hours 15 minutes.`; the sources are cited in `src/detect/manifests/claude.toml` and `codex.toml`. A hook reports the same with `pane report-agent <pane> --source S --agent A --state blocked --blocked-reason rate_limited [--reset-at TIME]`. `agent get`, `agent list`, and `approvals list` show the reason and the ETA, and `agent prompt` answers `agent_rate_limited` with it.
+
+`agent wait` and `agent prompt --wait` park a rate-limited agent until `reset_at` instead of failing, bounded by `--park-max DURATION` (default 4h) across the whole wait; `--timeout` does not tick while parked, `--park-max 0` parks not at all, and once the bound is spent the wait goes on as before. `orchestrate run --park-max DURATION` parks a rate-limited worker the same way, at most three times per worker, then follows an agent that continued by itself and reports one that finished its turn as settled. Night mode resolves the same reset times from a headless agent's reply and hands a task over until then.

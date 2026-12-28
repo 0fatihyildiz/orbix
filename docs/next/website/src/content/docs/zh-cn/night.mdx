@@ -149,3 +149,9 @@ sessions = ["~/.my-agent/sessions"]
 自定义 `command` 会替换整个内置模板，包括拒绝标志；在智能体接收拒绝列表的位置放上 `{deny}`，并用 `deny_style` 说明它是哪种标志语法。夜间模式把它的队列 (`queue.md`，由 `orbix night pin` 写入) 和已完成点子的历史保存在 Orbix 的状态文件夹下。
 
 夜间模式以开源项目 [sleepytoken](https://github.com/erkamyaman/sleepytoken) (MIT) 为原型；其盘问步骤遵循 Matt Pocock 的 grill-me 方法。
+
+## 预算
+
+`orbix night run --max-cost USD` 为该 night 设定支出上限。支出是成本账本中指定该 night 任务 id（`night:<folder>`）的记录总和，不区分来源；未指定标志时应用 `[budgets] default_max_cost`。当某条记录使 night 超过上限的那一刻，会写入一条 `budget.exceeded` 审计记录，该 night 的所有代理在下次轮询时停止，任务带着 `NOTES.md` 注记回到队列，早间报告会写明该 night 已用完预算。恰好达到上限不会停止。
+
+无头代理通过其钩子报告花费：每个钩子向 `ORBIX_NIGHT_COST_FILE` 指定的文件追加一行 `{"usd":"0.42","tokens_in":120,"tokens_out":30,"model":"…"}`，运行器把每一行记录到成本账本中该 night 的任务（`night:<folder>`）下。限制消息的重置时间以与交互式检测相同的方式解析。

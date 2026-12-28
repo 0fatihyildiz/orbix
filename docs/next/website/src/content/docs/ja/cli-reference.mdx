@@ -772,3 +772,27 @@ MCP クライアントにはコマンド `orbix`、引数 `mcp` として登録�
 | `ORBIX_WORKSPACE_ID` | 実行中ペインプロセスの公開ワークスペース id。 |
 | `ORBIX_LOG` | ログフィルターを設定する。例: `ORBIX_LOG=orbix=debug`。 |
 | `ORBIX_DISABLE_SOUND` | サウンド通知が有効でも音の再生を無効にする。 |
+
+## コスト台帳と OpenTelemetry エクスポート
+
+```text
+orbix ledger list [--task T] [--pane P] [--kind K] [--model M] [--since DATE] [--json]
+orbix ledger summary [--by task|kind|model|day|pane] [--since DATE] [--json]
+orbix ledger add --cost USD [--tokens-in N] [--tokens-out N] [--kind K] [--model M] [--task T] [--pane P] [--note TEXT] [--json]
+orbix ledger verify [--json]
+orbix otel status [--json]
+```
+
+エージェントが報告するコストはすべて、ハッシュ連結された 1 つのファイル `<state_dir>/ledger.jsonl` に記録されます。形は `{id, seq, ts, source, pane_id?, agent?, kind?, model?, task?, cost_usd, tokens_in?, tokens_out?, session?, session_cost_usd?, note?, prev_hash, hash}` です。`cost_usd` は `"0.42"` のような 10 進文字列で、浮動小数の誤差が通信に乗りません。`source` は `hook`、`driver`、`manual` のいずれかで、`task` はその支出が属するチーム、orchestrate の run id、または night の id です。note は秘匿化され 200 文字に切り詰められ、プロンプトは決して保存されません。`--since` は `YYYY-MM-DD`（ローカルの深夜 0 時）または RFC 3339 を取り、他のフィルターと組み合わせられます。`summary` はグループごとの `entries`、`cost_usd`、`tokens_in`、`tokens_out` と `total` を返します。`verify` は `orbix audit verify` と同じように連鎖をたどり、実行したマシン上のファイルを読み、最初に改変または欠落したエントリで `ledger_chain_broken` と共に終了コード 1 になります。
+
+コストの供給元は 3 つです。ペインのフックは状態報告と共に送ります: `pane report-agent <pane> --source S --agent A --cost-usd USD`（そのターンの支出）または `--session-cost-usd USD --agent-session-id ID`（セッションの累計。前回の報告との差分として記録）。`--tokens-in`、`--tokens-out`、`--model` も使えます。コストを含む報告に `--state` は不要です。構造化ドライバーは同じ形（`cost { usd, tokens_in, tokens_out, model }`）をサーバー内部に渡します。それ以外は `ledger add` です。同梱の Claude Code 統合は `Stop` フックからセッション累計を報告します。[integrations](/docs/integrations#claude-code) を参照してください。
+
+予算は作業を止めます: `orchestrate run --max-cost USD`、`agent spawn --max-cost USD`、`night run --max-cost USD` は、台帳から見たタスクのペインの支出上限です。超えると `orchestrate stop` と同じ方法でペインを閉じます。フラグがない場合は `[budgets] default_max_cost` が適用され、`--max-cost 0` は決して止めません。ちょうど上限では止まらず、超えると `orchestrate status` が `budget_exceeded` を示し、タスク・上限・支出を含む `budget.exceeded` 行が監査ジャーナルに毎回書かれます（ペインが既に無くても）。
+
+`otel status` は `[otel]` のエクスポート設定（ヘッダー値はすべて秘匿化）、トランスポート（バージョン付きの `curl`、またはエクスポートを無効にする `curl_missing`）、そしてエクスポートのカウンター（バッチ `sent`、`failed`、`posts`（再試行を含む試行数）、イベント `dropped`、`queued`）を表示します。
+
+## レート制限での待機（パーク）
+
+使用制限に達したエージェントは、制限が続く間 `blocked` になり、`blocked_reason: rate_limited` と `reset_at`（RFC 3339）を持ちます。同梱の検出はベンダー自身の文言を読みます: Claude Code の `Usage limit reached · limit resets 3:45pm`、`Continuing automatically at 3:45pm · esc to cancel`、`You've hit your session limit · resets 3:45pm`（`weekly`、`Opus`、`Sonnet` 制限も同様）、Codex の `■ You’ve hit your usage limit. … or try again at 10:21 PM.` と `… or try again in 2 hours 15 minutes.`。出典は `src/detect/manifests/claude.toml` と `codex.toml` に記載されています。フックは `pane report-agent <pane> --source S --agent A --state blocked --blocked-reason rate_limited [--reset-at TIME]` で同じことを報告できます。`agent get`、`agent list`、`approvals list` に理由と ETA が表示され、`agent prompt` は ETA 付きの `agent_rate_limited` を返します。
+
+`agent wait` と `agent prompt --wait` は、レート制限中のエージェントを失敗させずに `reset_at` まで待機します。上限は待機全体で `--park-max DURATION`（既定 4h）です。待機中は `--timeout` が進まず、`--park-max 0` では待機せず、上限を使い切ると以前と同じ待ち方に戻ります。`orchestrate run --park-max DURATION` はレート制限中のワーカーを同じように待機させ、ワーカーあたり最大 3 回までです。その後、自分で再開したエージェントには続きを追跡させ、ターンを終えたエージェントは確定として報告します。Night モードはヘッドレスエージェントの応答から同じ reset 時刻を解決し、その時刻までタスクを引き継ぎます。

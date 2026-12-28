@@ -149,3 +149,9 @@ sessions = ["~/.my-agent/sessions"]
 カスタムの `command` は拒否フラグを含む組み込みテンプレート全体を置き換えます。エージェントが拒否リストを受け取る場所に `{deny}` を置き、それがどのフラグ構文かを `deny_style` で示してください。ナイトモードは、キュー (`queue.md`、`orbix night pin` が書き出します) と完了したアイデアの履歴を Orbix の状態フォルダの下に保持します。
 
 ナイトモードはオープンソースの [sleepytoken](https://github.com/erkamyaman/sleepytoken) (MIT) をモデルにしています。grill の手順は Matt Pocock の grill-me 手法に従います。
+
+## 予算
+
+`orbix night run --max-cost USD` はその night が費やせる上限です。支出は、night のタスク id（`night:<folder>`）を名指すコスト台帳エントリ（供給元は問わない）の合計で、フラグがなければ `[budgets] default_max_cost` が適用されます。エントリが上限を超えた瞬間に `budget.exceeded` 行がジャーナルに書かれ、night のすべてのエージェントが次のポーリングで止まり、タスクは `NOTES.md` の注記と共にキューへ戻り、朝のレポートに予算を使い切ったと記されます。ちょうど上限では止まりません。
+
+ヘッドレスエージェントはフックを通じて支出を報告します。各フックは `{"usd":"0.42","tokens_in":120,"tokens_out":30,"model":"…"}` を `ORBIX_NIGHT_COST_FILE` で示されるファイルに追記し、ランナーはその各行を night のタスク（`night:<folder>`）としてコスト台帳に記録します。制限メッセージの reset 時刻は、対話型の検出と同じ方法で読まれます。

@@ -675,3 +675,21 @@ Common log files:
 ```
 
 Logs rotate automatically. Include the current log and rotated siblings when reporting issues.
+
+## Budgets and OpenTelemetry export
+
+```toml
+[budgets]
+default_max_cost = 0
+
+[otel]
+endpoint = "https://otel.example:4318"
+protocol = "otlp-http/json"
+service_name = "orbix"
+headers = { authorization = "Bearer $OTEL_TOKEN" }
+export = ["ledger", "audit", "tasks"]
+```
+
+`[budgets] default_max_cost` is the dollar limit every `orchestrate run`, `agent spawn`, and `night run` gets when it names no `--max-cost`; `0` (the default) means no budget. `[otel]` is read when the server starts. Nothing is sent unless `endpoint` is set; `protocol` accepts only `otlp-http/json`; `service_name` defaults to `orbix`; `headers` ride on every POST and are shown redacted by `orbix otel status`; `export` picks which of `ledger`, `audit`, and `tasks` leave the machine. A `http://` endpoint to a non-local host is reported as a config diagnostic. See [security](/docs/security#cost-ledger-and-opentelemetry-export).
+
+`[otel]` posts through the `curl` binary, the same one the updater uses; no TLS crate is in the tree. Export needs `curl` on the server's `PATH`: without one, export stays off and `orbix otel status` reports `transport: "curl_missing"` (otherwise `"curl"` with its `curl_version`); a `curl` that fails is counted as a failed batch, never raised to a request. An `http://` endpoint is plaintext, which is fine for a local collector and nothing else.

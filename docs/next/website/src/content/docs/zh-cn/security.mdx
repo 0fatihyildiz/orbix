@@ -124,3 +124,13 @@ Orbix 接收 [OSC 7577 Program Resume](https://www.superlogical.com/rex/docs/bui
 - `ORBIX_FEEDBACK_URL` 启用反馈表单。不设置时表单可以打开但无法发送。
 
 `orbix-app` 中的 mod 是拥有你用户权限的受信任 JavaScript，不是沙箱化的扩展。参见 `orbix-app/docs/security.md`。
+
+## 成本账本与 OpenTelemetry 导出
+
+成本账本（`<state_dir>/ledger.jsonl`）存储代理的花费：十进制美元金额、token 数、窗格、代理类型、模型和任务、时间戳以及报告来源。它以审计日志相同的方式（`hash = sha256(prev_hash || entry)`）链接每条记录，因此 `orbix ledger verify` 可以发现被篡改、插入或删除的行。备注使用与日志相同的模式脱敏并限制为 200 个字符；提示词、消息和对话记录永远不会写入其中。文件在 `0700` 的状态目录内以 `0600` 创建，服务器与 night 运行在每次追加时都持有排他文件锁，因此两个写入者不会分叉哈希链。
+
+预算超支会在停止任何操作之前向审计日志写入一条 `budget.exceeded` 记录，包含任务、上限和花费，因此即使窗格已不存在，这条记录也会存在。成本记录是代理报告的估算值，而非账单。
+
+OpenTelemetry 导出默认关闭：没有 `[otel] endpoint` 时，服务器不会打开任何连接。设置后，后台线程会向 `<endpoint>/v1/metrics`、`/v1/traces` 和 `/v1/logs` POST OTLP/JSON：按代理类型、模型和任务统计的成本与 token 指标；预算超支与活动代理；每次 orchestrate 或 night 运行一个 span；当 `export` 指明时，还会把账本记录和审计日志行作为日志导出，脱敏方式与磁盘上完全一致。批处理有界：队列满时丢弃事件并计数，失败的批次会带退避重试后被丢弃，导出器的任何失败都不会影响请求。除本地收集器外请使用 `https://`；头部值永远不会出现在 `orbix otel status` 中。
+
+导出依托 `curl` 二进制而非 Rust TLS 栈，因此沿用系统证书库和 `curl` 自身的 TLS；目前这是可接受的。导出需要服务器的 `PATH` 上有 `curl`，缺少时导出关闭。`http://` 端点是明文的：本地收集器可以接受，其他情况不建议。

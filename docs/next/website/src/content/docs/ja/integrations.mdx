@@ -378,3 +378,7 @@ orbix pane read w1:p1 --source recent --lines 50
 ```
 
 インテグレーションの状態がおかしく見えるときは、まずエージェントが Orbix 内で動いていること、そして該当のフックまたはプラグインが同じユーザーアカウントにインストールされていることを確認してください。
+
+## フックからのコスト報告
+
+Claude Code 統合は `SessionStart` と `UserPromptSubmit` のフックに加えて `Stop` フックを登録します（インストーラーはファイルのスタイルに合わせて書き込み、アンインストールで取り除きます）。スクリプトの `cost` アクションは、自分で登録すれば `SubagentStop` にも応えます。Claude Code の `Stop` と `SubagentStop` のペイロードは `session_id`、`transcript_path`（サブエージェントでは `agent_transcript_path`）、`hook_event_name`、および v2.1.345 以降では `model` を運びますが、コストや使用量の累計は含みません（`total_cost_usd` と `usage` は SDK の result メッセージとステータスラインについて文書化されており、フックについてはいません）。そのためフックはトランスクリプトの assistant エントリ（`costUSD` と `message.usage`。各メッセージは 1 回だけ数えます）を合計し、`pane report-agent <pane> --source orbix:claude --agent claude --session-cost-usd <total> --agent-session-id <session_id> --tokens-in N --tokens-out N [--model M]` を送ります。`total_cost_usd` と `usage` を含むペイロードがあればトランスクリプトより優先されます。Orbix はセッションの前回の報告との差分を記録するため、求められるのは累計です。新しいものを何も加えない報告はエントリになりません。他のベンダーのフックペイロードにはコストが含まれないため、他の同梱フックはコストを報告しません。[コスト台帳](/docs/cli-reference#cost-ledger-and-opentelemetry-export) を参照してください。

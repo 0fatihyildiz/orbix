@@ -124,6 +124,8 @@ orbix pane read w1:p2 --source recent --lines 50
 | 集成 | `integration.install`、`integration.uninstall` |
 | 插件 | `plugin.link`、`plugin.list`、`plugin.unlink`、`plugin.enable`、`plugin.disable`、`plugin.action.list`、`plugin.action.invoke`、`plugin.log.list`、`plugin.pane.open`、`plugin.pane.focus`、`plugin.pane.close` |
 | 令牌 | `token.create`、`token.list`、`token.revoke` |
+| 账本 | `ledger.add`、`ledger.list`、`ledger.summary` |
+| OpenTelemetry | `otel.status` |
 
 `agent.wait` 由服务器拥有并由事件驱动。它会固定到已解析的窗格占用者,因此替换后的智能体不能满足该等待。`agent.prompt` 接受可选的 `wait` 对象,其中包含 `until` 和 `timeout_ms`;这样可在一个请求中提交提示并开始等待,避免两个独立调用之间的竞态。如果解析出的智能体已经是 `blocked`,`agent.prompt` 不会发送输入或开始等待,而是返回 `agent_blocked`。
 
@@ -890,3 +892,20 @@ agent 的 `target` 是精确的窗格 ID 或精确的 agent 名。当多个活�
 由客户端渲染的 Orbix UI 对本地和 SSH 服务器使用稳定的端点代数。客户端和服务器构建不必一致。连接时，双方会协商核心快照、屏幕、输入和 blob 编解码器，服务器则公布支持的 API 方法和可选能力。已保存的 SSH 机器需要 `surface_interest` 来确保只有选中的机器传输窗格画面，并需要 `health_check` 来发现空闲连接的故障。缺少这些能力的服务器会显示 Attention，直到明确更新。详见[连接机器](/zh-cn/docs/connecting-machines/)。缺少方法时,只禁用该服务器上的对应操作并显示客户端本地通知;操作被拒绝或超时也不会断开连接。只有早于端点第 1 代的服务器需要最后更新一次。
 
 带编号的二进制协议仍用于同一安装内的内部操作,包括直接终端连接和实时交接。跨不同构建使用这些操作前,请检查 `ping` 或 `orbix status`。JSON API 客户端应忽略未知字段,并把不支持的方法当作普通错误处理。
+
+## 成本账本与 OpenTelemetry 状态
+
+| 分组 | 方法 |
+| --- | --- |
+| 账本 | `ledger.add`、`ledger.list`、`ledger.summary` |
+| OpenTelemetry | `otel.status` |
+
+`ledger.add`（`cost`、`tokens_in?`、`tokens_out?`、`kind?`、`model?`、`task?`、`pane_id?`、`note?`）追加一条手动记录，并返回带 `entry` 的 `ledger_added`。`cost` 是十进制美元字符串；指定窗格时会记录花费的代理，备注在存储前会脱敏。由于该记录可能触发预算停止，它需要 `write` 权限并会被审计。`ledger.list`（`task?`、`pane_id?`、`kind?`、`model?`、`since?`）返回带匹配 `entries`（从旧到新）的 `ledger_list`；`since` 为 `YYYY-MM-DD` 或 RFC 3339。`ledger.summary`（`by`：`task`、`kind`、`model`、`day` 或 `pane`；`since?`）返回 `ledger_summary`，包含 `by`、`groups`（每个含 `key`、`entries`、`cost_usd`、`tokens_in`、`tokens_out`；没有键的记录为 `none`）以及 `total`。两者都需要 `read` 权限。
+
+记录形如 `{id, seq, ts, source, pane_id, agent, kind, model, task, cost_usd, tokens_in, tokens_out, session, session_cost_usd, note, prev_hash, hash}`，未设置的可选字段不会出现；`cost_usd` 始终是十进制字符串。`pane.report_agent` 承载钩子形式：`cost_usd`（本轮花费）或与 `agent_session_id` 一起的 `session_cost_usd`（会话累计值，按差值存储），以及 `tokens_in`、`tokens_out` 和 `model`；带成本的报告可以省略 `state`。
+
+`otel.status` 需要 `read` 权限，返回 `otel_status`，包含 `enabled`、`endpoint`、`protocol`、`service_name`、`headers`（所有值为 `[redacted]`）、`export`、`transport`（`curl`，服务器 `PATH` 上没有 `curl` 时为 `curl_missing`；没有 `endpoint` 时省略）、`curl_version` 和 `counters`（`sent`、`failed`、`dropped`、`posts`、`queued`）。
+
+## 速率限制停驻
+
+对于因使用限制而阻塞的代理，`AgentInfo` 和 `ApprovalInfo` 携带 `blocked_reason`（`rate_limited`）和 `reset_at`（RFC 3339，仅在该时间尚未到来时出现）。`pane.report_agent` 为同时知道两者的钩子提供 `blocked_reason`（需要 `state: blocked`）和 `reset_at`。对此类代理执行 `agent.prompt` 会返回带 ETA 的 `agent_rate_limited`。`agent.wait` 和 `agent.prompt` 的 `wait` 选项接受 `park_max_ms`（默认 14400000）：等待会停驻到 `reset_at`，累计不超过该时长，停驻期间 `timeout_ms` 不计时。`orchestrate.run` 以同样方式为其 worker 接受 `park_max_ms`。

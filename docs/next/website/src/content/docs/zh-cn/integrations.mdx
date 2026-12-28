@@ -378,3 +378,7 @@ orbix pane read w1:p1 --source recent --lines 50
 ```
 
 如果集成状态看起来不对,先确认智能体运行在 Orbix 内部,并且相关的钩子或插件是为同一个用户账号安装的。
+
+## 通过钩子报告成本
+
+Claude Code 集成会在其 `SessionStart` 和 `UserPromptSubmit` 钩子之外注册一个 `Stop` 钩子（安装器按文件自身风格写入，卸载时移除）；该脚本的 `cost` 动作在你自行注册时同样响应 `SubagentStop`。Claude Code 的 `Stop` 和 `SubagentStop` 载荷携带 `session_id`、`transcript_path`（子代理为 `agent_transcript_path`）、`hook_event_name`，并且在 v2.1.345 及更高版本中携带 `model`；它们不包含成本或用量累计（`total_cost_usd` 和 `usage` 字段是针对 SDK 的 result 消息和状态栏文档化的，并非针对钩子）。因此该钩子会对对话记录中的 assistant 条目求和（`costUSD` 和 `message.usage`，每条消息只计一次），并提交 `pane report-agent <pane> --source orbix:claude --agent claude --session-cost-usd <total> --agent-session-id <session_id> --tokens-in N --tokens-out N [--model M]`；如果载荷确实携带 `total_cost_usd` 和 `usage`，则优先于对话记录。Orbix 记录相对于该会话上次报告的差值，因此需要的是累计值；没有新增内容的报告不会成为记录。其他内置钩子都不报告成本，因为没有其他供应商的钩子载荷包含成本。参见[成本账本](/docs/cli-reference#cost-ledger-and-opentelemetry-export)。

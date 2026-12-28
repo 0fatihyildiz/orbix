@@ -376,3 +376,7 @@ orbix pane read w1:p1 --source recent --lines 50
 ```
 
 If integration state looks wrong, first confirm the agent is running inside Orbix and that the relevant hook or plugin was installed for the same user account.
+
+## Cost reporting from hooks
+
+The Claude Code integration registers a `Stop` hook beside its `SessionStart` and `UserPromptSubmit` hooks (the installer writes it in the file's own style, and the uninstall removes it); the script's `cost` action also answers `SubagentStop` when you register it yourself. Claude Code's `Stop` and `SubagentStop` payloads carry `session_id`, `transcript_path` (and `agent_transcript_path` for a subagent), `hook_event_name`, and, on v2.1.345 or later, `model`; they carry no cost or usage totals (the `total_cost_usd` and `usage` fields are documented for the SDK's result message and the status line, not for hooks). The hook therefore sums the transcript's assistant entries (`costUSD` and `message.usage`, each message counted once) and posts `pane report-agent <pane> --source orbix:claude --agent claude --session-cost-usd <total> --agent-session-id <session_id> --tokens-in N --tokens-out N [--model M]`; a payload that does carry `total_cost_usd` and `usage` wins over the transcript. Orbix records the delta over the session's previous report, so the cumulative total is what it wants, and a report that adds nothing new is not an entry. No other bundled hook reports cost, because no other vendor's hook payload carries it. See [cost ledger](/docs/cli-reference#cost-ledger-and-opentelemetry-export).

@@ -130,6 +130,10 @@ Raw socket method names use dot notation:
 | Approvals | `approvals.list`, `approvals.answer` |
 | Orchestration | `orchestrate.run`, `orchestrate.status`, `orchestrate.stop` |
 | Token | `token.create`, `token.list`, `token.revoke` |
+| Ledger | `ledger.add`, `ledger.list`, `ledger.summary` |
+| OpenTelemetry | `otel.status` |
+| Ledger | `ledger.add`, `ledger.list`, `ledger.summary` |
+| OpenTelemetry | `otel.status` |
 | Events | `events.subscribe`, `events.wait` |
 | Integrations | `integration.install`, `integration.uninstall` |
 | Plugins | `plugin.link`, `plugin.list`, `plugin.unlink`, `plugin.enable`, `plugin.disable`, `plugin.action.list`, `plugin.action.invoke`, `plugin.log.list`, `plugin.pane.open`, `plugin.pane.focus`, `plugin.pane.close` |
@@ -1098,3 +1102,20 @@ The numbered binary protocol remains for same-install and internal operations,
 including direct terminal attach and live handoff. Check `ping` or `orbix status`
 before using those operations across different builds. JSON API clients should
 ignore unknown fields and handle unsupported methods as normal errors.
+
+## Cost ledger and OpenTelemetry status
+
+| Group | Methods |
+| --- | --- |
+| Ledger | `ledger.add`, `ledger.list`, `ledger.summary` |
+| OpenTelemetry | `otel.status` |
+
+`ledger.add` (`cost`, `tokens_in?`, `tokens_out?`, `kind?`, `model?`, `task?`, `pane_id?`, `note?`) appends one manual entry and answers `ledger_added` with the `entry`. `cost` is a decimal dollar string; a pane names the agent that spent it, and a note is redacted before it is stored. It needs the `write` grant and is audited, because the entry can stop a budget. `ledger.list` (`task?`, `pane_id?`, `kind?`, `model?`, `since?`) answers `ledger_list` with the matching `entries`, oldest first; `since` is `YYYY-MM-DD` or RFC 3339. `ledger.summary` (`by`: `task`, `kind`, `model`, `day`, or `pane`; `since?`) answers `ledger_summary` with `by`, the `groups` (each `key`, `entries`, `cost_usd`, `tokens_in`, `tokens_out`; `none` for an entry that names no key), and the `total`. Both need the `read` grant.
+
+An entry is `{id, seq, ts, source, pane_id, agent, kind, model, task, cost_usd, tokens_in, tokens_out, session, session_cost_usd, note, prev_hash, hash}` with the optional fields absent when unset; `cost_usd` is always a decimal string. `pane.report_agent` carries the hook form: `cost_usd` (what the turn spent) or `session_cost_usd` with `agent_session_id` (the session's running total, stored as the delta), plus `tokens_in`, `tokens_out`, and `model`; `state` may be omitted on a report that carries a cost.
+
+`otel.status` needs the `read` grant and answers `otel_status` with `enabled`, `endpoint`, `protocol`, `service_name`, `headers` (every value `[redacted]`), `export`, `transport` (`curl`, or `curl_missing` when no `curl` is on the server's `PATH`; omitted without an `endpoint`), `curl_version`, and `counters` (`sent`, `failed`, `dropped`, `posts`, `queued`).
+
+## Rate-limit parking
+
+`AgentInfo` and `ApprovalInfo` carry `blocked_reason` (`rate_limited`) and `reset_at` (RFC 3339, only while that time is still ahead) for an agent blocked by a usage limit. `pane.report_agent` takes `blocked_reason` (needs `state: blocked`) and `reset_at` for a hook that knows both. `agent.prompt` on such an agent answers `agent_rate_limited` with the ETA. `agent.wait` and `agent.prompt`'s `wait` options take `park_max_ms` (default 14400000): the wait parks until `reset_at`, at most that long in total, and `timeout_ms` does not tick while parked. `orchestrate.run` takes `park_max_ms` for its workers the same way.

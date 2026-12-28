@@ -327,3 +327,11 @@ Orbix 创建 worktree（每个工作进程获得自己的工作区，且不取�
 - `timeout` 不代表未投递。消息仍处于排队或已投递状态，重发前先读取智能体的收件箱和屏幕。
 - `unknown` 状态的智能体只在 `--interrupt` 时才接收消息。
 - 收件箱、模型和运行记录在服务器内存中；服务器重启后会丢失。团队随 agent 保存并随之恢复。
+
+## 预算
+
+`orbix orchestrate run <plan> --max-cost USD` 为运行的 worker 窗格设定成本账本口径的支出上限，超出后 Orbix 停止该运行；计划中也可以写 `max_cost`，以 CLI 标志为准。两者都未指定时应用 `[budgets] default_max_cost`，`--max-cost 0` 永不停止。支出是运行 worker 窗格中账本记录（钩子、驱动或 `ledger add --task <run id>`）的总和，以微美元精确计算：恰好达到上限不会停止，超过则会。超支时运行被标记为 `budget_exceeded`（见 `orchestrate status`），其 worker 窗格会以与 `orchestrate stop` 完全相同的方式关闭（只关闭仍显示该运行所创建终端的窗格），并且每次都会写入一条包含任务、上限和花费的 `budget.exceeded` 记录，即使窗格已经不存在。`agent spawn --max-cost USD` 对单个生成的代理窗格执行同样的操作。
+
+## 速率限制停驻
+
+达到使用限制的 worker 不会立即被报告为 blocked：`orbix orchestrate run <plan> --park-max DURATION`（或计划中的 `park_max_ms`，默认 4h）会让运行停驻到限制的 `reset_at`，每个 worker 最多三次。Claude Code v2.1.234 及更高版本会在重置后自行继续任务，运行随之跟踪该轮次；限制解除后完成本轮的代理按常规报告为已结束。运行不会重新发送已交付的任务。不设上限（`--park-max 0`）时，worker 像以前一样被报告为 `blocked`。

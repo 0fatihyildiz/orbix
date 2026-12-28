@@ -772,3 +772,27 @@ pane 命令（`pane … <pane_id>`）只接受精确的窗格 ID，因此永远�
 | `ORBIX_WORKSPACE_ID` | 运行中窗格进程的公开工作区 id。 |
 | `ORBIX_LOG` | 设置日志过滤,例如 `ORBIX_LOG=orbix=debug`。 |
 | `ORBIX_DISABLE_SOUND` | 即使启用了声音通知也禁用声音播放。 |
+
+## 成本账本与 OpenTelemetry 导出
+
+```text
+orbix ledger list [--task T] [--pane P] [--kind K] [--model M] [--since DATE] [--json]
+orbix ledger summary [--by task|kind|model|day|pane] [--since DATE] [--json]
+orbix ledger add --cost USD [--tokens-in N] [--tokens-out N] [--kind K] [--model M] [--task T] [--pane P] [--note TEXT] [--json]
+orbix ledger verify [--json]
+orbix otel status [--json]
+```
+
+代理产生的每一笔成本都写入一个哈希链文件 `<state_dir>/ledger.jsonl`，记录形如 `{id, seq, ts, source, pane_id?, agent?, kind?, model?, task?, cost_usd, tokens_in?, tokens_out?, session?, session_cost_usd?, note?, prev_hash, hash}`。`cost_usd` 是十进制字符串（`"0.42"`），浮点舍入不会上线传输；`source` 为 `hook`、`driver` 或 `manual`；`task` 是这笔花费所属的团队、orchestrate 运行 id 或 night id；备注会脱敏并截断到 200 个字符，提示词永远不会被存储。`--since` 接受 `YYYY-MM-DD`（本地午夜）或 RFC 3339 时间戳，可与其他过滤器组合。`summary` 返回每个分组的 `entries`、`cost_usd`、`tokens_in`、`tokens_out` 以及 `total`。`verify` 像 `orbix audit verify` 一样遍历哈希链，读取运行机器上的文件，在第一条被篡改或缺失的记录处以 `ledger_chain_broken` 退出码 1 结束。
+
+成本有三个来源。窗格的钩子随状态报告一起提交：`pane report-agent <pane> --source S --agent A --cost-usd USD`（本轮花费）或 `--session-cost-usd USD --agent-session-id ID`（会话累计值，按与上次报告的差值记录），还可带 `--tokens-in`、`--tokens-out` 和 `--model`；带成本的报告不需要 `--state`。结构化驱动以相同的形状（`cost { usd, tokens_in, tokens_out, model }`）在服务器内部提交。其余情况使用 `ledger add`。内置的 Claude Code 集成通过其 `Stop` 钩子报告会话累计值；参见 [integrations](/docs/integrations#claude-code)。
+
+预算会停止工作：`orchestrate run --max-cost USD`、`agent spawn --max-cost USD` 和 `night run --max-cost USD` 为任务的窗格设定账本口径的支出上限，超出后 Orbix 以与 `orchestrate stop` 完全相同的方式关闭它们；未指定标志时应用 `[budgets] default_max_cost`，`--max-cost 0` 永不停止。恰好等于上限不会停止；超过后 `orchestrate status` 显示 `budget_exceeded`，并且每次都会向审计日志写入一条包含任务、上限和花费的 `budget.exceeded` 记录，即使窗格已经不存在。
+
+`otel status` 显示 `[otel]` 导出配置（所有头部值已脱敏）、传输方式（`curl` 及其版本，或表示导出已关闭的 `curl_missing`）以及导出器的计数器：批次的 `sent`、`failed`、`posts`（含重试的尝试次数），事件的 `dropped` 和 `queued`。
+
+## 速率限制停驻
+
+达到使用限制的代理在限制持续期间处于 `blocked`，并带有 `blocked_reason: rate_limited` 和 `reset_at`（RFC 3339）。内置检测读取供应商自己的文案：Claude Code 的 `Usage limit reached · limit resets 3:45pm`、`Continuing automatically at 3:45pm · esc to cancel` 和 `You've hit your session limit · resets 3:45pm`（`weekly`、`Opus`、`Sonnet` 限制同理），以及 Codex 的 `■ You’ve hit your usage limit. … or try again at 10:21 PM.` 和 `… or try again in 2 hours 15 minutes.`；出处标注在 `src/detect/manifests/claude.toml` 和 `codex.toml` 中。钩子可用 `pane report-agent <pane> --source S --agent A --state blocked --blocked-reason rate_limited [--reset-at TIME]` 报告同样的信息。`agent get`、`agent list` 和 `approvals list` 会显示原因和 ETA，`agent prompt` 返回带 ETA 的 `agent_rate_limited`。
+
+`agent wait` 和 `agent prompt --wait` 会把受速率限制的代理停驻到 `reset_at` 而不是失败，整个等待受 `--park-max DURATION`（默认 4h）限制；停驻期间 `--timeout` 不计时，`--park-max 0` 表示不停驻，上限用尽后等待恢复为原来的行为。`orchestrate run --park-max DURATION` 以同样方式停驻受限制的 worker，每个 worker 最多三次，之后会跟踪自行继续的代理，并把完成本轮的代理报告为已结束。Night 模式从无头代理的回复中解析同样的重置时间，并据此交接任务。

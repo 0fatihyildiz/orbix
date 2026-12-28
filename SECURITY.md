@@ -150,6 +150,13 @@ The `orbix` runtime:
 - Has no telemetry and no analytics endpoint.
 - Checks GitHub for new releases in the background (disable with `update.version_check = false`) and notifies you in the app; it installs nothing until you run `orbix update` or `orbix channel set`. Those read `distribution/latest.json` or `distribution/preview.json` from this repository's `master` branch and download the chosen asset from GitHub Releases, verifying the `sha256` published in the same manifest. The checksum detects a damaged download; it is not an independent signature.
 - Fetches updated agent detection manifests from GitHub periodically. Disable it with `[update] manifest_check = false`.
+- Exports OpenTelemetry only when `[otel] endpoint` is set. Without it, the server opens no connection for export. With it, a background thread POSTs OTLP/JSON through the `curl` binary (no TLS crate is in the tree) to `<endpoint>/v1/metrics`, `/v1/traces`, and `/v1/logs`: cost and token metrics by agent kind, model, and task; budget breaches; one span per orchestrate or night run; and, when `export` names them, ledger entries and audit journal lines as logs, redacted exactly as they are on disk. Export needs `curl` on the server's `PATH` and is off without one (`orbix otel status` reports `transport: "curl_missing"`). An `http://` endpoint is plaintext: allowed for a local collector. Batches are retried with backoff and then dropped; no export failure reaches a request.
+
+### The cost ledger stores what agents spent, never what they said
+
+`ledger.jsonl` sits beside the audit journal with the same `0600` file in a `0700` directory and the same hash chain (`orbix ledger verify`). Each entry is a decimal dollar amount, token counts, the pane, agent kind, model, and task, a timestamp, and the source (`hook`, `driver`, or `manual`). A note is redacted with the journal's patterns and capped at 200 characters; prompts, messages, and transcripts are never written to it. The server and a night run take an exclusive file lock around each append, so two writers cannot fork the chain. The amounts are estimates the agents report, not billing statements.
+
+A budget (`--max-cost`, or `[budgets] default_max_cost`) is enforced by the server: when a run's, an agent's, or a night's entries pass the limit, a `budget.exceeded` line with the task, limit, and spend is written to the audit journal first, then the task's panes are closed. The line is written even when the pane is already gone.
 
 `orbix-app` adds opt-in endpoints. None has a default:
 
