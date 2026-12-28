@@ -707,11 +707,11 @@ default_max_cost = 0
 endpoint = "https://otel.example:4318"
 protocol = "otlp-http/json"
 service_name = "orbix"
-headers = { authorization = "Bearer $OTEL_TOKEN" }
+headers = { authorization = "Bearer <paste-the-token-here>" }
 export = ["ledger", "audit", "tasks"]
 ```
 
-`[budgets] default_max_cost` は、`--max-cost` を指定しないすべての `orchestrate run`、`agent spawn`、`night run` に適用されるドル上限です。`0`（既定）は予算なしを意味します。`[otel]` はサーバーの起動時に読まれます。`endpoint` を設定しない限り何も送信されません。`protocol` は `otlp-http/json` のみ、`service_name` の既定は `orbix`、`headers` はすべての POST に付加され `orbix otel status` では秘匿化されて表示され、`export` は `ledger`、`audit`、`tasks` のうちマシンから出るものを選びます。ローカル以外のホストへの `http://` エンドポイントは設定診断として報告されます。[security](/docs/security#cost-ledger-and-opentelemetry-export) を参照してください。
+`[budgets] default_max_cost` は、`--max-cost` を指定しないすべての `orchestrate run`、`agent spawn`、`night run` に適用されるドル上限です。`0`（既定）は予算なしを意味します。`[otel]` はサーバーの起動時に読まれます。`endpoint` を設定しない限り何も送信されません。`protocol` は `otlp-http/json` のみ、`service_name` の既定は `orbix`、`headers` は書かれたまま（展開は一切ないため、`$VAR` は文字どおり送信されます。トークンを直接貼り付けてファイルを非公開に保ってください）ですべての POST に付加され `orbix otel status` では秘匿化されて表示され、`export` は `ledger`、`audit`、`tasks` のうちマシンから出るものを選びます。ローカル以外のホストへの `http://` エンドポイントは設定診断として報告されます。[security](/docs/security#cost-ledger-and-opentelemetry-export) を参照してください。
 
 `[otel]` はアップデーターと同じ `curl` バイナリで送信します。TLS クレートはツリーにありません。エクスポートにはサーバーの `PATH` に `curl` が必要です。なければエクスポートは無効のままで、`orbix otel status` は `transport: "curl_missing"` を報告します（あれば `"curl"` と `curl_version`）。失敗した `curl` は失敗バッチとして数えられ、リクエストには影響しません。`http://` のエンドポイントは平文で、ローカルのコレクターにのみ適します。
 
