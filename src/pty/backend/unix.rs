@@ -44,12 +44,6 @@ pub(crate) fn spawn_with_portable_pty(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, OnceLock};
-
-    fn pty_fd_test_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
 
     fn parent_pty_fd_targets() -> Vec<String> {
         let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
@@ -70,25 +64,40 @@ mod tests {
     }
 
     #[test]
-    fn portable_pty_setup_leaves_one_parent_pty_fd() {
-        let _guard = pty_fd_test_lock().lock().expect("pty fd test lock");
+    #[ignore = "spawned in a child process by portable_pty_setup_leaves_one_parent_pty_fd"]
+    fn portable_pty_fd_probe_child() {
         let before = parent_pty_fd_count();
         let mut cmd = CommandBuilder::new("/bin/cat");
         cmd.env(crate::ORBIX_ENV_VAR, crate::ORBIX_ENV_VALUE);
 
         let mut spawned =
-            spawn_with_portable_pty(24, 80, cmd).expect("portable pty setup succeeds");
-        let after_spawn = parent_pty_fd_count();
-
-        assert_eq!(
-            after_spawn,
-            before + 1,
-            "portable-pty setup should leave only the Orbix-owned master fd in the parent: {:?}",
-            parent_pty_fd_targets()
-        );
+            spawn_with_portable_pty(24, 80, cmd).expect("portable-pty setup succeeds");
+        let after = parent_pty_fd_targets();
+        println!("PTY_FD_PROBE {before} {}", after.len());
 
         let _ = spawned.child.kill();
         let _ = spawned.child.wait();
         drop(spawned.master_fd);
+    }
+
+    /// The count is the whole process's, so it holds only where no other test
+    /// is spawning: the probe runs alone in a child copy of this binary.
+    #[test]
+    fn portable_pty_setup_leaves_one_parent_pty_fd() {
+        let output =
+            crate::test_child::run_helper("pty::backend::unix::tests::portable_pty_fd_probe_child");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // libtest prints the test's name before the helper's first line.
+        let counts = stdout.split("PTY_FD_PROBE ").nth(1).and_then(|verdict| {
+            let mut counts = verdict.split_whitespace();
+            let before = counts.next()?.parse::<usize>().ok()?;
+            let after = counts.next()?.parse::<usize>().ok()?;
+            Some((before, after))
+        });
+        assert!(
+            output.status.success() && counts == Some((0, 1)),
+            "portable-pty setup should leave only the Orbix-owned master fd in the parent; status: {}; stdout:\n{stdout}",
+            output.status
+        );
     }
 }
