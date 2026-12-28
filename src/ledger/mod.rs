@@ -31,6 +31,15 @@ pub(crate) const LEDGER_FILE_NAME: &str = "ledger.jsonl";
 const TAIL_BYTES: u64 = 64 * 1024;
 /// Longest note kept, in characters.
 const NOTE_CHARS: usize = 200;
+/// Longest pane, agent, kind, model, task, or session identifier kept, in
+/// characters, matching what the server believes of a driver bridge.
+const IDENTIFIER_CHARS: usize = 256;
+
+/// An identifier as the ledger keeps it: one line without terminal controls,
+/// capped, whatever path it came in on (a hook payload, `ledger add`, a driver).
+fn identifier(text: &str) -> String {
+    crate::driver::render::truncate_chars(&crate::driver::render::one_line(text), IDENTIFIER_CHARS)
+}
 
 /// Where a cost report came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
@@ -471,20 +480,22 @@ fn append_locked(state: &mut ChainState, path: &Path, draft: Draft) -> io::Resul
         let capped: String = note.chars().take(NOTE_CHARS).collect();
         crate::redact::redact(&capped)
     });
+    // Every identifier is bounded here, once, so `ledger list` and the OTel
+    // export never print an unbounded or escape-bearing string a hook sent.
     let mut body = EntryBody {
         id: String::new(),
         seq: state.seq + 1,
         ts: system_unix_ms(),
         source: draft.source,
-        pane_id: draft.pane_id,
-        agent: draft.agent,
-        kind: draft.kind,
-        model: draft.model,
-        task: draft.task,
+        pane_id: draft.pane_id.as_deref().map(identifier),
+        agent: draft.agent.as_deref().map(identifier),
+        kind: draft.kind.as_deref().map(identifier),
+        model: draft.model.as_deref().map(identifier),
+        task: draft.task.as_deref().map(identifier),
         cost_usd: draft.cost,
         tokens_in: (draft.tokens_in > 0).then_some(draft.tokens_in),
         tokens_out: (draft.tokens_out > 0).then_some(draft.tokens_out),
-        session: draft.session,
+        session: draft.session.as_deref().map(identifier),
         session_cost_usd: draft.session_cost,
         note,
         prev_hash: state.prev_hash.clone(),

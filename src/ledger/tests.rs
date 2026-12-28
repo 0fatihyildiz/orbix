@@ -187,6 +187,69 @@ fn notes_are_capped_and_schema_names_the_decimal_string() {
 }
 
 #[test]
+fn identifiers_are_capped_and_stripped_whatever_path_they_come_in_on() {
+    let dir = dir("identifiers");
+    let ledger = Ledger::open(dir.join("ledger.jsonl"));
+    let long: String = "x".repeat(IDENTIFIER_CHARS * 2);
+    let dirty = format!("gpt\x1b[31m\n{long}\x1b[0m\r");
+    // A hook payload: the model and session come straight from the hook.
+    let report = Report {
+        agent: "claude".into(),
+        model: Some(dirty.clone()),
+        session: Some("s\x1b[2J 1\n".into()),
+        increment: Some(CostSoFar {
+            cost: Usd::parse("0.01").unwrap(),
+            tokens_in: 1,
+            tokens_out: 1,
+        }),
+        session_total: None,
+    };
+    let draft = ledger
+        .report_draft(
+            Source::Hook,
+            "w1:p7",
+            &report,
+            Some("backend\thelp".into()),
+            None,
+        )
+        .unwrap();
+    let hook = ledger.append(draft).unwrap();
+    // A manual entry: the model, kind, and task are the caller's words.
+    let draft = Draft {
+        model: Some(dirty),
+        kind: Some("codex\n".into()),
+        task: Some(format!("{long}\n")),
+        pane_id: Some("w1:p7\n".into()),
+        ..manual("w1:p7", "0.01", None)
+    };
+    let manual = ledger.append(draft).unwrap();
+    let capped = format!("{}…", &long[..IDENTIFIER_CHARS]);
+    for (entry, task) in [(&hook, "backend help".to_owned()), (&manual, capped)] {
+        let model = entry.body.model.as_deref().unwrap();
+        assert!(model.starts_with("gpt x"), "{model}");
+        assert!(model.ends_with('…'), "{model}");
+        assert_eq!(model.chars().count(), IDENTIFIER_CHARS + 1);
+        assert_eq!(entry.body.task.as_deref(), Some(task.as_str()));
+        assert_eq!(entry.body.pane_id.as_deref(), Some("w1:p7"));
+        for text in [
+            model,
+            entry.body.task.as_deref().unwrap(),
+            entry.body.kind.as_deref().unwrap(),
+        ] {
+            assert!(!text.chars().any(char::is_control), "{text:?}");
+        }
+    }
+    assert_eq!(hook.body.session.as_deref(), Some("s 1"));
+    assert_eq!(manual.body.kind.as_deref(), Some("codex"));
+    // The chain still verifies over what was written.
+    assert!(verify(&dir.join(LEDGER_FILE_NAME))
+        .unwrap()
+        .broken
+        .is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_driver_cost_report_is_recorded_through_security() {
     let dir = dir("driver");
     let security = crate::security::Security::open(dir.clone());
