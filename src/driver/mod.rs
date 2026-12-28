@@ -5,14 +5,18 @@
 //! protocols in the in-pane bridge and carry the control channel between that
 //! bridge and the server.
 
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod acp;
 #[cfg(unix)]
 pub(crate) mod bridge;
 pub(crate) mod catalog;
 pub(crate) mod control;
 pub(crate) mod hub;
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod native;
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod protocol;
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod render;
 
 pub(crate) use control::{

@@ -43,6 +43,7 @@ pub(crate) struct BridgeOptions {
 /// Longest line either side reads; a bridge that sends more is dropped.
 pub(crate) const MAX_CONTROL_LINE_BYTES: usize = 1024 * 1024;
 /// Longest prompt the bridge accepts in one message.
+#[cfg(unix)]
 pub(crate) const MAX_PROMPT_BYTES: usize = 256 * 1024;
 // Bounds of what the server believes of a bridge; `validate_incoming` reads them.
 const MAX_PERMISSION_OPTIONS: usize = 32;
